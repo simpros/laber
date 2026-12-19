@@ -1,6 +1,6 @@
 ARG BUN_VERSION
 
-FROM oven/bun:${BUN_VERSION}-alpine AS base
+FROM oven/bun:${BUN_VERSION} AS base
 
 WORKDIR /app
 
@@ -18,26 +18,90 @@ RUN bun install --production --frozen-lockfile
 
 COPY --from=pruner /app/out/full/ .
 
-FROM oven/bun:${BUN_VERSION}-alpine AS runner
+FROM oven/bun:${BUN_VERSION}-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2 AS runtime
+
+FROM base AS state
+
+COPY --from=runtime /etc/passwd /tmp/passwd
+COPY --from=runtime /etc/group /tmp/group
+
+RUN mkdir -p /data /rootfs/etc \
+    && chown 1001:1001 /data \
+    && printf 'app:x:1001:1001:app:/data:/usr/sbin/nologin\n' >> /tmp/passwd \
+    && printf 'app:x:1001:\n' >> /tmp/group \
+    && cp /tmp/passwd /rootfs/etc/passwd \
+    && cp /tmp/group /rootfs/etc/group
+
+FROM debian:trixie-slim AS tools
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      git \
+      openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# Stage git/ssh, their helpers/config, and non-base shared libraries for the
+# distroless runtime (which already ships glibc and ca-certificates).
+RUN set -eu; \
+    mkdir -p \
+      /rootfs/usr/bin \
+      /rootfs/usr/lib/git-core \
+      /rootfs/usr/lib/openssh \
+      /rootfs/etc/ssh \
+      /rootfs/usr/share/git-core; \
+    cp -a /usr/bin/git /usr/bin/git-shell /rootfs/usr/bin/; \
+    cp -a /usr/lib/git-core/. /rootfs/usr/lib/git-core/; \
+    cp -a /usr/share/git-core/templates /rootfs/usr/share/git-core/; \
+    cp -a /usr/lib/openssh/. /rootfs/usr/lib/openssh/; \
+    cp -a /etc/ssh/. /rootfs/etc/ssh/; \
+    for bin in scp sftp ssh ssh-add ssh-agent ssh-keygen ssh-keyscan; do \
+      if [ -e "/usr/bin/$bin" ]; then \
+        cp -a "/usr/bin/$bin" /rootfs/usr/bin/; \
+      fi; \
+    done; \
+    find /rootfs -type f -perm /111 | while IFS= read -r file; do \
+      ldd "$file" 2>/dev/null || true; \
+    done | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u | \
+    while IFS= read -r lib; do \
+      case "$(basename "$lib")" in \
+        libc.so.6|libm.so.6|libmvec.so.1|libdl.so.2|libpthread.so.0|librt.so.1|libresolv.so.2|libnss_*.so.2|libanl.so.1|libnsl.so.1|libutil.so.1|libthread_db.so.1|libBrokenLocale.so.1|libc_malloc_debug.so.0|libpcprofile.so|libmemusage.so|ld-linux-*.so.*) \
+          continue \
+          ;; \
+      esac; \
+      case "$lib" in \
+        /lib/*) target="/rootfs/usr/lib/${lib#/lib/}" ;; \
+        *) target="/rootfs$lib" ;; \
+      esac; \
+      mkdir -p "$(dirname "$target")"; \
+      cp -aL "$lib" "$target"; \
+    done
+
+FROM docker:29-cli AS docker-cli
+
+FROM runtime AS runner
 
 WORKDIR /app
-
-RUN apk add --no-cache curl git openssh-client docker-cli docker-cli-compose && \
-    addgroup --system --gid 1001 app && \
-    adduser --system --uid 1001 -G app app && \
-    mkdir -p /data && chown app:app /data
-USER app
 
 ENV NODE_ENV=production
 ENV PORT=3001
 ENV DATABASE_PATH=/data/laber.db
 ENV DATA_DIR=/data
 
-COPY --from=installer --chown=app:app /app/apps/server ./apps/server
-COPY --from=installer --chown=app:app /app/packages ./packages
-COPY --from=installer --chown=app:app /app/node_modules ./node_modules
-COPY --from=installer --chown=app:app /app/package.json ./package.json
-COPY --from=installer --chown=app:app /app/bunfig.toml ./bunfig.toml
+COPY --from=installer --chown=1001:1001 /app/apps/server ./apps/server
+COPY --from=installer --chown=1001:1001 /app/packages ./packages
+COPY --from=installer --chown=1001:1001 /app/node_modules ./node_modules
+COPY --from=installer --chown=1001:1001 /app/package.json ./package.json
+COPY --from=installer --chown=1001:1001 /app/bunfig.toml ./bunfig.toml
+
+COPY --from=tools /rootfs/ /
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY --from=state /rootfs/etc/passwd /etc/passwd
+COPY --from=state /rootfs/etc/group /etc/group
+COPY --from=state --chown=1001:1001 /data /data
+
+USER 1001:1001
 
 WORKDIR /app/apps/server
 
@@ -46,6 +110,7 @@ VOLUME /data
 EXPOSE 3001/tcp
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:3001/health || exit 1
+  CMD ["/usr/local/bin/bun", "-e", "const r = await fetch('http://127.0.0.1:3001/health').catch(() => null); process.exit(r?.ok ? 0 : 1)"]
 
+ENTRYPOINT []
 CMD ["bun", "run", "src/index.ts"]
