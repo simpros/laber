@@ -2,7 +2,7 @@
   "name": "laber",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "workspaces": {
     "packages": [
       "apps/*",
@@ -10,7 +10,7 @@
     ],
     "catalog": {
       "@happy-dom/global-registrator": "^20.14.6",
-      "@types/bun": "1.4.4",
+      "@types/bun": "1.5.0",
       "happy-dom": "^20.14.6",
       "typescript": "5.9.3"
     }
