@@ -2,30 +2,61 @@ import simpleGit from "simple-git";
 import {
   mkdtempSync,
   writeFileSync,
-  unlinkSync,
   readdirSync,
   existsSync,
+  rmSync,
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
+const SIMPLE_GIT_UNSAFE_ENV =
+  /^(?:git_.*|pager|editor|prefix|ssh_askpass)$/i;
+
+function baseEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    // simple-git rejects these inherited variables as unsafe when env is set.
+    if (value === undefined || SIMPLE_GIT_UNSAFE_ENV.test(key)) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
 function withSshKey(
   sshKey: string | undefined,
-  fn: (gitEnv: Record<string, string>) => Promise<void>
+  fn: (gitEnv: Record<string, string> | undefined) => Promise<void>
 ): Promise<void> {
-  if (!sshKey) return fn({});
+  if (!sshKey) return fn(undefined);
 
   const tmpDir = mkdtempSync(join(tmpdir(), "laber-ssh-"));
   const keyPath = join(tmpDir, "id_key");
+  const wrapperPath = join(tmpDir, "ssh-wrapper");
   writeFileSync(keyPath, sshKey, { mode: 0o600 });
+  // GIT_SSH_COMMAND with arguments runs through /bin/sh, which the distroless
+  // runtime does not ship. GIT_SSH is exec'd directly, so wrap ssh in a script
+  // run by the current Bun binary to pass the key options without a shell.
+  writeFileSync(
+    wrapperPath,
+    `#!${process.execPath}
+const proc = Bun.spawnSync(
+  ["/usr/bin/ssh", "-i", ${JSON.stringify(keyPath)}, "-o", "StrictHostKeyChecking=no", ...process.argv.slice(2)],
+  { stdin: "inherit", stdout: "inherit", stderr: "inherit" }
+);
+process.exit(proc.exitCode ?? 1);
+`,
+    { mode: 0o700 }
+  );
 
-  const gitEnv = {
-    GIT_SSH_COMMAND: `ssh -i ${keyPath} -o StrictHostKeyChecking=no`,
+  const gitEnv: Record<string, string> = {
+    ...baseEnv(),
+    GIT_SSH: wrapperPath,
+    GIT_SSH_VARIANT: "ssh",
   };
 
   return fn(gitEnv).finally(() => {
     try {
-      unlinkSync(keyPath);
+      rmSync(tmpDir, { recursive: true, force: true });
     } catch {
       // Cleanup must not mask the git error.
     }
@@ -39,11 +70,15 @@ export async function cloneRepo(
   sshKey?: string
 ): Promise<void> {
   await withSshKey(sshKey, async (gitEnv) => {
-    const git = simpleGit();
+    const git = simpleGit(SSH_OPTIONS);
     const cloneOpts = ["--depth", "1"];
     if (branch) cloneOpts.push("--branch", branch);
 
-    await git.env(gitEnv).clone(url, targetDir, cloneOpts);
+    await (gitEnv ? git.env(gitEnv) : git).clone(
+      url,
+      targetDir,
+      cloneOpts
+    );
   });
 }
 
@@ -52,8 +87,8 @@ export async function pullRepo(
   sshKey?: string
 ): Promise<void> {
   await withSshKey(sshKey, async (gitEnv) => {
-    const git = simpleGit(repoDir);
-    await git.env(gitEnv).pull();
+    const git = simpleGit(repoDir, SSH_OPTIONS);
+    await (gitEnv ? git.env(gitEnv) : git).pull();
   });
 }
 

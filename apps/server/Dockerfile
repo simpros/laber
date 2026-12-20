@@ -18,6 +18,7 @@ RUN bun install --production --frozen-lockfile
 
 COPY --from=pruner /app/out/full/ .
 
+# Digest must match the BUN_VERSION tag; verify:toolchain enforces it.
 FROM oven/bun:${BUN_VERSION}-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2 AS runtime
 
 FROM base AS state
@@ -32,7 +33,7 @@ RUN mkdir -p /data /rootfs/etc \
     && cp /tmp/passwd /rootfs/etc/passwd \
     && cp /tmp/group /rootfs/etc/group
 
-FROM debian:trixie-slim AS tools
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 AS tools
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -77,7 +78,7 @@ RUN set -eu; \
       cp -aL "$lib" "$target"; \
     done
 
-FROM docker:29-cli AS docker-cli
+FROM docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS docker-cli
 
 FROM runtime AS runner
 

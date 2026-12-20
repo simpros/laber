@@ -6,6 +6,9 @@ import {
 } from "./lib/bun-pin";
 
 const PIN = "1.4.4";
+const DISTROLESS_PIN = "1.5.0";
+const DISTROLESS_DIGEST =
+  "sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2";
 
 function filesWith(overrides: Record<string, string> = {}): CheckedFile[] {
   const texts = {
@@ -105,5 +108,53 @@ describe("checkBunVersions", () => {
 
   test("matching files pass", () => {
     expect(checkBunVersions(filesWith(), PIN, PIN)).toEqual([]);
+  });
+
+  test("a matching distroless digest passes", () => {
+    const findings = checkBunVersions(
+      filesWith({
+        "apps/server/Dockerfile": `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@${DISTROLESS_DIGEST} AS runtime\n`,
+      }),
+      DISTROLESS_PIN,
+      DISTROLESS_PIN
+    );
+    expect(findings).toEqual([]);
+  });
+
+  test("a distroless digest for the wrong Bun version fails", () => {
+    const findings = checkBunVersions(
+      filesWith({
+        "apps/server/Dockerfile": `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@${DISTROLESS_DIGEST} AS runtime\n`,
+      }),
+      "1.5.1",
+      "1.5.1"
+    );
+    expect(findings.map((finding) => finding.file)).toEqual([
+      "apps/server/Dockerfile",
+    ]);
+  });
+
+  test("a mismatched or missing distroless digest fails", () => {
+    const mismatch = checkBunVersions(
+      filesWith({
+        "apps/server/Dockerfile": `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@sha256:${"a".repeat(64)} AS runtime\n`,
+      }),
+      DISTROLESS_PIN,
+      DISTROLESS_PIN
+    );
+    expect(mismatch.map((finding) => finding.file)).toEqual([
+      "apps/server/Dockerfile",
+    ]);
+    const missing = checkBunVersions(
+      filesWith({
+        "apps/server/Dockerfile":
+          "ARG BUN_VERSION\n\nFROM oven/bun:${BUN_VERSION}-distroless AS runtime\n",
+      }),
+      DISTROLESS_PIN,
+      DISTROLESS_PIN
+    );
+    expect(missing.map((finding) => finding.file)).toEqual([
+      "apps/server/Dockerfile",
+    ]);
   });
 });
