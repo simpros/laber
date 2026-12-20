@@ -133,8 +133,13 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           push: false
+          load: ${{ matrix.name == 'api' }}
           tags: ${{ matrix.tags }}
           build-args: |
             BUN_VERSION=${{ steps.bun.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Smoke test API image
+        if: matrix.name == 'api'
+        run: bash scripts/smoke-api-image.sh laber-api:ci

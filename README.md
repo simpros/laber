@@ -21,8 +21,9 @@ the first admin, then `/login`.
 
 - `apps/server` — Bun + Elysia API. `bun run dev` in the package runs
   `src/index.ts` (migrations + listen on `PORT`, default 3001). One Docker
-  image (`apps/server/Dockerfile`): Bun runtime, `packages/db/drizzle`
-  baked in, `/data` volume; boots clean from an empty volume.
+  image (`apps/server/Dockerfile`): distroless Bun runtime with `git`,
+  `ssh`, and Docker CLI + Compose, `packages/db/drizzle` baked in, `/data`
+  volume; boots clean from an empty volume.
 - `apps/web` — Vite + React 19 SPA (TanStack Router/Query, Tailwind v4).
   `bun run dev` / `bun run build` / `bun run preview` (`:3000`). One Docker
   image (`apps/web/Dockerfile` + `nginx.conf`): static `build/` behind
