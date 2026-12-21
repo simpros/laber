@@ -48,4 +48,14 @@ describe("CORE_KEY_SECTIONS", () => {
     expect(companion.keys.map((k) => k.key)).toEqual(["ZONE_ID", "TTL"]);
     expect(tunnel.keys.map((k) => k.key)).toEqual(["TUNNEL_TOKEN"]);
   });
+
+  it("notes that the proxy timeouts also configure the companion", () => {
+    for (const key of [
+      "HTTP_TIMEOUT",
+      "POLLING_INTERVAL",
+      "PROPAGATION_TIMEOUT",
+    ] as const) {
+      expect(CORE_KEY_META[key].hint).toContain("companion");
+    }
+  });
 });

@@ -41,17 +41,18 @@ export async function loadCoreConfig(): Promise<CoreConfig> {
     if (!value) throw new ValidationError(`${key} is required`);
     return value;
   };
-  const config: CoreConfig = {
-    rootDomain: required("ROOT_DOMAIN"),
-    cfDnsApiToken: required("CF_DNS_API_TOKEN"),
-  };
+  const config = {} as CoreConfig;
   for (const field of CORE_KEYS) {
-    if (field.required) continue;
-    const value = configMap.get(field.key);
-    if (value !== undefined && value !== "") {
-      config[field.prop] =
-        "normalize" in field ? field.normalize(value) : value;
+    const stored = configMap.get(field.key);
+    let value: string | undefined;
+    if (field.required) {
+      value = required(field.key);
+    } else if (stored !== undefined && stored !== "") {
+      value = stored;
     }
+    if (value === undefined) continue;
+    config[field.prop] =
+      "normalize" in field ? field.normalize(value) : value;
   }
 
   return config;

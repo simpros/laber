@@ -1,3 +1,4 @@
+import { ValidationError } from "./errors";
 import {
   assertExtraNetworks,
   formatExtraNetworks,
@@ -13,12 +14,29 @@ type CoreKeyDef = {
   normalize?: (raw: string) => string;
 };
 
+const HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+// Traefik's Host(...) rule parser and companion domains need a plain hostname;
+// lowercase and drop a trailing root dot to keep stored values canonical.
+function normalizeRootDomain(raw: string): string {
+  const value = raw.trim().toLowerCase().replace(/\.$/, "");
+  if (value === "") return "";
+  if (
+    value.length > 253 ||
+    value.split(".").some((label) => !HOSTNAME_LABEL.test(label))
+  ) {
+    throw new ValidationError("ROOT_DOMAIN must be a valid hostname");
+  }
+  return value;
+}
+
 export const CORE_KEYS = [
   {
     key: "ROOT_DOMAIN",
     prop: "rootDomain",
     secret: false,
     required: true,
+    normalize: normalizeRootDomain,
   },
   {
     key: "CF_DNS_API_TOKEN",

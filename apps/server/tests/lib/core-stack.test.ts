@@ -1,11 +1,12 @@
 import "../setup";
 import { afterEach, describe, it, expect } from "bun:test";
-import { existsSync, readFileSync } from "fs";
+import { readFileSync } from "fs";
 import { join } from "path";
 import { db, coreConfig } from "@laber/db";
 import { buildCoreCompose } from "../../src/lib/core-compose";
 import {
   CORE_NETWORK,
+  DEFAULT_HOST_DATA_DIR,
   getCoreDynamicDir,
 } from "../../src/lib/core-identity";
 import {
@@ -23,6 +24,18 @@ const minimalConfig: CoreConfig = {
 };
 
 const DYNAMIC_DIR = "/test-data/core/dynamic";
+
+const withHostDataDir = <T>(value: string | undefined, fn: () => T): T => {
+  const previous = process.env.HOST_DATA_DIR;
+  if (value === undefined) delete process.env.HOST_DATA_DIR;
+  else process.env.HOST_DATA_DIR = value;
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete process.env.HOST_DATA_DIR;
+    else process.env.HOST_DATA_DIR = previous;
+  }
+};
 
 const getCoreComposeContent = (config: CoreConfig) =>
   stringify(buildCoreCompose(config, DYNAMIC_DIR));
@@ -142,10 +155,35 @@ describe("getCoreComposeContent", () => {
       );
     });
 
-    it("creates the dynamic config directory under DATA_DIR/core", () => {
-      const dir = getCoreDynamicDir();
-      expect(dir).toBe(join(TEST_DATA_DIR, "core", "dynamic"));
-      expect(existsSync(dir)).toBe(true);
+    it("mounts the configured HOST_DATA_DIR path instead of DATA_DIR", () => {
+      const parsed = withHostDataDir("/srv/laber-data", () =>
+        parse(stringify(buildCoreCompose(minimalConfig)))
+      );
+      const volumes = parsed.services["reverse-proxy"].volumes as string[];
+      expect(volumes).toContain(
+        "/srv/laber-data/core/dynamic:/etc/traefik/dynamic"
+      );
+      expect(
+        volumes.some((volume) => volume.includes(TEST_DATA_DIR))
+      ).toBe(false);
+    });
+
+    it("resolves the dynamic config directory from HOST_DATA_DIR", () => {
+      expect(
+        withHostDataDir("/srv/laber-data", () => getCoreDynamicDir())
+      ).toBe(join("/srv/laber-data", "core", "dynamic"));
+    });
+
+    it("defaults the dynamic bind source to the homelab host path", () => {
+      const parsed = withHostDataDir(undefined, () =>
+        parse(stringify(buildCoreCompose(minimalConfig)))
+      );
+      expect(parsed.services["reverse-proxy"].volumes).toContain(
+        `${DEFAULT_HOST_DATA_DIR}/core/dynamic:/etc/traefik/dynamic`
+      );
+      expect(withHostDataDir(undefined, () => getCoreDynamicDir())).toBe(
+        join(DEFAULT_HOST_DATA_DIR, "core", "dynamic")
+      );
     });
 
     it("defines acme and traefik named volumes", () => {
@@ -823,6 +861,15 @@ describe("getCoreComposeContent", () => {
       expect(envContent).toContain("HTTP_TIMEOUT=60");
       expect(envContent).toContain("POLLING_INTERVAL=10");
       expect(envContent).toContain("PROPAGATION_TIMEOUT=600");
+    });
+
+    it("normalizes a stored ROOT_DOMAIN when loading core config", async () => {
+      await db.insert(coreConfig).values([
+        { key: "ROOT_DOMAIN", value: " Example.COM. ", isSecret: false },
+        { key: "CF_DNS_API_TOKEN", value: "tok", isSecret: true },
+      ]);
+      const envContent = await captureEnv();
+      expect(envContent).toContain("ROOT_DOMAIN=example.com");
     });
   });
 });
