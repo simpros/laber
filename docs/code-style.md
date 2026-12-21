@@ -4,6 +4,7 @@
 
 - Prettier formats (`bun run format`); `@laber/eslint-config` lints.
 - TypeScript `strict`; `import type` for type-only imports.
+- A test script may not swallow its exit code (no `|| true`, `|| exit 0`, or `--passWithNoTests`); a package with no tests deletes its `test` script so turbo skips it.
 
 ## Comments
 
