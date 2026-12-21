@@ -59,7 +59,7 @@ export default function RepositoryPage() {
     <QueryStatus query={query} failedMessage="Failed to load repositories">
       {(data) => (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Repository</h1>
           <p className="text-text-secondary mt-1 text-sm">
@@ -181,7 +181,7 @@ export default function RepositoryPage() {
                 />
               </div>
             </div>
-            <div className="mt-4 flex gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <Button
                 variant="primary"
                 type="submit"
@@ -205,10 +205,12 @@ export default function RepositoryPage() {
         </form>
       )}
 
-      {data.repositories.map((repo) => (
-        <Card key={repo.id}>
-          <div className="flex items-center justify-between px-5 py-4">
-            <div>
+      {data.repositories.map((repo) => {
+        const count = data.stacks.filter((s) => s.repositoryId === repo.id).length;
+        return (
+        <Card key={repo.id} className="wrap-anywhere">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <div className="flex-[1_1_18rem]">
               <h3 className="font-mono text-sm font-semibold">
                 {repo.name}
               </h3>
@@ -242,7 +244,7 @@ export default function RepositoryPage() {
             </div>
           </div>
           <div className="border-border border-t px-5 py-3">
-            <div className="text-text-muted flex gap-4 text-xs">
+            <div className="text-text-muted flex flex-wrap gap-x-4 gap-y-2 text-xs">
               <span>
                 Branch:{" "}
                 <strong className="text-text-secondary">
@@ -256,16 +258,13 @@ export default function RepositoryPage() {
                 </strong>
               </span>
               <span>
-                {
-                  data.stacks.filter((s) => s.repositoryId === repo.id)
-                    .length
-                }{" "}
-                stacks
+                {count.toLocaleString()} stack{count === 1 ? "" : "s"}
               </span>
             </div>
           </div>
         </Card>
-      ))}
+        );
+      })}
       </div>
       )}
     </QueryStatus>

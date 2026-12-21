@@ -114,7 +114,7 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
                 return (
                   <div
                     key={keyDef.key}
-                    className="grid grid-cols-3 items-center gap-4"
+                    className="grid grid-cols-1 items-center gap-1.5 wrap-anywhere sm:grid-cols-3 sm:gap-4"
                   >
                     <label
                       htmlFor={keyDef.key}
@@ -123,7 +123,7 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
                       {keyDef.label}
                       <SecretBadge entry={field} />
                     </label>
-                    <div className="col-span-2">
+                    <div className="sm:col-span-2">
                       <ConfigValueField
                         id={keyDef.key}
                         name={keyDef.key}
@@ -217,7 +217,7 @@ export default function CorePage() {
                 {data.coreServices.map((svc) => (
                   <div
                     key={svc.name}
-                    className="flex items-center justify-between px-5 py-3"
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 wrap-anywhere"
                   >
                     <div>
                       <p className="font-mono text-sm">{svc.name}</p>

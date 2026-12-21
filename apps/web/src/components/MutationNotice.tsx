@@ -35,7 +35,7 @@ function MutationNotice({
   if (notice.kind === "hidden") return null;
   if (notice.kind === "success") {
     return (
-      <Alert variant="success">
+      <Alert variant="success" className="wrap-anywhere">
         {notice.text}{" "}
         {linkActivity && (
           <button
@@ -50,7 +50,7 @@ function MutationNotice({
     );
   }
   return (
-    <Alert variant="error">
+    <Alert variant="error" className="wrap-anywhere">
       {toErrorMessage(notice.error, errorFallback)}
     </Alert>
   );

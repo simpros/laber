@@ -42,8 +42,8 @@ export default function StacksPage() {
                   style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}
                   className="animate-rise bg-surface-2 border-border group [@media(hover:hover)]:hover:border-accent/40 rounded-xl border p-5 shadow-sm shadow-black/5 transition-[border-color,transform,box-shadow] duration-200 ease-out active:scale-[0.99] [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:shadow-lg [@media(hover:hover)]:hover:shadow-black/10"
                 >
-                  <div className="flex items-start justify-between">
-                    <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="wrap-anywhere">
                       <h3 className="font-mono text-sm font-semibold">
                         {stack.name}
                       </h3>
@@ -60,9 +60,15 @@ export default function StacksPage() {
                   </div>
 
                   <div className="text-text-muted mt-4 flex items-center gap-3 text-xs">
-                    <span>{stack.envVarCount} env vars</span>
+                    <span className="shrink-0">
+                      {stack.envVarCount.toLocaleString()} env var
+                      {stack.envVarCount === 1 ? "" : "s"}
+                    </span>
                     {stack.repoName && (
-                      <span className="ml-auto truncate">
+                      <span
+                        className="ml-auto truncate"
+                        title={stack.repoName}
+                      >
                         {stack.repoName}
                       </span>
                     )}

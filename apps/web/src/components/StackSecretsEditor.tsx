@@ -95,7 +95,7 @@ export default function StackSecretsEditor({
         {entries.map((entry, i) => (
           <div
             key={entry.name}
-            className="bg-surface-2 border-border rounded-lg border p-3"
+            className="bg-surface-2 border-border rounded-lg border p-3 wrap-anywhere"
           >
             <div className="mb-2 flex items-center gap-2">
               <Icon className="text-accent shrink-0">

@@ -190,7 +190,7 @@ export default function AppSidebar({
         </span>
       </div>
 
-      <nav className="flex-1 space-y-0.5 overflow-hidden p-3">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
         {nav.map((item) => (
           <NavLink
             key={item.to}
@@ -218,10 +218,10 @@ export default function AppSidebar({
       <div className="border-border border-t px-4 py-3">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
-            <p className="text-text-primary truncate text-sm font-medium">
+            <p className="text-text-primary truncate text-sm font-medium" title={user?.name}>
               {user?.name ?? ""}
             </p>
-            <p className="text-text-muted truncate text-xs">
+            <p className="text-text-muted truncate text-xs" title={user?.email}>
               {user?.email ?? ""}
             </p>
           </div>

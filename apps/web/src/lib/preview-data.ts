@@ -1,0 +1,142 @@
+import type {
+  RepositoryWire,
+  StackStatus,
+  StackWire,
+} from "@laber/api-client";
+import type { useStackDetail } from "./queries/stacks";
+
+const sizes = { empty: 0, one: 1, worst: 4, many: 1284 };
+
+// Install only on the Eden client. Auth, setup and the activity stream stay live.
+export function previewFetcher(mode: string | null) {
+  if (!mode || !Object.hasOwn(sizes, mode)) return undefined;
+  const count = sizes[mode as keyof typeof sizes];
+  const createdAt = "2025-12-31T23:30:00-08:00";
+  const timestamps = { createdAt, updatedAt: createdAt };
+  const repo: RepositoryWire = {
+    ...timestamps,
+    id: "lab",
+    name: "Northwind Infrastrukturverwaltung und Benachrichtigungseinstellungen",
+    url: "https://git.example.org/infrastructure/northwind-industries-holdings/production-service-configuration.git",
+    branch: "release/europe-central-disaster-recovery",
+    stacksPath: "clusters/production/eu-central/stacks",
+    hasSshKey: false,
+    lastSyncedAt: createdAt,
+  };
+  const service = "benachrichtigungseinstellungenverwaltung";
+  const image = `registry.example.org/platform/${service}@sha256:${"c174af59".repeat(8)}`;
+  const names = [service, "x", "東京", "archive-🦊"];
+  const statuses: StackStatus[] = [
+    "discovered",
+    "deployed",
+    "stopped",
+    "error",
+  ];
+  const stacks = Array.from({ length: count }, (_, i) => {
+    const name = names[i] ?? `edge-station-${i}`;
+    const stack: StackWire = {
+      ...timestamps,
+      id: `northwind-station-${i}`,
+      repositoryId: repo.id,
+      name,
+      relativePath: `${repo.stacksPath}/${name}`,
+      composeFile: "docker-compose.yaml",
+      networkName: null,
+      status: statuses[i % statuses.length],
+    };
+    return {
+      ...stack,
+      repoName: repo.name,
+      repoUrl: repo.url,
+      envVarCount: 1,
+    };
+  });
+  const logs = stacks.slice(0, 3).map((stack, i) => ({
+    id: String(i),
+    stackId: stack.id,
+    isCore: false,
+    action: "restart",
+    status: "error" as const,
+    createdAt,
+    output: `Pulling ${image}\nRegistry unavailable`,
+  }));
+  const key = "OIDC_NOTIFICATION_SERVICE_REDIRECT_URIS";
+  const secret = "openid_connect_notification_service_client_secret";
+  async function load(input: RequestInfo | URL, init?: RequestInit) {
+    const request = new Request(input, init);
+    if (request.method !== "GET") {
+      return Response.json(
+        { error: "Preview data is read-only" },
+        { status: 403 }
+      );
+    }
+    const path = new URL(request.url).pathname;
+    if (path === "/api/stacks") return Response.json(stacks);
+    if (path === "/api/repositories") {
+      return Response.json({ repositories: count ? [repo] : [], stacks });
+    }
+    if (path === "/api/dashboard") {
+      return Response.json({
+        stats: {
+          totalStacks: count,
+          deployedStacks: stacks.filter((s) => s.status === "deployed")
+            .length,
+          repositories: count ? 1 : 0,
+        },
+        coreConfigured: false,
+        coreServices: [],
+        recentLogs: logs,
+      });
+    }
+    if (!path.startsWith("/api/stacks/")) return fetch(request);
+    const stack = stacks.find(
+      (s) => `/api/stacks/${s.name}` === decodeURI(path)
+    );
+    if (!stack)
+      return Response.json({ error: "Stack not found" }, { status: 404 });
+    return Response.json({
+      stack,
+      detectedEnvVars: [key, "NOTIFICATION_SERVICE_ADMINISTRATOR_EMAIL"],
+      envVars: [
+        {
+          ...timestamps,
+          id: "redirect",
+          stackId: stack.id,
+          key,
+          value:
+            "https://auth.example.org/realms/northwind/notifications/callback\nhttps://backup.example.org/callback",
+          hasValue: true,
+          isSecret: false,
+        },
+      ],
+      secrets: [
+        {
+          name: secret,
+          filePath: `secrets/${secret}.txt`,
+          services: [service],
+          hasValue: true,
+        },
+      ],
+      logs: logs.filter((log) => log.stackId === stack.id),
+      services: [{ name: service, image, ports: [], envVars: [key] }],
+      containers:
+        stack.status === "deployed"
+          ? [
+              {
+                name: service,
+                image,
+                id: stack.id,
+                state: "running",
+                status: "Up 3 weeks (healthy)",
+                createdAt,
+                labels: {},
+                networks: [],
+                ports: [{ host: 65535, container: 8080, protocol: "tcp" }],
+              },
+            ]
+          : [],
+      composeRaw: `services:\n  ${service}:\n    image: ${image}\n    environment:\n      - ${key}\n`,
+    } satisfies NonNullable<ReturnType<typeof useStackDetail>["data"]>);
+  }
+  return Object.assign(load, { preconnect: fetch.preconnect });
+}

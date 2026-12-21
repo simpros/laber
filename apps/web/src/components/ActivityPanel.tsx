@@ -141,7 +141,7 @@ export default function ActivityPanel() {
                           <path d="M8 5.5v3M8 10.5v.5" />
                         </Icon>
                       )}
-                      <span className="truncate font-mono text-xs font-medium">
+                      <span className="font-mono text-xs font-medium wrap-anywhere">
                         {activity.title}
                       </span>
                     </div>

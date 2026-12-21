@@ -89,7 +89,7 @@ export default function StackDetailPage({
               Stacks
             </Link>
             <span className="text-text-muted text-sm">/</span>
-            <h1 className="font-mono text-2xl font-semibold">
+            <h1 className="font-mono text-2xl font-semibold wrap-anywhere">
               {data.stack.name}
             </h1>
           </div>
@@ -98,7 +98,7 @@ export default function StackDetailPage({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <LifecycleToolbar
             actions={lifecycleActions}
             pendingAction={pendingAction}

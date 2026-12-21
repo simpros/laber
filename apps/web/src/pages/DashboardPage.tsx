@@ -18,7 +18,7 @@ function StatCard({
 }) {
   return (
     <Card
-      className="animate-rise min-w-0 p-3 sm:p-5"
+      className="animate-rise min-w-0 px-1 py-3 min-[375px]:px-3 sm:p-5"
       style={{ animationDelay: `${delay}ms` }}
     >
       <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
@@ -29,7 +29,7 @@ function StatCard({
           valueClassName ? ` ${valueClassName}` : ""
         }`}
       >
-        {value}
+        {value.toLocaleString()}
       </p>
     </Card>
   );
@@ -102,7 +102,7 @@ export default function DashboardPage() {
                         key={svc.name}
                         className="bg-surface-1 hover:bg-surface-3/60 flex items-center justify-between rounded-lg px-3 py-2.5 transition-colors duration-150"
                       >
-                        <span className="font-mono text-sm">
+                        <span className="mr-2 font-mono text-sm wrap-anywhere">
                           {svc.name}
                         </span>
                         <span
@@ -133,12 +133,12 @@ export default function DashboardPage() {
                     {data.recentLogs.map((log) => (
                       <div
                         key={log.id}
-                        className="flex items-center gap-3 text-sm"
+                        className="flex flex-wrap items-center gap-3 text-sm"
                       >
                         <StatusBadge tone={logTone(log.status)}>
                           {log.status}
                         </StatusBadge>
-                        <span className="text-text-secondary">
+                        <span className="text-text-secondary wrap-anywhere">
                           {log.isCore
                             ? "core"
                             : (log.stackId ?? "unknown")}

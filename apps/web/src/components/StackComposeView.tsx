@@ -41,7 +41,7 @@ export function StackComposeView({
 
   return (
     <div className="bg-surface-2 border-border overflow-hidden rounded-lg border">
-      <div className="border-border flex items-center justify-between border-b px-4 py-2">
+      <div className="border-border flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
         <span className="text-text-secondary font-mono text-xs">
           {fileName}
         </span>

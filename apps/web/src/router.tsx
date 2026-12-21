@@ -3,6 +3,7 @@ import {
   createRoute,
   createRouter,
   redirect,
+  retainSearchParams,
   useRouter,
   Outlet,
 } from "@tanstack/react-router";
@@ -96,6 +97,9 @@ function RootError() {
 }
 
 const rootRoute = createRootRoute({
+  search: import.meta.env.DEV
+    ? { middlewares: [retainSearchParams<{ data?: string }>(["data"])] }
+    : undefined,
   component: () => <Outlet />,
   errorComponent: () => <RootError />,
 });

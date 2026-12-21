@@ -9,6 +9,7 @@ export function ConfigValueField({
   id,
   name,
   entry,
+  multiline = false,
   placeholder,
   inputClassName = "w-full font-mono text-sm",
   onInput,
@@ -20,6 +21,7 @@ export function ConfigValueField({
   id?: string;
   name?: string;
   entry: SecrecyEntry;
+  multiline?: boolean;
   placeholder?: string;
   inputClassName?: string;
   onInput: (value: string) => void;
@@ -33,17 +35,31 @@ export function ConfigValueField({
 
   return (
     <div className="flex items-center gap-2">
-      <input
-        id={id}
-        name={name}
-        type={isSecret ? "password" : "text"}
-        value={entry.value}
-        onChange={(e) => onInput(e.target.value)}
-        placeholder={
-          keep ? keepPlaceholder : isSecret ? editPlaceholder : placeholder
-        }
-        className={inputClassName}
-      />
+      {multiline && !isSecret ? (
+        <textarea
+          rows={Math.min(4, entry.value.split("\n").length)}
+          value={entry.value}
+          onChange={(e) => onInput(e.target.value)}
+          placeholder={placeholder}
+          className={`min-w-0 resize-y ${inputClassName}`}
+        />
+      ) : (
+        <input
+          id={id}
+          name={name}
+          type={isSecret ? "password" : "text"}
+          value={entry.value}
+          onChange={(e) => onInput(e.target.value)}
+          placeholder={
+            keep
+              ? keepPlaceholder
+              : isSecret
+                ? editPlaceholder
+                : placeholder
+          }
+          className={`min-w-0 ${inputClassName}`}
+        />
+      )}
       <FieldActions
         entry={entry}
         onUndo={onUndo}
