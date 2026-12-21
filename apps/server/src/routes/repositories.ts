@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import * as v from "valibot";
 import {
+  getRepository,
   listRepositories,
   cloneAndRegisterRepo,
   syncRepository,
@@ -18,6 +19,9 @@ const addRepositoryBodySchema = v.object({
 export const repositoryRoutes = new Elysia()
   .get("/api/repositories", async () => {
     return listRepositories();
+  })
+  .get("/api/repositories/:id", async ({ params }) => {
+    return getRepository(params.id);
   })
   .post(
     "/api/repositories",

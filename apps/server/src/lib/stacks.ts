@@ -27,6 +27,7 @@ export async function listStacks() {
         status: stacks.status,
         relativePath: stacks.relativePath,
         composeFile: stacks.composeFile,
+        networkName: stacks.networkName,
         repositoryId: stacks.repositoryId,
         createdAt: stacks.createdAt,
         updatedAt: stacks.updatedAt,
@@ -46,6 +47,8 @@ export async function listStacks() {
 
   return allStacks.map((stack) => ({
     ...toWireStack(stack),
+    repoName: stack.repoName,
+    repoUrl: stack.repoUrl,
     envVarCount: countByStackId.get(stack.id) ?? 0,
   }));
 }
@@ -80,7 +83,10 @@ export async function getStackDetail(name: string) {
       .select()
       .from(stackEnvVars)
       .where(eq(stackEnvVars.stackId, stack.id)),
-    db.select().from(stackSecrets).where(eq(stackSecrets.stackId, stack.id)),
+    db
+      .select()
+      .from(stackSecrets)
+      .where(eq(stackSecrets.stackId, stack.id)),
     db
       .select()
       .from(deploymentLogs)
@@ -102,11 +108,7 @@ export async function getStackDetail(name: string) {
   return {
     stack: toWireStack(stack),
     envVars: envVars.map((ev) =>
-      toWireEnvVar({
-        ...ev,
-        value: ev.isSecret ? "" : ev.value,
-        hasValue: ev.value !== "",
-      })
+      toWireEnvVar(ev, { maskValue: ev.isSecret })
     ),
     secrets: detectedSecrets.map((ds) => ({
       name: ds.name,
