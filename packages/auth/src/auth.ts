@@ -1,10 +1,9 @@
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db, schema } from "@laber/db";
+import { resolveAuthConfig } from "./config";
 
-const baseURL =
-  process.env.BETTER_AUTH_BASE_URL ?? "http://localhost:5173";
-const secret = process.env.BETTER_AUTH_SECRET ?? "dev-secret-change-me";
+const { baseURL, secret } = resolveAuthConfig();
 
 function countUsers(): number {
   const row = db.$client

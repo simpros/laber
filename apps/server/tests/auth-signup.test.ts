@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll } from "bun:test";
 import { db, user } from "@laber/db";
 import { count } from "drizzle-orm";
 import { app } from "../src/app";
+import { getSessionUser } from "../src/lib/auth";
 import { OWNER_EMAIL, OWNER_PASSWORD, jsonReq, req } from "./helpers";
 
 async function userCount(): Promise<number> {
@@ -75,5 +76,28 @@ describe("single-operator sign-up", () => {
     expect(session.status).toBe(200);
     const body = (await session.json()) as { user: { email: string } };
     expect(body.user.email).toBe(OWNER_EMAIL);
+  });
+
+  it("getSessionUser returns null without a session cookie", async () => {
+    expect(await getSessionUser(req("/api/auth/get-session"))).toBeNull();
+  });
+
+  it("getSessionUser returns the user for a valid session cookie", async () => {
+    const res = await app.handle(
+      jsonReq("/api/auth/sign-in/email", "POST", {
+        email: OWNER_EMAIL,
+        password: OWNER_PASSWORD,
+      })
+    );
+    expect(res.status).toBe(200);
+    const cookie = res.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+
+    const user = await getSessionUser(
+      req("/api/auth/get-session", { headers: { cookie } })
+    );
+    expect(user?.email).toBe(OWNER_EMAIL);
   });
 });
