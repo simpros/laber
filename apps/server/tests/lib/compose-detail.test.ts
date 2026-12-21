@@ -112,6 +112,26 @@ describe("extractServices", () => {
     expect(result[0].envVars).toContain("DB_PASSWORD");
   });
 
+  it("extracts env var names from any service field", () => {
+    const compose = {
+      services: {
+        arr: {
+          image: "lscr.io/linuxserver/sabnzbd:latest",
+          hostname: "sabnzbd.${ROOT_DOMAIN}",
+          environment: ["PUID=${PUID}"],
+          labels: {
+            "traefik.http.routers.arr.rule": "Host(`arr.${ROOT_DOMAIN}`)",
+          },
+          command: ["sh", "-c", "echo $STARTUP_FLAG"],
+        },
+      },
+    };
+    const result = extractServices(compose);
+    expect(result[0].envVars).toContain("PUID");
+    expect(result[0].envVars).toContain("ROOT_DOMAIN");
+    expect(result[0].envVars).toContain("STARTUP_FLAG");
+  });
+
   it("returns empty image when not specified", () => {
     const compose = {
       services: {
@@ -217,5 +237,62 @@ describe("extractAllEnvVarNames", () => {
       },
     };
     expect(extractAllEnvVarNames(compose)).toEqual([]);
+  });
+
+  it("detects variables referenced in labels, hostname and command", () => {
+    const compose = {
+      services: {
+        prowlarr: {
+          image: "lscr.io/linuxserver/prowlarr:latest",
+          environment: ["PUID=${PUID}", "PGID=${PGID}"],
+          labels: [
+            "traefik.http.routers.prowlarr.rule=Host(`prowlarr.${ROOT_DOMAIN}`)",
+          ],
+        },
+        sabnzbd: {
+          image: "lscr.io/linuxserver/sabnzbd:latest",
+          hostname: "sabnzbd.${ROOT_DOMAIN}",
+          command: ["sh", "-c", "echo $STARTUP_FLAG"],
+        },
+      },
+    };
+    const result = extractAllEnvVarNames(compose);
+    expect(result).toContain("PUID");
+    expect(result).toContain("PGID");
+    expect(result).toContain("ROOT_DOMAIN");
+    expect(result).toContain("STARTUP_FLAG");
+    expect(result.filter((v) => v === "ROOT_DOMAIN")).toHaveLength(1);
+  });
+
+  it("walks nested maps and arrays and skips non-strings", () => {
+    const compose = {
+      services: {
+        app: {
+          image: "nginx:${IMAGE_TAG}",
+          volumes: ["${DATA_DIR}:/data:ro"],
+          ports: ["${HOST_PORT}:80"],
+          healthcheck: {
+            test: [
+              "CMD-SHELL",
+              "curl -f http://localhost:${HEALTH_PORT}/",
+            ],
+            retries: 3,
+            disable: false,
+            extra: null,
+          },
+          entrypoint: "/bin/sh -c 'exec $ENTRY_CMD'",
+          labels: {
+            "traefik.http.routers.app.rule": "Host(`app.${ROOT_DOMAIN}`)",
+          },
+        },
+      },
+    };
+    const result = extractAllEnvVarNames(compose);
+    expect(result).toContain("IMAGE_TAG");
+    expect(result).toContain("DATA_DIR");
+    expect(result).toContain("HOST_PORT");
+    expect(result).toContain("HEALTH_PORT");
+    expect(result).toContain("ENTRY_CMD");
+    expect(result).toContain("ROOT_DOMAIN");
   });
 });

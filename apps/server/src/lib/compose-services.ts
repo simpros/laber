@@ -14,23 +14,38 @@ export type ServiceInfo = {
   };
 };
 
+const envVarPattern = /\$\{?([A-Z_][A-Z0-9_]*)}?/g;
+
+function collectEnvVarNames(value: unknown, names: Set<string>): void {
+  if (typeof value === "string") {
+    for (const match of value.matchAll(envVarPattern)) {
+      names.add(match[1]);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectEnvVarNames(item, names);
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const item of Object.values(value)) {
+      collectEnvVarNames(item, names);
+    }
+  }
+}
+
 export function extractEnvVarNames(
   env: ComposeService["environment"]
 ): string[] {
   if (env === undefined) return [];
-  const varPattern = /\$\{?([A-Z_][A-Z0-9_]*)}?/g;
   const names = new Set<string>();
+  collectEnvVarNames(env, names);
+  return [...names];
+}
 
-  const values: unknown[] = Array.isArray(env) ? env : Object.values(env);
-
-  for (const val of values) {
-    if (typeof val !== "string") continue;
-    let match: RegExpExecArray | null;
-    while ((match = varPattern.exec(val)) !== null) {
-      names.add(match[1]);
-    }
-  }
-
+export function extractServiceEnvVarNames(svc: ComposeService): string[] {
+  const names = new Set<string>();
+  collectEnvVarNames(svc, names);
   return [...names];
 }
 
@@ -126,20 +141,16 @@ export function extractServices(doc: ComposeDocument): ServiceInfo[] {
       image: svc.image ?? "",
       containerName: svc.container_name,
       ports: parsePorts(svc.ports),
-      envVars: extractEnvVarNames(svc.environment),
+      envVars: extractServiceEnvVarNames(svc),
       traefikRoute: extractTraefikFromLabels(labels),
     };
   });
 }
 
 export function extractAllEnvVarNames(doc: ComposeDocument): string[] {
-  const allNames = new Set<string>();
-  for (const svc of Object.values(doc.services)) {
-    for (const name of extractEnvVarNames(svc.environment)) {
-      allNames.add(name);
-    }
-  }
-  return [...allNames];
+  const names = new Set<string>();
+  collectEnvVarNames(doc, names);
+  return [...names];
 }
 
 export function extractNetworkName(doc: ComposeDocument): string | undefined {
