@@ -17,6 +17,12 @@ const STATUS_TONE: Record<StackLogsStatus, Tone> = {
   closed: "danger",
 };
 
+const STATUS_PLACEHOLDER: Record<StackLogsStatus, string> = {
+  connecting: "Connecting to live logs...",
+  streaming: "Waiting for log output...",
+  closed: "Live stream closed",
+};
+
 export default function LiveStackLogs({
   name,
   enabled,
@@ -59,12 +65,7 @@ export default function LiveStackLogs({
         </Alert>
       )}
       <pre className="text-text-secondary bg-surface-0 max-h-72 overflow-auto rounded p-2 font-mono text-xs break-words whitespace-pre-wrap">
-        {output ||
-          (status === "streaming"
-            ? "Waiting for log output..."
-            : status === "connecting"
-              ? "Connecting to live logs..."
-              : "Live stream closed")}
+        {output || STATUS_PLACEHOLDER[status]}
       </pre>
     </section>
   );

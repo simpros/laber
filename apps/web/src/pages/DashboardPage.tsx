@@ -5,6 +5,36 @@ import { logTone } from "@/lib/status-tone";
 import { useDashboard } from "@/lib/queries/dashboard";
 import QueryStatus from "@/components/QueryStatus";
 
+function StatCard({
+  label,
+  value,
+  delay,
+  valueClassName,
+}: {
+  label: string;
+  value: number;
+  delay: number;
+  valueClassName?: string;
+}) {
+  return (
+    <Card
+      className="animate-rise min-w-0 p-3 sm:p-5"
+      style={{ animationDelay: `${delay}ms` }}
+    >
+      <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
+        {label}
+      </p>
+      <p
+        className={`mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl${
+          valueClassName ? ` ${valueClassName}` : ""
+        }`}
+      >
+        {value}
+      </p>
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
   const query = useDashboard();
 
@@ -22,43 +52,24 @@ export default function DashboardPage() {
           </div>
 
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
-            <Card
-              className="animate-rise min-w-0 p-3 sm:p-5"
-              style={{ animationDelay: "60ms" }}
-            >
-              <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
-                Total Stacks
-              </p>
-              <p className="mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
-                {data.stats.totalStacks}
-              </p>
-            </Card>
-            <Card
-              className="animate-rise min-w-0 p-3 sm:p-5"
-              style={{ animationDelay: "110ms" }}
-            >
-              <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
-                Deployed
-              </p>
-              <p
-                className={`mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl ${
-                  data.stats.deployedStacks > 0 ? "text-success" : ""
-                }`}
-              >
-                {data.stats.deployedStacks}
-              </p>
-            </Card>
-            <Card
-              className="animate-rise min-w-0 p-3 sm:p-5"
-              style={{ animationDelay: "160ms" }}
-            >
-              <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
-                Repositories
-              </p>
-              <p className="mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
-                {data.stats.repositories}
-              </p>
-            </Card>
+            <StatCard
+              label="Total Stacks"
+              value={data.stats.totalStacks}
+              delay={60}
+            />
+            <StatCard
+              label="Deployed"
+              value={data.stats.deployedStacks}
+              delay={110}
+              valueClassName={
+                data.stats.deployedStacks > 0 ? "text-success" : ""
+              }
+            />
+            <StatCard
+              label="Repositories"
+              value={data.stats.repositories}
+              delay={160}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

@@ -6,6 +6,8 @@ function service(route: ServiceInfo["traefikRoute"]): ServiceInfo {
   return {
     name: "grafana",
     image: "grafana/grafana:latest",
+    ports: [],
+    envVars: [],
     traefikRoute: route,
   };
 }
