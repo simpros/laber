@@ -1,6 +1,5 @@
 import type { ComposeDocument, ComposeService } from "./compose-parse";
 
-
 export type ServiceInfo = {
   name: string;
   image: string;
@@ -38,18 +37,9 @@ function collectEnvVarNames(value: unknown, names: Set<string>): void {
   }
 }
 
-export function extractEnvVarNames(
-  env: ComposeService["environment"]
-): string[] {
-  if (env === undefined) return [];
+export function envVarNamesIn(value: unknown): string[] {
   const names = new Set<string>();
-  collectEnvVarNames(env, names);
-  return [...names];
-}
-
-export function extractServiceEnvVarNames(svc: ComposeService): string[] {
-  const names = new Set<string>();
-  collectEnvVarNames(svc, names);
+  collectEnvVarNames(value, names);
   return [...names];
 }
 
@@ -146,19 +136,15 @@ export function extractServices(doc: ComposeDocument): ServiceInfo[] {
       image: svc.image ?? "",
       containerName: svc.container_name,
       ports: parsePorts(svc.ports),
-      envVars: extractServiceEnvVarNames(svc),
+      envVars: envVarNamesIn(svc),
       traefikRoute: extractTraefikFromLabels(labels),
     };
   });
 }
 
-export function extractAllEnvVarNames(doc: ComposeDocument): string[] {
-  const names = new Set<string>();
-  collectEnvVarNames(doc, names);
-  return [...names];
-}
-
-export function extractNetworkName(doc: ComposeDocument): string | undefined {
+export function extractNetworkName(
+  doc: ComposeDocument
+): string | undefined {
   if (!doc.networks) return undefined;
 
   const { default: defaultNet, ...rest } = doc.networks;

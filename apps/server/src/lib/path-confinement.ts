@@ -9,6 +9,7 @@ import {
   resolve,
   sep,
 } from "path";
+import { errorMessage } from "@laber/logging";
 import { ValidationError } from "./errors";
 
 const DEFAULT_SECRET_FILE_ROOTS = ["/opt/stacks"];
@@ -16,10 +17,7 @@ const DEFAULT_SECRET_FILE_ROOTS = ["/opt/stacks"];
 export function getConfiguredSecretRoots(
   env: NodeJS.ProcessEnv = process.env
 ): string[] {
-  const raw = env.SECRET_FILE_ROOTS;
-  if (raw === undefined || raw.trim() === "") {
-    return DEFAULT_SECRET_FILE_ROOTS.map((root) => resolve(root));
-  }
+  const raw = env.SECRET_FILE_ROOTS ?? "";
   const roots = raw
     .split(delimiter)
     .map((part) => part.trim())
@@ -30,7 +28,7 @@ export function getConfiguredSecretRoots(
     : DEFAULT_SECRET_FILE_ROOTS.map((root) => resolve(root));
 }
 
-function isWithin(root: string, candidate: string): boolean {
+export function isWithin(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   return (
     rel !== "" &&
@@ -52,7 +50,7 @@ function canonicalPath(path: string): string {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
         throw new ValidationError(
-          `Cannot inspect path "${path}": ${e instanceof Error ? e.message : "unknown error"}`
+          `Cannot inspect path "${path}": ${errorMessage(e)}`
         );
       }
       const parent = dirname(current);

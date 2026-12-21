@@ -272,10 +272,11 @@ export function reconcileStacksTx(
     }
   }
 
-  const { preservedEnvVars, preservedSecrets } =
-    removed.length > 0
-      ? archiveRemovedConfigTx(tx, repoId, removed)
-      : { preservedEnvVars: 0, preservedSecrets: 0 };
+  const { preservedEnvVars, preservedSecrets } = archiveRemovedConfigTx(
+    tx,
+    repoId,
+    removed
+  );
 
   if (removedStackIds.length > 0) {
     tx.delete(stacks)

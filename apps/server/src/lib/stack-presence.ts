@@ -1,6 +1,6 @@
+import { errorMessage } from "@laber/logging";
 import { ActionFailedError, ConflictError } from "./errors";
 import { listContainers } from "./docker-engine";
-
 
 // Only the probe below mints one, so removal cannot skip Docker; stacks.status is not part of the gate.
 export class RemovableClearance {
@@ -13,7 +13,9 @@ export class RemovableClearance {
     repoId: string,
     disappearing: { name: string }[]
   ): Promise<RemovableClearance> {
-    await Promise.all(disappearing.map((stack) => assertStackRemovable(stack)));
+    await Promise.all(
+      disappearing.map((stack) => assertStackRemovable(stack))
+    );
     return new RemovableClearance(
       repoId,
       disappearing.map((s) => s.name)
@@ -35,7 +37,7 @@ export async function assertStackRemovable(stack: {
     running = await countProjectContainers(stack.name);
   } catch (e) {
     throw new ActionFailedError(
-      `Cannot sync: cannot verify running containers for stack ${stack.name} (${e instanceof Error ? e.message : "unknown error"}); refusing to remove it`
+      `Cannot sync: cannot verify running containers for stack ${stack.name} (${errorMessage(e)}); refusing to remove it`
     );
   }
   if (running > 0) {
@@ -44,5 +46,3 @@ export async function assertStackRemovable(stack: {
     );
   }
 }
-
-

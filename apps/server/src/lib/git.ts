@@ -8,6 +8,7 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { errorMessage } from "@laber/logging";
 import { confineComposePath } from "./path-confinement";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
@@ -95,7 +96,8 @@ export async function pullRepo(
 
 export async function discoverStacks(
   repoDir: string,
-  stacksPath: string
+  stacksPath: string,
+  onOutput?: (chunk: string) => void
 ): Promise<
   Array<{
     name: string;
@@ -112,6 +114,7 @@ export async function discoverStacks(
     relativePath: string;
     composeFile: string;
   }> = [];
+  const skipped: Array<{ path: string; error: string }> = [];
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -127,7 +130,8 @@ export async function discoverStacks(
       if (!existsSync(composePath)) continue;
       try {
         confineComposePath(composePath, repoDir);
-      } catch {
+      } catch (e) {
+        skipped.push({ path: composePath, error: errorMessage(e) });
         continue;
       }
       stacks.push({
@@ -137,6 +141,10 @@ export async function discoverStacks(
       });
       break;
     }
+  }
+
+  for (const { path, error } of skipped) {
+    onOutput?.(`Warning: skipping compose file "${path}": ${error}\n`);
   }
 
   return stacks;

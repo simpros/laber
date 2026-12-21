@@ -10,13 +10,9 @@ import {
 import { eq, desc, count } from "drizzle-orm";
 import { listContainersSoft } from "./docker-engine";
 import { loadCompose } from "./compose-parse";
-import {
-  extractServices,
-  extractAllEnvVarNames,
-} from "./compose-services";
+import { extractServices, envVarNamesIn } from "./compose-services";
 import { getStackAndRepo } from "./stack-context";
 import { getConfiguredRootDomain } from "./core-stack";
-import { getRepoDir } from "./config";
 import { toWireLog, toWireStack, toWireEnvVar } from "./wire";
 
 export async function listStacks() {
@@ -54,8 +50,7 @@ export async function listStacks() {
   }));
 }
 
-function loadComposeForDetail(composePath: string, repoId: string) {
-  const repoDir = getRepoDir(repoId);
+function loadComposeForDetail(composePath: string, repoDir: string) {
   const loaded = loadCompose(composePath, {
     missing: "empty",
     rootDir: repoDir,
@@ -72,7 +67,7 @@ function loadComposeForDetail(composePath: string, repoId: string) {
   return {
     raw,
     services: extractServices(doc),
-    detectedEnvVars: extractAllEnvVarNames(doc),
+    detectedEnvVars: envVarNamesIn(doc),
     detectedSecrets: detectedSecrets.map((d) => ({
       ...d,
       filePath: relative(repoDir, d.filePath),
@@ -86,7 +81,7 @@ function resolveRouteHost(host: string, rootDomain?: string) {
 }
 
 export async function getStackDetail(name: string) {
-  const { stack, repo, composePath } = await getStackAndRepo(name);
+  const { stack, composePath, repoDir } = await getStackAndRepo(name);
 
   const [envVars, secrets, logs, containers, rootDomain] =
     await Promise.all([
@@ -113,7 +108,7 @@ export async function getStackDetail(name: string) {
     services: extractedServices,
     detectedEnvVars,
     detectedSecrets,
-  } = loadComposeForDetail(composePath, repo.id);
+  } = loadComposeForDetail(composePath, repoDir);
   const services = extractedServices.map((svc) =>
     svc.traefikRoute
       ? {

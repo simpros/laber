@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import { dirname, resolve } from "path";
 import * as v from "valibot";
 import { parse } from "yaml";
+import { errorMessage } from "@laber/logging";
 import { ValidationError } from "./errors";
 import { confineComposePath, confineSecretFile } from "./path-confinement";
 
@@ -62,8 +63,7 @@ export type SecretDefinition = {
 
 function extractSecrets(
   doc: ComposeDocument,
-  composePath: string,
-  options?: { allowedSecretRoots?: readonly string[] }
+  composePath: string
 ): SecretDefinition[] {
   const serviceMap = new Map<string, string[]>();
   for (const [svcName, svc] of Object.entries(doc.services)) {
@@ -109,9 +109,7 @@ function extractSecrets(
     }
     let filePath: string;
     try {
-      filePath = confineSecretFile(file, composePath, {
-        allowedRoots: options?.allowedSecretRoots,
-      });
+      filePath = confineSecretFile(file, composePath);
     } catch (e) {
       if (e instanceof ValidationError) {
         throw new ValidationError(
@@ -131,16 +129,13 @@ function extractSecrets(
 
 export function parseComposeDocument(
   content: string,
-  composePathHint = ".",
-  options?: { allowedSecretRoots?: readonly string[] }
+  composePathHint = "."
 ): { doc: ComposeDocument; secrets: SecretDefinition[] } {
   let parsed: unknown;
   try {
     parsed = parse(content);
   } catch (e) {
-    throw new ValidationError(
-      `Invalid compose file: ${e instanceof Error ? e.message : "unknown error"}`
-    );
+    throw new ValidationError(`Invalid compose file: ${errorMessage(e)}`);
   }
   const result = v.safeParse(composeDocumentSchema, parsed);
   if (!result.success) {
@@ -170,10 +165,18 @@ export function parseComposeDocument(
       .join("; ");
     throw new ValidationError(`Invalid compose file: ${detail}`);
   }
-  const secrets = extractSecrets(result.output, composePathHint, {
-    allowedSecretRoots: options?.allowedSecretRoots,
-  });
+  const secrets = extractSecrets(result.output, composePathHint);
   return { doc: result.output, secrets };
+}
+
+function readConfined(confinedPath: string): {
+  raw: string;
+  doc: ComposeDocument;
+  secrets: SecretDefinition[];
+} {
+  const raw = readFileSync(confinedPath, "utf-8");
+  const { doc, secrets } = parseComposeDocument(raw, confinedPath);
+  return { raw, doc, secrets };
 }
 
 export function loadComposeDocument(
@@ -186,9 +189,7 @@ export function loadComposeDocument(
 } {
   const rootDir = options?.rootDir ?? dirname(resolve(composePath));
   const confinedPath = confineComposePath(composePath, rootDir);
-  const raw = readFileSync(confinedPath, "utf-8");
-  const { doc, secrets } = parseComposeDocument(raw, confinedPath);
-  return { raw, doc, secrets };
+  return readConfined(confinedPath);
 }
 
 export function loadCompose(
@@ -227,10 +228,7 @@ export function loadCompose(
     );
   }
   try {
-    const { raw, doc, secrets } = loadComposeDocument(confinedPath, {
-      rootDir,
-    });
-    return { raw, doc, secrets };
+    return readConfined(confinedPath);
   } catch (e) {
     if (e instanceof ValidationError && opts.errorPrefix) {
       throw new ValidationError(

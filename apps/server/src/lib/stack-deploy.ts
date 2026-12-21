@@ -1,4 +1,4 @@
-import { db, stackEnvVars, stackSecrets } from "@laber/db";
+import { db, stackEnvVars } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { errorDetails, getLogger } from "@laber/logging";
 import { loadCompose } from "./compose-parse";
@@ -7,9 +7,11 @@ import type { DeployOptions } from "./deploy";
 import { runLoggedDeploy } from "./deploy";
 import { type getStackAndRepo, withLockedStack } from "./stack-context";
 import { ValidationError } from "./errors";
-import { getRepoDir } from "./config";
-import { getManagedSecretPath } from "./stack-secret-files";
-import { migrateStackSecretsForStack } from "./stack-secret-migration";
+import { managedSecretPathsFor } from "./stack-secret-files";
+import {
+  migrateStackSecretsForStack,
+  secretValuesFor,
+} from "./stack-secret-migration";
 
 const logger = getLogger("server", "secrets");
 
@@ -17,7 +19,8 @@ type StackRow = Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
 
 export async function resolveStackDeployInputsFor(
   stack: StackRow,
-  composePath: string
+  composePath: string,
+  repoDir: string
 ): Promise<{
   stackId: string;
   repositoryId: string;
@@ -39,18 +42,14 @@ export async function resolveStackDeployInputsFor(
   } = loadCompose(composePath, {
     missing: "error",
     errorPrefix: "Cannot deploy",
-    rootDir: getRepoDir(stack.repositoryId),
+    rootDir: repoDir,
   });
   const networkName = extractNetworkName(doc);
   const referencedDefs = defs.filter((d) => d.services.length > 0);
   let secretFiles: { name: string; filePath: string; value: string }[] =
     [];
   if (referencedDefs.length > 0) {
-    const dbSecrets = await db
-      .select()
-      .from(stackSecrets)
-      .where(eq(stackSecrets.stackId, stack.id));
-    const secretMap = new Map(dbSecrets.map((s) => [s.name, s.value]));
+    const secretMap = await secretValuesFor(stack.id);
     const missing = referencedDefs
       .filter((d) => (secretMap.get(d.name) ?? "") === "")
       .map((d) => d.name);
@@ -59,10 +58,13 @@ export async function resolveStackDeployInputsFor(
         `Cannot deploy: missing values for secret(s): ${missing.join(", ")}`
       );
     }
-    secretFiles = referencedDefs.map((d) => ({
-      name: d.name,
-      filePath: getManagedSecretPath(stack.id, d.name),
-      value: secretMap.get(d.name)!,
+    secretFiles = managedSecretPathsFor(
+      stack.id,
+      referencedDefs.map((d) => d.name)
+    ).map(({ name, filePath }) => ({
+      name,
+      filePath,
+      value: secretMap.get(name)!,
     }));
   }
 
@@ -84,7 +86,7 @@ export async function resolveStackDeployInputsFor(
 export async function deployStackByName(name: string) {
   return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
     const { stackId, deploy, composeRaw } =
-      await resolveStackDeployInputsFor(stack, composePath);
+      await resolveStackDeployInputsFor(stack, composePath, repoDir);
     const result = await runLoggedDeploy({
       title: `Deploying ${name}`,
       action: "deploy",

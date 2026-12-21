@@ -3,22 +3,24 @@ import {
   unlinkSync,
   rmSync,
   readFileSync,
-  existsSync,
   rmdirSync,
 } from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
-import { nanoid } from "nanoid";
+import { errorDetails, errorMessage, getLogger } from "@laber/logging";
 import { runComposeCommand, downProject } from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
 import { ActionFailedError, ValidationError } from "./errors";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
+import { composeSnapshotPath } from "./stack-secret-migration";
 import {
   assertManagedSecretTarget,
   ensureManagedSecretDir,
   rewriteComposeSecretFiles,
   writeFileAtomic,
 } from "./stack-secret-files";
+
+const logger = getLogger("server", "deploy");
 
 type SecretFile = {
   name: string;
@@ -87,9 +89,13 @@ function stageSecretFiles(
   }
   for (const { filePath, value } of files) {
     const target = ensureManagedSecretDir(filePath);
-    const previous = existsSync(target)
-      ? readFileSync(target, "utf-8")
-      : null;
+    let previous: string | null;
+    try {
+      previous = readFileSync(target, "utf-8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      previous = null;
+    }
     writeFileAtomic(target, value);
     staged.push({ filePath: target, previous });
   }
@@ -99,7 +105,11 @@ function rollbackStagedSecretFiles(staged: StagedSecretFile[]): void {
   for (const { filePath, previous } of [...staged].reverse()) {
     try {
       if (previous === null) {
-        unlinkSync(filePath);
+        try {
+          unlinkSync(filePath);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        }
         try {
           rmdirSync(dirname(filePath));
         } catch {
@@ -108,8 +118,11 @@ function rollbackStagedSecretFiles(staged: StagedSecretFile[]): void {
       } else {
         writeFileAtomic(filePath, previous);
       }
-    } catch {
-      // Cleanup must not mask the deploy error.
+    } catch (e) {
+      logger.warn(
+        "Could not roll back staged secret file {filePath}: {error}",
+        { filePath, error: errorDetails(e) }
+      );
     }
   }
 }
@@ -128,7 +141,7 @@ export async function deployStack(
       secretFiles.length > 0
         ? rewriteComposeSecretFiles(options.composeBytes, secretFiles)
         : options.composeBytes;
-    snapshotPath = `${options.composePath}.deploy-${nanoid(8)}.tmp`;
+    snapshotPath = composeSnapshotPath(options.composePath, "deploy");
     writeFileSync(snapshotPath, snapshotBytes, "utf-8");
     composePath = snapshotPath;
 
@@ -193,7 +206,7 @@ export async function deployStack(
         });
       } catch (downError) {
         options.onOutput?.(
-          `Deploy cleanup (down) also failed: ${downError instanceof Error ? downError.message : "unknown error"}\n`
+          `Deploy cleanup (down) also failed: ${errorMessage(downError)}\n`
         );
       }
     }

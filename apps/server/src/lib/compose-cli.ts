@@ -1,5 +1,6 @@
 import { existsSync } from "fs";
 import { dirname } from "path";
+import { errorMessage } from "@laber/logging";
 import { buildComposeEnv } from "./compose-env";
 import { ActionFailedError } from "./errors";
 import {
@@ -104,7 +105,7 @@ export async function downProject(options: {
     containers = await listContainers(projectName);
   } catch (e) {
     throw new ActionFailedError(
-      `Cannot bring down ${projectName}: Docker is unreadable (${e instanceof Error ? e.message : "unknown error"})`
+      `Cannot bring down ${projectName}: Docker is unreadable (${errorMessage(e)})`
     );
   }
   let output = "";
@@ -117,7 +118,7 @@ export async function downProject(options: {
       onOutput?.(line);
     } catch (e) {
       throw new ActionFailedError(
-        `Cannot bring down ${projectName}: failed to remove container ${c.name} (${e instanceof Error ? e.message : "unknown error"})`
+        `Cannot bring down ${projectName}: failed to remove container ${c.name} (${errorMessage(e)})`
       );
     }
   }
