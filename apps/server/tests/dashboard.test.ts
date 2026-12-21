@@ -2,12 +2,12 @@ import "./setup";
 import { describe, it, expect, beforeAll } from "bun:test";
 import { db, repositories, stacks, deploymentLogs } from "@laber/db";
 import { app } from "../src/app";
-import { signUp, req } from "./helpers";
+import { ownerSession, req } from "./helpers";
 
 let cookie = "";
 
 beforeAll(async () => {
-  ({ cookie } = await signUp());
+  ({ cookie } = await ownerSession());
 });
 
 describe("GET /api/dashboard", () => {

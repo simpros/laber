@@ -11,7 +11,7 @@ import { repositoryRoutes } from "./routes/repositories";
 import { activityRoutes } from "./routes/activity";
 import { logRoutes } from "./routes/logs";
 
-async function requireSession({
+async function requireOwner({
   request,
   set,
 }: {
@@ -19,6 +19,7 @@ async function requireSession({
   set: { status?: number | string };
 }) {
   if (request.method === "OPTIONS") return;
+  // Single-operator model: any authenticated session is the owner.
   const user = await getSessionUser(request);
   if (!user) {
     set.status = 401;
@@ -47,7 +48,7 @@ export function createApp() {
     })
     .all("/api/auth/*", ({ request }) => auth.handler(request))
     .use(setupRoutes)
-    .guard({ beforeHandle: requireSession }, (app) =>
+    .guard({ beforeHandle: requireOwner }, (app) =>
       app
         .use(dashboardRoutes)
         .use(stackRoutes)
