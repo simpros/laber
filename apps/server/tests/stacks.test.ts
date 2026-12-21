@@ -1022,6 +1022,16 @@ describe("PUT /api/stacks/:name/env", () => {
       )
     );
     expect(bad.status).toBe(400);
+
+    const badKey = await app.handle(
+      jsonReq(
+        "/api/stacks/env-save/env",
+        "PUT",
+        { entries: [{ key: "BAD\nKEY", value: "v", isSecret: false }] },
+        cookie
+      )
+    );
+    expect(badKey.status).toBe(400);
   });
 });
 

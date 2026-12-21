@@ -1,5 +1,6 @@
 import { existsSync } from "fs";
 import { dirname } from "path";
+import { buildComposeEnv } from "./compose-env";
 import { ActionFailedError } from "./errors";
 import {
   listContainers,
@@ -19,10 +20,7 @@ async function execCompose(options: {
   }
   args.push(...options.command);
 
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[key] = value;
-  }
+  const env = buildComposeEnv();
 
   const proc = Bun.spawn(["docker", ...args], {
     env,

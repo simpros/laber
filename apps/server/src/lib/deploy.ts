@@ -11,7 +11,7 @@ import { tmpdir } from "os";
 import { nanoid } from "nanoid";
 import { runComposeCommand, downProject } from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
-import { ActionFailedError } from "./errors";
+import { ActionFailedError, ValidationError } from "./errors";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
 
 type SecretFile = {
@@ -34,17 +34,30 @@ type DeployOptions = {
 
 export type { DeployOptions };
 
+export function assertValidEnvKey(key: string): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+    throw new ValidationError(
+      `Invalid environment variable key: ${JSON.stringify(key)}`
+    );
+  }
+}
+
 export function escapeEnvValue(value: string): string {
-  if (!/[\s#"'\\]/.test(value)) return value;
-  return `"${value
+  if (!/[\s#"'\\$]/.test(value)) return value;
+  const escaped = value
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')
     .replace(/\n/g, "\\n")
     .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t")}"`;
+    .replace(/\t/g, "\\t")
+    .replace(/\$/g, "$$$$");
+  return `"${escaped}"`;
 }
 
 function writeEnvFile(envVars: Record<string, string>): string {
+  for (const key of Object.keys(envVars)) {
+    assertValidEnvKey(key);
+  }
   const envPath = join(tmpdir(), `laber-env-${Date.now()}.env`);
   const content = Object.entries(envVars)
     .map(([k, v]) => `${k}=${escapeEnvValue(v)}`)
