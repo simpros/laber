@@ -66,6 +66,7 @@ export default function AuthCredentialsForm({
               {(field) => (
                 <input
                   id="name"
+                  autoComplete="name"
                   type="text"
                   required
                   placeholder="Admin"
@@ -89,6 +90,9 @@ export default function AuthCredentialsForm({
             {(field) => (
               <input
                 id="email"
+                autoCapitalize="none"
+                autoComplete="username"
+                autoCorrect="off"
                 type="email"
                 required
                 placeholder="admin@homelab.local"
@@ -111,6 +115,10 @@ export default function AuthCredentialsForm({
             {(field) => (
               <input
                 id="password"
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
+                enterKeyHint="done"
                 type="password"
                 required
                 minLength={mode === "setup" ? 8 : undefined}

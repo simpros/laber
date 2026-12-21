@@ -145,6 +145,9 @@ export default function StackEnvEditor({
                   update(i, { key: e.target.value, dirty: true })
                 }
                 placeholder="KEY"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 className="w-full min-w-0 font-mono text-xs lg:w-48"
               />
               <div className="min-w-0 basis-full lg:flex-[1_1_14rem]">

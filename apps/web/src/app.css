@@ -1,6 +1,64 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src";
 
+@custom-variant active (&:is(:active, [data-pressed]));
+
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+.safe-area {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+a[href],
+label:has(input[type="checkbox"]) {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@layer base {
+  :where(button:not(:disabled, [tabindex="-1"]), a[href]):is(
+    :active,
+    [data-pressed]
+  ) {
+    scale: 0.97;
+  }
+}
+
+@media (pointer: coarse) {
+  button,
+  a[href],
+  label:has(input[type="checkbox"]),
+  input:not([type="checkbox"]),
+  textarea,
+  select {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  button > svg:only-child {
+    margin-inline: auto;
+  }
+}
+
 /* Match the Google fonts' line metrics and mean advance across the UI labels. */
 @font-face {
   font-family: "DM Sans Fallback";
@@ -43,7 +101,8 @@
 
 @theme {
   --font-sans: "DM Sans", "DM Sans Fallback", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, monospace;
+  --font-mono:
+    "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, monospace;
   --color-surface-0: #09090b;
   --color-surface-1: #111113;
   --color-surface-2: #18181b;
@@ -174,13 +233,18 @@ select {
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
+  @media (pointer: coarse) {
+    font-size: max(1rem, 16px);
+  }
   outline: none;
   transition:
     border-color 150ms ease,
     box-shadow 150ms ease;
 
-  &:hover {
-    border-color: var(--color-border-hover);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-border-hover);
+    }
   }
 
   &:focus {

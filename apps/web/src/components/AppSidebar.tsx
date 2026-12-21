@@ -190,7 +190,7 @@ export default function AppSidebar({
         </span>
       </div>
 
-      <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-3">
         {nav.map((item) => (
           <NavLink
             key={item.to}

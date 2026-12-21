@@ -37,6 +37,10 @@ export function ConfigValueField({
     <div className="flex items-center gap-2">
       {multiline && !isSecret ? (
         <textarea
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          wrap="off"
           rows={Math.min(4, entry.value.split("\n").length)}
           value={entry.value}
           onChange={(e) => onInput(e.target.value)}
@@ -45,6 +49,9 @@ export function ConfigValueField({
         />
       ) : (
         <input
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           id={id}
           name={name}
           type={isSecret ? "password" : "text"}

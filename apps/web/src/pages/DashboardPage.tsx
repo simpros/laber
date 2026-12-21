@@ -86,7 +86,7 @@ export default function DashboardPage() {
                     </p>
                     <Link
                       to="/core"
-                      className="text-accent hover:text-accent-hover mt-2 inline-block text-sm"
+                      className="text-accent hover:text-accent-hover mt-2 inline-flex items-center text-sm"
                     >
                       Configure now
                     </Link>

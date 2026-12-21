@@ -29,7 +29,7 @@ export default function Layout({
 
   return (
     <div
-      className="flex h-dvh overflow-hidden"
+      className="safe-area flex h-dvh overflow-hidden"
       onClick={() => setSidebarOpen(false)}
     >
       <aside className="bg-surface-1 border-border hidden w-60 shrink-0 flex-col border-r md:flex">
@@ -52,7 +52,7 @@ export default function Layout({
           tabIndex={-1}
         ></button>
         <aside
-          className={`bg-surface-1 border-border relative z-50 flex h-full w-60 flex-col border-r transition-transform duration-300 ease-(--ease-drawer) ${
+          className={`safe-area bg-surface-1 border-border relative z-50 flex h-full w-60 flex-col border-r transition-transform duration-300 ease-(--ease-drawer) ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
@@ -63,7 +63,7 @@ export default function Layout({
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col [contain:paint]">
-        <header className="bg-surface-1/80 border-border flex items-center gap-3 border-b px-4 py-3 backdrop-blur-md md:hidden">
+        <header className="bg-surface-1/80 border-border flex items-center gap-3 border-b px-4 py-3 backdrop-blur-md pointer-coarse:py-1 md:hidden">
           <button
             type="button"
             onClick={(e) => {
@@ -84,7 +84,7 @@ export default function Layout({
           <ActivityLauncher iconOnly />
         </header>
 
-        <main className="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <main className="flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
           <div className="mx-auto w-full max-w-6xl p-4 sm:p-6 md:p-8">
             {children}
           </div>

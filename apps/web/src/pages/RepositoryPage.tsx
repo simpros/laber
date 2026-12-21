@@ -91,7 +91,7 @@ export default function RepositoryPage() {
       />
 
       {(showAddForm || data.repositories.length === 0) && (
-        <form onSubmit={handleAddSubmit}>
+        <form onSubmit={handleAddSubmit} autoCapitalize="none" autoCorrect="off" spellCheck={false}>
           <Card className="p-5">
             <h2 className="mb-4 text-sm font-medium">Add Repository</h2>
             <div className="space-y-3">

@@ -12,7 +12,7 @@ export default function AuthLayout({
   children,
 }: AuthLayoutProps) {
   return (
-    <div className="flex min-h-dvh items-center justify-center p-4">
+    <div className="flex min-h-dvh items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]">
       <div className="animate-rise w-full max-w-sm">
         <div className="mb-8 text-center">
           <div className="bg-accent shadow-accent/30 mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-xl font-mono text-xl font-bold text-white shadow-lg">

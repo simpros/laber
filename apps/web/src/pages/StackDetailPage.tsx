@@ -84,7 +84,7 @@ export default function StackDetailPage({
           <div className="flex items-center gap-3">
             <Link
               to="/stacks"
-              className="text-text-muted hover:text-text-secondary text-sm"
+              className="text-text-muted hover:text-text-secondary inline-flex items-center text-sm"
             >
               Stacks
             </Link>
@@ -118,7 +118,7 @@ export default function StackDetailPage({
       <div
         role="tablist"
         aria-label="Stack sections"
-        className="border-border flex gap-0 overflow-x-auto border-b"
+        className="border-border flex gap-0 overflow-x-auto overscroll-x-contain border-b"
       >
         {tabs.map((t) => (
           <button

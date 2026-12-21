@@ -33,7 +33,7 @@ export default function StackDeploymentLogs({
             </span>
           </div>
           {log.output && (
-            <pre className="text-text-muted bg-surface-0 mt-2 max-h-32 overflow-auto rounded p-2 font-mono text-xs">
+            <pre className="text-text-muted bg-surface-0 mt-2 max-h-32 overflow-auto overscroll-contain rounded p-2 font-mono text-xs">
               {log.output}
             </pre>
           )}

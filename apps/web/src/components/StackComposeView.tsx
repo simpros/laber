@@ -73,6 +73,9 @@ export function StackComposeView({
       {editing ? (
         <div className="p-4">
           <textarea
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={24}
@@ -98,7 +101,7 @@ export function StackComposeView({
           />
         </div>
       ) : (
-        <pre className="text-text-primary overflow-auto p-4 font-mono text-xs leading-relaxed">
+        <pre className="text-text-primary overflow-auto overscroll-x-contain p-4 font-mono text-xs leading-relaxed">
           {content}
         </pre>
       )}

@@ -65,7 +65,7 @@ export default function ActivityPanel() {
         ref={panelRef}
         id="activity-panel"
         tabIndex={-1}
-        className={`bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl transition-transform duration-300 ease-(--ease-drawer) outline-none ${
+        className={`safe-area bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl transition-transform duration-300 ease-(--ease-drawer) outline-none ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
         inert={!open}
@@ -109,7 +109,7 @@ export default function ActivityPanel() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto" ref={panelBody}>
+        <div className="flex-1 overflow-y-auto overscroll-contain" ref={panelBody}>
           {activities.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-2">
               <Icon
@@ -154,7 +154,7 @@ export default function ActivityPanel() {
                       data-active-output={
                         activity.status === "running" ? "" : undefined
                       }
-                      className="bg-surface-0 border-border text-text-secondary mt-2 max-h-48 overflow-y-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap"
+                      className="bg-surface-0 border-border text-text-secondary mt-2 max-h-48 overflow-y-auto overscroll-contain rounded-lg border p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap"
                     >
                       {activity.output.trimEnd()}
                     </pre>
