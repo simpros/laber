@@ -1,9 +1,49 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src";
 
+/* Match the Google fonts' line metrics and mean advance across the UI labels. */
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 400;
+  size-adjust: 104.45%;
+  ascent-override: 94.98%;
+  descent-override: 29.68%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 500;
+  size-adjust: 106.23%;
+  ascent-override: 93.38%;
+  descent-override: 29.18%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial Bold"), local("Liberation Sans Bold");
+  font-weight: 600 700;
+  size-adjust: 101.8%;
+  ascent-override: 97.45%;
+  descent-override: 30.45%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Courier New"), local("Liberation Mono");
+  size-adjust: 99.98%;
+  ascent-override: 102.02%;
+  descent-override: 30.01%;
+  line-gap-override: 0%;
+}
+
 @theme {
-  --font-sans: "DM Sans", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "DM Sans", "DM Sans Fallback", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, monospace;
   --color-surface-0: #09090b;
   --color-surface-1: #111113;
   --color-surface-2: #18181b;

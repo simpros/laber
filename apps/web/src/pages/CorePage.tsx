@@ -27,6 +27,7 @@ import MutationNotice from "@/components/MutationNotice";
 import QueryStatus from "@/components/QueryStatus";
 import LifecycleToolbar from "@/components/LifecycleToolbar";
 import ConfigValueField from "@/components/ConfigValueField";
+import StableLabel from "@/components/StableLabel";
 
 type FieldState = SecrecyEntry & {
   key: CoreKey;
@@ -91,6 +92,7 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
       <div className="mb-6">
         <MutationNotice
           mutation={saveMutation}
+          pendingLabel="Saving configuration..."
           errorFallback="Save failed"
         />
       </div>
@@ -118,7 +120,7 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
                   >
                     <label
                       htmlFor={keyDef.key}
-                      className="text-text-secondary text-sm font-medium"
+                      className="text-text-secondary flex flex-wrap items-center justify-between gap-y-1 text-sm font-medium"
                     >
                       {keyDef.label}
                       <SecretBadge entry={field} />
@@ -164,7 +166,7 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
           type="submit"
           disabled={saveMutation.isPending}
         >
-          {saveMutation.isPending ? "Saving..." : "Save Configuration"}
+          <StableLabel active={saveMutation.isPending} idle="Save Configuration" alternate="Saving..." />
         </Button>
       </div>
     </form>
@@ -196,6 +198,7 @@ export default function CorePage() {
 
           <MutationNotice
             mutation={actionMutation}
+            pendingLabel="Updating core services..."
             errorFallback="Action failed"
             linkActivity
           />

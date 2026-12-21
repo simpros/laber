@@ -10,6 +10,7 @@ import {
 import { useApiMutation } from "@/lib/queries/actions";
 import MutationNotice from "@/components/MutationNotice";
 import QueryStatus from "@/components/QueryStatus";
+import StableLabel from "@/components/StableLabel";
 
 export default function RepositoryPage() {
   const query = useRepositories();
@@ -76,10 +77,12 @@ export default function RepositoryPage() {
       {/* One notice per action so a stale failure can't hide behind a sibling's success. */}
       <MutationNotice
         mutation={addMutation}
+        pendingLabel="Discovering stacks..."
         errorFallback="Failed to add repository"
       />
       <MutationNotice
         mutation={syncMutation}
+        pendingLabel="Syncing repository..."
         errorFallback="Failed to sync repository"
       />
       <MutationNotice
@@ -187,9 +190,7 @@ export default function RepositoryPage() {
                 type="submit"
                 disabled={addMutation.isPending}
               >
-                {addMutation.isPending
-                  ? "Adding..."
-                  : "Add & Discover Stacks"}
+                <StableLabel active={addMutation.isPending} idle="Add & Discover Stacks" alternate="Adding..." />
               </Button>
               {data.repositories.length > 0 && (
                 <Button
@@ -218,8 +219,8 @@ export default function RepositoryPage() {
                 {repo.url}
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-text-muted text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-text-muted min-w-[15ch] text-xs tabular-nums">
                 Synced {timeAgo(repo.lastSyncedAt)}
               </span>
               <Button
@@ -228,7 +229,7 @@ export default function RepositoryPage() {
                 disabled={syncMutation.isPending}
                 onClick={() => handleSync(repo.id)}
               >
-                {syncingRepoId === repo.id ? "Syncing..." : "Sync"}
+                <StableLabel active={syncingRepoId === repo.id} idle="Sync" alternate="Syncing..." />
               </Button>
               <button
                 type="button"

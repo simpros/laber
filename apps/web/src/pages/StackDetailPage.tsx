@@ -110,6 +110,7 @@ export default function StackDetailPage({
 
       <MutationNotice
         mutation={actionMutation}
+        pendingLabel="Updating stack..."
         errorFallback="Action failed"
         linkActivity
       />

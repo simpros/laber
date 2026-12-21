@@ -146,7 +146,7 @@ export default function DashboardPage() {
                         <span className="text-text-muted font-mono text-xs">
                           {log.action}
                         </span>
-                        <span className="text-text-muted ml-auto text-xs">
+                        <span className="text-text-muted ml-auto text-xs tabular-nums">
                           {log.createdAt ? timeAgo(log.createdAt) : ""}
                         </span>
                       </div>

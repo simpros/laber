@@ -217,7 +217,7 @@ export default function AppSidebar({
 
       <div className="border-border border-t px-4 py-3">
         <div className="flex items-center justify-between">
-          <div className="min-w-0">
+          <div className="min-h-9 min-w-0">
             <p className="text-text-primary truncate text-sm font-medium" title={user?.name}>
               {user?.name ?? ""}
             </p>

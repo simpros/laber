@@ -84,7 +84,7 @@ export default function Layout({
           <ActivityLauncher iconOnly />
         </header>
 
-        <main className="flex-1 overflow-y-auto">
+        <main className="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div className="mx-auto w-full max-w-6xl p-4 sm:p-6 md:p-8">
             {children}
           </div>

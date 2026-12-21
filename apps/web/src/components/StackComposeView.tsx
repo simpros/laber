@@ -4,6 +4,7 @@ import { useApiMutation } from "@/lib/queries/actions";
 import { stackComposeSave } from "@/lib/queries/stacks";
 import MutationNotice from "@/components/MutationNotice";
 import { Icon } from "@laber/ui";
+import StableLabel from "./StableLabel";
 
 export function StackComposeView({
   content,
@@ -51,7 +52,7 @@ export function StackComposeView({
             onClick={toggleEditing}
             className="text-text-muted hover:text-text-secondary flex items-center gap-1 text-xs transition-colors"
           >
-            {editing ? "Cancel" : "Edit"}
+            <StableLabel active={editing} idle="Edit" alternate="Cancel" />
           </button>
           <button
             type="button"
@@ -65,7 +66,7 @@ export function StackComposeView({
                 <path d="M5 2H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V5M5 2h4l3 3v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" />
               )}
             </Icon>
-            {copied ? "Copied" : "Copy"}
+            <StableLabel active={copied} idle="Copy" alternate="Copied" />
           </button>
         </div>
       </div>
@@ -77,7 +78,6 @@ export function StackComposeView({
             rows={24}
             className="w-full font-mono text-xs"
           />
-          <MutationNotice mutation={saveMutation} errorFallback="Save failed" />
           <div className="mt-2 flex justify-end">
             <Button
               variant="primary"
@@ -85,9 +85,17 @@ export function StackComposeView({
               disabled={saveMutation.isPending}
               onClick={() => saveMutation.mutate(draft)}
             >
-              {saveMutation.isPending ? "Saving..." : "Save Compose"}
+              <StableLabel
+                active={saveMutation.isPending}
+                idle="Save Compose"
+                alternate="Saving..."
+              />
             </Button>
           </div>
+          <MutationNotice
+            mutation={saveMutation}
+            errorFallback="Save failed"
+          />
         </div>
       ) : (
         <pre className="text-text-primary overflow-auto p-4 font-mono text-xs leading-relaxed">

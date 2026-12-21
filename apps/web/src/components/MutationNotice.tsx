@@ -23,15 +23,28 @@ export function noticeFor(
 
 function MutationNotice({
   mutation,
+  pendingLabel,
   errorFallback,
   linkActivity,
 }: {
   mutation: NoticeMutation;
+  pendingLabel?: string;
   errorFallback: string;
   linkActivity?: boolean;
 }) {
   const { setOpen } = useActivity();
   const notice = noticeFor(mutation);
+  // Open the result slot with the action, not when the response arrives.
+  if (mutation.isPending && pendingLabel) {
+    return (
+      <div
+        role="status"
+        className="border-border text-text-secondary rounded-xl border p-4 text-sm"
+      >
+        {pendingLabel}
+      </div>
+    );
+  }
   if (notice.kind === "hidden") return null;
   if (notice.kind === "success") {
     return (
@@ -50,7 +63,10 @@ function MutationNotice({
     );
   }
   return (
-    <Alert variant="error" className="wrap-anywhere">
+    <Alert
+      variant="error"
+      className={pendingLabel ? "wrap-anywhere" : "mt-3 wrap-anywhere"}
+    >
       {toErrorMessage(notice.error, errorFallback)}
     </Alert>
   );

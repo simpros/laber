@@ -81,7 +81,7 @@ export default function ActivityPanel() {
             </Icon>
             <span className="text-sm font-semibold">Activity</span>
             {hasRunning && (
-              <span className="bg-accent/15 text-accent rounded px-1.5 py-0.5 text-[10px] font-medium">
+              <span className="bg-accent/15 text-accent rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
                 {runningCount} running
               </span>
             )}

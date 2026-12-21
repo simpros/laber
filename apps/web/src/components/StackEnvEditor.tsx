@@ -17,6 +17,7 @@ import { stackEnvSave, type StackEnvPayload } from "@/lib/queries/stacks";
 import SecretBadge from "@/components/SecretBadge";
 import MutationNotice from "@/components/MutationNotice";
 import ConfigValueField from "@/components/ConfigValueField";
+import StableLabel from "@/components/StableLabel";
 
 export type EnvEntry = {
   key: string;
@@ -134,7 +135,10 @@ export default function StackEnvEditor({
         {entries.map((entry, i) => {
           const isDetected = detectedEnvVars.includes(entry.key);
           return (
-            <div key={entry.id} className="flex flex-wrap items-center gap-2">
+            <div
+              key={entry.id}
+              className="flex flex-wrap items-center gap-2"
+            >
               <input
                 value={entry.key}
                 onChange={(e) =>
@@ -195,13 +199,6 @@ export default function StackEnvEditor({
         })}
       </div>
 
-      <div className="mt-2">
-        <MutationNotice
-          mutation={saveMutation}
-          errorFallback="Save failed"
-        />
-      </div>
-
       <div className="mt-4 flex gap-2">
         <Button
           variant="secondary"
@@ -217,7 +214,11 @@ export default function StackEnvEditor({
           type="submit"
           disabled={saveMutation.isPending}
         >
-          {saveMutation.isPending ? "Saving..." : "Save"}
+          <StableLabel
+            active={saveMutation.isPending}
+            idle="Save"
+            alternate="Saving..."
+          />
         </Button>
       </div>
 
@@ -264,6 +265,10 @@ export default function StackEnvEditor({
           </div>
         </div>
       )}
+      <MutationNotice
+        mutation={saveMutation}
+        errorFallback="Save failed"
+      />
     </form>
   );
 }
