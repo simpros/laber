@@ -65,12 +65,14 @@ export default function Layout({
       <div className="flex min-w-0 flex-1 flex-col [contain:paint]">
         <header className="bg-surface-1/80 border-border flex items-center gap-3 border-b px-4 py-3 backdrop-blur-md md:hidden">
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               setSidebarOpen(true);
             }}
-            className="text-text-secondary hover:text-text-primary -ml-1 rounded-md p-1 transition-colors"
+            className="text-text-secondary hover:bg-surface-2 hover:text-text-primary -ml-1 rounded-md p-1 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
             aria-label="Open sidebar"
+            aria-expanded={sidebarOpen}
           >
             <Icon>
               <path d="M2 4h12M2 8h12M2 12h12" />

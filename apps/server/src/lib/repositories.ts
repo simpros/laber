@@ -34,20 +34,18 @@ type RemoteTree = Pick<
   "url" | "branch" | "sshPrivateKey"
 >;
 
+// runTranscript appends the thrown error message once; emit it there.
 function gitFailure(
-  onOutput: (chunk: string) => void,
   e: unknown,
   verb: "Clone failed" | "Sync failed"
 ): never {
   const message = e instanceof Error ? e.message : "Unknown error";
-  onOutput(`${verb}: ${message}\n`);
-  throw new ActionFailedError(verb);
+  throw new ActionFailedError(`${verb}: ${message}`);
 }
 
 async function cloneRemoteTree(
   repoDir: string,
-  remote: RemoteTree,
-  onOutput: (chunk: string) => void
+  remote: RemoteTree
 ): Promise<void> {
   try {
     await cloneRepo(
@@ -57,23 +55,22 @@ async function cloneRemoteTree(
       remote.sshPrivateKey ?? undefined
     );
   } catch (e) {
-    gitFailure(onOutput, e, "Clone failed");
+    gitFailure(e, "Clone failed");
   }
 }
 
 async function pullOrCloneRemoteTree(
   repoDir: string,
-  remote: RemoteTree,
-  onOutput: (chunk: string) => void
+  remote: RemoteTree
 ): Promise<void> {
   if (!existsSync(repoDir)) {
-    await cloneRemoteTree(repoDir, remote, onOutput);
+    await cloneRemoteTree(repoDir, remote);
     return;
   }
   try {
     await pullRepo(repoDir, remote.sshPrivateKey ?? undefined);
   } catch (e) {
-    gitFailure(onOutput, e, "Sync failed");
+    gitFailure(e, "Sync failed");
   }
 }
 
@@ -187,7 +184,7 @@ export async function cloneAndRegisterRepo(input: AddRepositoryInput) {
       failureMessage: `Failed to clone repository ${input.name}`,
       run: async (onOutput) => {
         onOutput(`Cloning ${input.url} (branch: ${input.branch})...\n`);
-        await cloneRemoteTree(repoDir, remote, onOutput);
+        await cloneRemoteTree(repoDir, remote);
         onOutput("Clone complete. Discovering stacks...\n");
 
         const applied = await applyDiscoveredRepo({
@@ -247,7 +244,7 @@ export async function syncRepository(id: string) {
     run: async (onOutput) => {
       onOutput(`Pulling latest changes from ${repo.url}...\n`);
       const repoDir = getRepoDir(repo.id);
-      await pullOrCloneRemoteTree(repoDir, repo, onOutput);
+      await pullOrCloneRemoteTree(repoDir, repo);
       onOutput("Pull complete. Discovering stacks...\n");
 
       const applied = await applyDiscoveredRepo({

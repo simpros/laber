@@ -23,6 +23,7 @@ export function LifecycleToolbar<TAction extends string>({
           key={item.action}
           variant={item.variant ?? "secondary"}
           size={size}
+          className="max-sm:min-h-11"
           disabled={disabled || isPending}
           onClick={() => onAction(item.action)}
         >

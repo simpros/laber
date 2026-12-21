@@ -8,6 +8,7 @@ export type ServiceInfo = {
   ports: Array<{ host?: number; container: number }>;
   envVars: string[];
   traefikRoute?: {
+    host: string;
     subdomain: string;
     port: number;
     routerName: string;
@@ -105,7 +106,8 @@ function extractTraefikFromLabels(
   const rule = labels[ruleKey];
 
   const hostMatch = rule.match(/Host\(`([^`]+)`\)/);
-  const subdomain = hostMatch?.[1]?.split(".")[0] ?? "";
+  const host = hostMatch?.[1] ?? "";
+  const subdomain = host.split(".")[0] ?? "";
 
   const portKey = Object.keys(labels).find(
     (k) =>
@@ -115,7 +117,7 @@ function extractTraefikFromLabels(
   );
   const port = portKey ? parseInt(labels[portKey], 10) : 0;
 
-  return { subdomain, port, routerName };
+  return { host, subdomain, port, routerName };
 }
 
 export function extractServices(doc: ComposeDocument): ServiceInfo[] {

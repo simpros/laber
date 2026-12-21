@@ -13,6 +13,23 @@ export default function ActivityPanel() {
   const { activities, open, setOpen, hasRunning, runningCount, clear } =
     useActivity();
   const panelBody = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      const active = document.activeElement;
+      previousFocus.current =
+        active instanceof HTMLElement ? active : null;
+      panelRef.current?.focus();
+    } else if (!open && wasOpen.current) {
+      const target = previousFocus.current;
+      if (target?.isConnected) target.focus();
+      previousFocus.current = null;
+    }
+    wasOpen.current = open;
+  }, [open]);
 
   useEffect(() => {
     const first = activities[0];
@@ -45,11 +62,15 @@ export default function ActivityPanel() {
       ></button>
 
       <div
-        className={`bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl transition-transform duration-300 ease-(--ease-drawer) ${
+        ref={panelRef}
+        id="activity-panel"
+        tabIndex={-1}
+        className={`bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl transition-transform duration-300 ease-(--ease-drawer) outline-none ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
         inert={!open}
         role="dialog"
+        aria-modal="true"
         aria-label="Activity"
       >
         <div className="border-border flex items-center justify-between border-b px-4 py-3">
@@ -69,7 +90,7 @@ export default function ActivityPanel() {
             {activities.length > 0 && !hasRunning && (
               <button
                 onClick={clear}
-                className="text-text-muted hover:text-text-secondary rounded-md p-1.5 text-xs transition-colors"
+                className="text-text-muted hover:bg-surface-2 hover:text-text-secondary rounded-md p-1.5 text-xs transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
                 title="Clear completed"
               >
                 Clear
@@ -77,8 +98,9 @@ export default function ActivityPanel() {
             )}
             <button
               onClick={() => setOpen(false)}
-              className="text-text-muted hover:text-text-primary rounded-md p-1.5 transition-colors"
+              className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
               title="Close panel"
+              aria-label="Close panel"
             >
               <Icon>
                 <path d="M4 4l8 8M12 4l-8 8" />
@@ -132,7 +154,7 @@ export default function ActivityPanel() {
                       data-active-output={
                         activity.status === "running" ? "" : undefined
                       }
-                      className="bg-surface-0 border-border text-text-secondary mt-2 max-h-48 overflow-y-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap"
+                      className="bg-surface-0 border-border text-text-secondary mt-2 max-h-48 overflow-y-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap"
                     >
                       {activity.output.trimEnd()}
                     </pre>

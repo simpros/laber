@@ -230,8 +230,9 @@ export default function RepositoryPage() {
               </Button>
               <button
                 type="button"
-                className="text-text-muted hover:text-danger p-1.5 transition-colors"
+                className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
                 title="Remove repository"
+                aria-label="Remove repository"
                 onClick={() => handleRemove(repo.id)}
               >
                 <Icon>

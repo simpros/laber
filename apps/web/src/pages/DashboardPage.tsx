@@ -21,37 +21,41 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4">
             <Card
-              className="animate-rise p-5"
+              className="animate-rise min-w-0 p-3 sm:p-5"
               style={{ animationDelay: "60ms" }}
             >
-              <p className="text-text-muted text-xs font-medium tracking-wider uppercase">
+              <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
                 Total Stacks
               </p>
-              <p className="mt-2 font-mono text-3xl font-bold tabular-nums">
+              <p className="mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
                 {data.stats.totalStacks}
               </p>
             </Card>
             <Card
-              className="animate-rise p-5"
+              className="animate-rise min-w-0 p-3 sm:p-5"
               style={{ animationDelay: "110ms" }}
             >
-              <p className="text-text-muted text-xs font-medium tracking-wider uppercase">
+              <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
                 Deployed
               </p>
-              <p className="text-success mt-2 font-mono text-3xl font-bold tabular-nums">
+              <p
+                className={`mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl ${
+                  data.stats.deployedStacks > 0 ? "text-success" : ""
+                }`}
+              >
                 {data.stats.deployedStacks}
               </p>
             </Card>
             <Card
-              className="animate-rise p-5"
+              className="animate-rise min-w-0 p-3 sm:p-5"
               style={{ animationDelay: "160ms" }}
             >
-              <p className="text-text-muted text-xs font-medium tracking-wider uppercase">
+              <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
                 Repositories
               </p>
-              <p className="mt-2 font-mono text-3xl font-bold tabular-nums">
+              <p className="mt-1.5 font-mono text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
                 {data.stats.repositories}
               </p>
             </Card>

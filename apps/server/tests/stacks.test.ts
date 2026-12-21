@@ -15,6 +15,7 @@ import {
   stackEnvVars,
   stackSecrets,
   deploymentLogs,
+  coreConfig,
 } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
@@ -209,6 +210,47 @@ describe("GET /api/stacks/:name", () => {
       req("/api/stacks/invalid-compose-detail", { headers: { cookie } })
     );
     expect(res.status).toBe(400);
+  });
+
+  it("resolves the traefik route host from ROOT_DOMAIN when configured", async () => {
+    const TRAEFIK_COMPOSE = [
+      "services:",
+      "  grafana:",
+      "    image: grafana/grafana:latest",
+      "    labels:",
+      "      - traefik.http.routers.grafana.rule=Host(`grafana.${ROOT_DOMAIN}`)",
+      "      - traefik.http.services.grafana.loadbalancer.server.port=3000",
+      "",
+    ].join("\n");
+    await seedStack("route-label", TRAEFIK_COMPOSE);
+    await db.delete(coreConfig);
+
+    const readHost = async () => {
+      const res = await app.handle(
+        req("/api/stacks/route-label", { headers: { cookie } })
+      );
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        services: Array<{
+          traefikRoute?: { host: string; port: number };
+        }>;
+      };
+      return data.services[0].traefikRoute;
+    };
+
+    expect((await readHost())!.host).toBe("grafana.${ROOT_DOMAIN}");
+    await db.insert(coreConfig).values({
+      key: "ROOT_DOMAIN",
+      value: "example.com",
+      isSecret: false,
+    });
+    try {
+      const route = await readHost();
+      expect(route!.host).toBe("grafana.example.com");
+      expect(route!.port).toBe(3000);
+    } finally {
+      await db.delete(coreConfig);
+    }
   });
 
   it("returns empty compose sections when the compose file is missing", async () => {
@@ -508,7 +550,9 @@ describe("POST /api/stacks/:name/deploy", () => {
       )
     );
     expect(res.status).toBe(500);
-    expect(existsSync(join(composePath, "..", "mysecret.txt"))).toBe(false);
+    expect(existsSync(join(composePath, "..", "mysecret.txt"))).toBe(
+      false
+    );
     expect(downCalls).toEqual(["traefik-secret-deploy"]);
   });
 
