@@ -81,6 +81,30 @@ describe("deployStack env-file validation", () => {
     expect(ran).toBe(false);
   });
 
+  it("rejects compose secrets without a stack id", async () => {
+    let ran = false;
+    dockerStub.runComposeCommand = async () => {
+      ran = true;
+      return { output: "" };
+    };
+    await expect(
+      deployStack({
+        composePath: join(tmpdir(), "laber-deploy-secrets-no-stack.yaml"),
+        composeBytes: "services: {}\n",
+        composeSecrets: [
+          {
+            name: "mysecret",
+            filePath: "/tmp/mysecret.txt",
+            services: ["web"],
+          },
+        ],
+        envVars: {},
+        projectName: "probe",
+      })
+    ).rejects.toThrow(ValidationError);
+    expect(ran).toBe(false);
+  });
+
   it("escapes env values with dollars and newlines in the env file", async () => {
     let envContent = "";
     dockerStub.runComposeCommand = async (_composePath, command) => {

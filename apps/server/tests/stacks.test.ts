@@ -356,6 +356,38 @@ describe("GET /api/stacks/:name", () => {
     }
   });
 
+  it("keeps stack detail loadable when a route host uses required syntax", async () => {
+    const REQUIRED_COMPOSE = [
+      "services:",
+      "  app:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.app.rule=Host(`app.${DOMAIN:?set DOMAIN}`)",
+      "  raw:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.raw.rule=Host(`raw.${DOMAIN?set DOMAIN}`)",
+      "",
+    ].join("\n");
+    await seedStack("route-required-missing", REQUIRED_COMPOSE);
+
+    const res = await app.handle(
+      req("/api/stacks/route-required-missing", { headers: { cookie } })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      services: Array<{
+        name: string;
+        traefikRoute?: { host: string };
+      }>;
+    };
+    const hosts = Object.fromEntries(
+      data.services.map((svc) => [svc.name, svc.traefikRoute?.host])
+    );
+    expect(hosts.app).toBe("app.");
+    expect(hosts.raw).toBe("raw.");
+  });
+
   it("returns empty compose sections when the compose file is missing", async () => {
     const { composePath } = await seedStack(
       "missing-compose-detail",

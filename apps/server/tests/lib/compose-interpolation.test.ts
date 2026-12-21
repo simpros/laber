@@ -44,6 +44,29 @@ describe("interpolateComposeString", () => {
     );
   });
 
+  it("can treat missing required variables as empty for display paths", () => {
+    const env: Record<string, string> = { SET: "value", EMPTY: "" };
+    const options = { onRequiredMissing: "empty" } as const;
+    expect(
+      interpolateComposeString("${MISSING:?boom}", env, options)
+    ).toBe("");
+    expect(interpolateComposeString("${MISSING?boom}", env, options)).toBe(
+      ""
+    );
+    expect(interpolateComposeString("${EMPTY:?boom}", env, options)).toBe(
+      ""
+    );
+    expect(interpolateComposeString("${EMPTY?boom}", env, options)).toBe(
+      ""
+    );
+    expect(interpolateComposeString("${SET:?boom}", env, options)).toBe(
+      "value"
+    );
+    expect(
+      interpolateComposeString("app.${MISSING:?boom}", env, options)
+    ).toBe("app.");
+  });
+
   it("keeps compose $$ escapes and literal dollars", () => {
     expect(
       interpolateComposeString("echo $$HOME $${SET} $5", {

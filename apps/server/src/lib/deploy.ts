@@ -126,6 +126,11 @@ function rollbackStagedSecretFiles(staged: StagedSecretFile[]): void {
 export async function deployStack(
   options: DeployOptions
 ): Promise<{ output: string }> {
+  if ((options.composeSecrets?.length ?? 0) > 0 && !options.stackId) {
+    throw new ValidationError(
+      "Cannot deploy: compose secrets require a stackId"
+    );
+  }
   let envFilePath: string | undefined;
   const stagedSecretFiles: StagedSecretFile[] = [];
   const secretFiles = options.secretFiles ?? [];

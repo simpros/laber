@@ -66,13 +66,23 @@ describe("buildChildEnv / buildGitEnv", () => {
     ).toEqual({ PATH: "/bin" });
   });
 
-  it("keeps ssh agent and home variables but never server secrets", () => {
+  it("keeps ssh, proxy, CA and home variables but never server secrets", () => {
     const env = buildGitEnv({
       PATH: "/usr/bin",
       HOME: "/home/sim",
+      USER: "sim",
       SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
       SSH_AGENT_PID: "123",
       LANG: "en_US.UTF-8",
+      HTTP_PROXY: "http://proxy:8080",
+      HTTPS_PROXY: "http://proxy:8080",
+      NO_PROXY: "localhost",
+      http_proxy: "http://proxy:8080",
+      https_proxy: "http://proxy:8080",
+      no_proxy: "localhost",
+      SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
+      SSL_CERT_DIR: "/etc/ssl/certs",
+      GIT_SSL_CAINFO: "/etc/ssl/certs/git-ca.pem",
       BETTER_AUTH_SECRET: "super-secret",
       CF_DNS_API_TOKEN: "cf-token",
       ARBITRARY_SERVER_ENV: "leak",
@@ -80,9 +90,19 @@ describe("buildChildEnv / buildGitEnv", () => {
     expect(env).toEqual({
       PATH: "/usr/bin",
       HOME: "/home/sim",
+      USER: "sim",
       SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
       SSH_AGENT_PID: "123",
       LANG: "en_US.UTF-8",
+      HTTP_PROXY: "http://proxy:8080",
+      HTTPS_PROXY: "http://proxy:8080",
+      NO_PROXY: "localhost",
+      http_proxy: "http://proxy:8080",
+      https_proxy: "http://proxy:8080",
+      no_proxy: "localhost",
+      SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
+      SSL_CERT_DIR: "/etc/ssl/certs",
+      GIT_SSL_CAINFO: "/etc/ssl/certs/git-ca.pem",
     });
   });
 

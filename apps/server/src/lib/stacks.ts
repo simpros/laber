@@ -82,7 +82,9 @@ function resolveRouteHost(
   host: string,
   env: Readonly<Record<string, string>>
 ): string {
-  return interpolateComposeString(host, env);
+  return interpolateComposeString(host, env, {
+    onRequiredMissing: "empty",
+  });
 }
 
 export async function getStackDetail(name: string) {

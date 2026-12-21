@@ -56,16 +56,23 @@ function findClosingBrace(input: string, start: number): number {
   return -1;
 }
 
+export type InterpolationOptions = {
+  onRequiredMissing?: "throw" | "empty";
+};
+
 function applyParameter(
   name: string,
   operator: string,
   argument: string,
   value: string | undefined,
-  env: Readonly<Record<string, string | undefined>>
+  env: Readonly<Record<string, string | undefined>>,
+  options?: InterpolationOptions
 ): string {
   const unset = value === undefined;
   const empty = unset || value === "";
-  const substitute = (raw: string) => interpolateComposeString(raw, env);
+  const substitute = (raw: string) =>
+    interpolateComposeString(raw, env, options);
+  const missing = () => options?.onRequiredMissing === "empty";
   switch (operator) {
     case "":
       return value ?? "";
@@ -75,6 +82,7 @@ function applyParameter(
       return unset ? substitute(argument) : value;
     case ":?":
       if (empty) {
+        if (missing()) return "";
         throw new ValidationError(
           `Required variable ${name} is missing a value: ${substitute(argument)}`
         );
@@ -82,6 +90,7 @@ function applyParameter(
       return value;
     case "?":
       if (unset) {
+        if (missing()) return "";
         throw new ValidationError(
           `Required variable ${name} is missing a value: ${substitute(argument)}`
         );
@@ -98,7 +107,8 @@ function applyParameter(
 
 export function interpolateComposeString(
   input: string,
-  env: Readonly<Record<string, string | undefined>>
+  env: Readonly<Record<string, string | undefined>>,
+  options?: InterpolationOptions
 ): string {
   let output = "";
   for (let i = 0; i < input.length;) {
@@ -138,7 +148,14 @@ export function interpolateComposeString(
       }
       const operator = operatorMatch?.[0] ?? "";
       const argument = rest.slice(operator.length);
-      output += applyParameter(name, operator, argument, env[name], env);
+      output += applyParameter(
+        name,
+        operator,
+        argument,
+        env[name],
+        env,
+        options
+      );
       i = close + 1;
       continue;
     }
