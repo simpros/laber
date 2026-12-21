@@ -9,27 +9,17 @@ import {
 import { join } from "path";
 import { tmpdir } from "os";
 import { errorMessage } from "@laber/logging";
+import { buildGitEnv } from "./compose-env";
 import { confineComposePath } from "./path-confinement";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
-const SIMPLE_GIT_UNSAFE_ENV =
-  /^(?:git_.*|pager|editor|prefix|ssh_askpass)$/i;
-
-function baseEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    // simple-git rejects these inherited variables as unsafe when env is set.
-    if (value === undefined || SIMPLE_GIT_UNSAFE_ENV.test(key)) continue;
-    env[key] = value;
-  }
-  return env;
-}
 
 function withSshKey(
   sshKey: string | undefined,
-  fn: (gitEnv: Record<string, string> | undefined) => Promise<void>
+  fn: (gitEnv: Record<string, string>) => Promise<void>
 ): Promise<void> {
-  if (!sshKey) return fn(undefined);
+  const base = buildGitEnv();
+  if (!sshKey) return fn(base);
 
   const tmpDir = mkdtempSync(join(tmpdir(), "laber-ssh-"));
   const keyPath = join(tmpDir, "id_key");
@@ -51,7 +41,7 @@ process.exit(proc.exitCode ?? 1);
   );
 
   const gitEnv: Record<string, string> = {
-    ...baseEnv(),
+    ...base,
     GIT_SSH: wrapperPath,
     GIT_SSH_VARIANT: "ssh",
   };
@@ -76,11 +66,7 @@ export async function cloneRepo(
     const cloneOpts = ["--depth", "1"];
     if (branch) cloneOpts.push("--branch", branch);
 
-    await (gitEnv ? git.env(gitEnv) : git).clone(
-      url,
-      targetDir,
-      cloneOpts
-    );
+    await git.env(gitEnv).clone(url, targetDir, cloneOpts);
   });
 }
 
@@ -90,7 +76,7 @@ export async function pullRepo(
 ): Promise<void> {
   await withSshKey(sshKey, async (gitEnv) => {
     const git = simpleGit(repoDir, SSH_OPTIONS);
-    await (gitEnv ? git.env(gitEnv) : git).pull();
+    await git.env(gitEnv).pull();
   });
 }
 

@@ -28,6 +28,7 @@ import {
   getManagedSecretPath,
   getStackSecretsDir,
 } from "../src/lib/stack-secret-files";
+import { pruneOrphanStackSecrets } from "../src/lib/repositories";
 import { subscribe } from "../src/lib/activity";
 import { migrateAllStackSecrets } from "../src/lib/stack-secret-migration";
 import { dockerStub, resetDockerStub } from "./docker-stub";
@@ -163,8 +164,10 @@ describe("repositories", () => {
       newStacks: number;
       updatedStacks: number;
       removedStacks: string[];
+      archiveRetentionDays: number;
     };
     expect(syncBody.newStacks).toBe(1);
+    expect(syncBody.archiveRetentionDays).toBe(30);
 
     const delRes = await app.handle(
       req(`/api/repositories/${repo.id}`, {
@@ -405,6 +408,8 @@ describe("repositories", () => {
     expect(archives[0].relativePath).toBe(join("stacks", "keep-config"));
     expect(archives[0].name).toBe("keep-config");
     expect(existsSync(managedDir)).toBe(false);
+    expect(existsSync(orphanManagedDir)).toBe(true);
+    expect(await pruneOrphanStackSecrets()).toEqual([]);
     expect(existsSync(orphanManagedDir)).toBe(false);
 
     mkdirSync(stackDir, { recursive: true });
@@ -917,6 +922,94 @@ describe("repositories", () => {
       .where(eq(repositories.id, repo.id));
     expect(remaining).toHaveLength(0);
 
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  it("brings down a migrated secret stack through a rewritten snapshot when deleting", async () => {
+    const SECRET_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - mysecret",
+      "secrets:",
+      "  mysecret:",
+      "    file: ./mysecret.txt",
+      "",
+    ].join("\n");
+    const fixtureDir = initFixtureRepo(["doomed-secret"]);
+    writeFileSync(
+      join(fixtureDir, "stacks", "doomed-secret", "docker-compose.yaml"),
+      SECRET_COMPOSE
+    );
+    execFileSync("git", ["add", "."], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "add secret",
+      ],
+      { cwd: fixtureDir }
+    );
+    const addRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "doomed-secret-fixture",
+          url: fixtureDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(addRes.status).toBe(201);
+    const list = (await (
+      await app.handle(req("/api/repositories", { headers: { cookie } }))
+    ).json()) as { repositories: Array<{ id: string; name: string }> };
+    const repo = list.repositories.find(
+      (r) => r.name === "doomed-secret-fixture"
+    )!;
+    const [stack] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    mkdirSync(getStackSecretsDir(stack.id), {
+      recursive: true,
+      mode: 0o700,
+    });
+    writeFileSync(managedPath, "s3cr3t", { mode: 0o600 });
+
+    let downSnapshot = "";
+    let downPath = "";
+    dockerStub.downProject = async (options) => {
+      downPath = options.composePath ?? "";
+      downSnapshot = readFileSync(downPath, "utf-8");
+      return { output: "down" };
+    };
+
+    const delRes = await app.handle(
+      req(`/api/repositories/${repo.id}`, {
+        method: "DELETE",
+        headers: { cookie },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    expect(downSnapshot).toContain(managedPath);
+    expect(existsSync(downPath)).toBe(false);
+    expect(existsSync(getStackSecretsDir(stack.id))).toBe(false);
     rmSync(fixtureDir, { recursive: true, force: true });
   });
 

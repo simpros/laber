@@ -1,5 +1,9 @@
 import { describe, it, expect, afterEach } from "bun:test";
-import { buildComposeEnv } from "../../src/lib/compose-env";
+import {
+  buildChildEnv,
+  buildComposeEnv,
+  buildGitEnv,
+} from "../../src/lib/compose-env";
 
 const originalEnv = { ...process.env };
 
@@ -50,5 +54,44 @@ describe("buildComposeEnv", () => {
     expect(env.TUNNEL_TOKEN).toBeUndefined();
     expect(Object.values(env)).not.toContain("test-server-secret");
     expect(Object.values(env)).not.toContain("cf-secret");
+  });
+});
+
+describe("buildChildEnv / buildGitEnv", () => {
+  it("applies an explicit allowlist", () => {
+    expect(
+      buildChildEnv({ PATH: "/bin", HOME: "/home/sim", SECRET: "nope" }, [
+        "PATH",
+      ])
+    ).toEqual({ PATH: "/bin" });
+  });
+
+  it("keeps ssh agent and home variables but never server secrets", () => {
+    const env = buildGitEnv({
+      PATH: "/usr/bin",
+      HOME: "/home/sim",
+      SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
+      SSH_AGENT_PID: "123",
+      LANG: "en_US.UTF-8",
+      BETTER_AUTH_SECRET: "super-secret",
+      CF_DNS_API_TOKEN: "cf-token",
+      ARBITRARY_SERVER_ENV: "leak",
+    });
+    expect(env).toEqual({
+      PATH: "/usr/bin",
+      HOME: "/home/sim",
+      SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
+      SSH_AGENT_PID: "123",
+      LANG: "en_US.UTF-8",
+    });
+  });
+
+  it("never forwards server secrets from the process environment for git", () => {
+    process.env.BETTER_AUTH_SECRET = "test-server-secret";
+    process.env.ARBITRARY_SERVER_ENV = "leak";
+    const env = buildGitEnv();
+    expect(env.BETTER_AUTH_SECRET).toBeUndefined();
+    expect(env.ARBITRARY_SERVER_ENV).toBeUndefined();
+    expect(Object.values(env)).not.toContain("test-server-secret");
   });
 });

@@ -12,6 +12,8 @@ type CoreKeyDef = {
   required: boolean;
   // Validates and canonicalises the stored row; load and save both apply it.
   normalize?: (raw: string) => string;
+  proxyEnv?: string;
+  defaultValue?: string;
 };
 
 const HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -58,18 +60,24 @@ export const CORE_KEYS = [
     prop: "httpTimeout",
     secret: false,
     required: false,
+    proxyEnv: "CLOUDFLARE_HTTP_TIMEOUT",
+    defaultValue: "180",
   },
   {
     key: "POLLING_INTERVAL",
     prop: "pollingInterval",
     secret: false,
     required: false,
+    proxyEnv: "CLOUDFLARE_POLLING_INTERVAL",
+    defaultValue: "30",
   },
   {
     key: "PROPAGATION_TIMEOUT",
     prop: "propagationTimeout",
     secret: false,
     required: false,
+    proxyEnv: "CLOUDFLARE_PROPAGATION_TIMEOUT",
+    defaultValue: "300",
   },
   { key: "TTL", prop: "ttl", secret: false, required: false },
   {
@@ -86,6 +94,15 @@ export const CORE_KEYS = [
 
 export type CoreKey = (typeof CORE_KEYS)[number]["key"];
 export type CoreConfigProp = (typeof CORE_KEYS)[number]["prop"];
+
+export type CoreProxyTimeoutKey = Extract<
+  (typeof CORE_KEYS)[number],
+  { proxyEnv: string }
+>;
+
+export const CORE_PROXY_TIMEOUT_KEYS = CORE_KEYS.filter(
+  (field): field is CoreProxyTimeoutKey => "proxyEnv" in field
+);
 
 // One entry of GET /api/core's config map. The server always serves every
 // CORE_KEYS member, so secrecy never needs a client-side fallback.

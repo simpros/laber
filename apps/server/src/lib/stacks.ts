@@ -12,7 +12,10 @@ import { listContainersSoft } from "./docker-engine";
 import { loadCompose } from "./compose-parse";
 import { extractServices, envVarNamesIn } from "./compose-services";
 import { getStackAndRepo } from "./stack-context";
-import { getConfiguredRootDomain } from "./core-stack";
+import {
+  interpolateComposeString,
+  resolveStackInterpolationEnv,
+} from "./compose-interpolation";
 import { toWireLog, toWireStack, toWireEnvVar } from "./wire";
 
 export async function listStacks() {
@@ -75,33 +78,33 @@ function loadComposeForDetail(composePath: string, repoDir: string) {
   };
 }
 
-function resolveRouteHost(host: string, rootDomain?: string) {
-  if (!rootDomain) return host;
-  return host.replaceAll("${ROOT_DOMAIN}", rootDomain);
+function resolveRouteHost(
+  host: string,
+  env: Readonly<Record<string, string>>
+): string {
+  return interpolateComposeString(host, env);
 }
 
 export async function getStackDetail(name: string) {
   const { stack, composePath, repoDir } = await getStackAndRepo(name);
 
-  const [envVars, secrets, logs, containers, rootDomain] =
-    await Promise.all([
-      db
-        .select()
-        .from(stackEnvVars)
-        .where(eq(stackEnvVars.stackId, stack.id)),
-      db
-        .select()
-        .from(stackSecrets)
-        .where(eq(stackSecrets.stackId, stack.id)),
-      db
-        .select()
-        .from(deploymentLogs)
-        .where(eq(deploymentLogs.stackId, stack.id))
-        .orderBy(desc(deploymentLogs.createdAt))
-        .limit(20),
-      listContainersSoft(stack.name),
-      getConfiguredRootDomain(),
-    ]);
+  const [envVars, secrets, logs, containers] = await Promise.all([
+    db
+      .select()
+      .from(stackEnvVars)
+      .where(eq(stackEnvVars.stackId, stack.id)),
+    db
+      .select()
+      .from(stackSecrets)
+      .where(eq(stackSecrets.stackId, stack.id)),
+    db
+      .select()
+      .from(deploymentLogs)
+      .where(eq(deploymentLogs.stackId, stack.id))
+      .orderBy(desc(deploymentLogs.createdAt))
+      .limit(20),
+    listContainersSoft(stack.name),
+  ]);
 
   const {
     raw: composeRaw,
@@ -109,13 +112,20 @@ export async function getStackDetail(name: string) {
     detectedEnvVars,
     detectedSecrets,
   } = loadComposeForDetail(composePath, repoDir);
+  const interpolationEnv = await resolveStackInterpolationEnv(
+    stack,
+    envVars
+  );
   const services = extractedServices.map((svc) =>
     svc.traefikRoute
       ? {
           ...svc,
           traefikRoute: {
             ...svc.traefikRoute,
-            host: resolveRouteHost(svc.traefikRoute.host, rootDomain),
+            host: resolveRouteHost(
+              svc.traefikRoute.host,
+              interpolationEnv
+            ),
           },
         }
       : svc

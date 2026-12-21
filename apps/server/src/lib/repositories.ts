@@ -10,10 +10,12 @@ import {
 } from "./git";
 import {
   reconcileStacksTx,
+  ARCHIVE_RETENTION_DAYS,
   type ReconcileCounts,
 } from "./stack-reconcile";
 import type { StackTx } from "./db-tx";
 import { getRepoDir, getComposePath } from "./config";
+import { loadCompose } from "./compose-parse";
 import { errorMessage } from "@laber/logging";
 import { downProject } from "./compose-cli";
 import { RemovableClearance } from "./stack-presence";
@@ -24,6 +26,7 @@ import { NotFoundError, ActionFailedError } from "./errors";
 import {
   pruneOrphanStackSecretDirs,
   removeStackSecretsDir,
+  withStackComposeSnapshot,
 } from "./stack-secret-files";
 import { migrateStackSecretsForRepo } from "./stack-secret-migration";
 
@@ -111,6 +114,31 @@ function reconcileAndSummarizeTx(
   return { reconciled, summary };
 }
 
+function removeStackSecretsDirs(
+  stackIds: readonly string[],
+  onWarning: (stackId: string, error: unknown) => void
+): void {
+  for (const stackId of stackIds) {
+    try {
+      removeStackSecretsDir(stackId);
+    } catch (e) {
+      onWarning(stackId, e);
+    }
+  }
+}
+
+export async function pruneOrphanStackSecrets(): Promise<string[]> {
+  try {
+    const live = await db.select({ id: stacks.id }).from(stacks);
+    pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
+    return [];
+  } catch (e) {
+    return [
+      `Orphaned stack secrets were left on disk: ${errorMessage(e)}`,
+    ];
+  }
+}
+
 async function applyDiscoveredRepo(opts: {
   repoId: string;
   repoDir: string;
@@ -153,23 +181,14 @@ async function applyDiscoveredRepo(opts: {
       );
       return { summary, reconciled, total: discovered.length };
     });
-    for (const stackId of applied.reconciled.removedStackIds) {
-      try {
-        removeStackSecretsDir(stackId);
-      } catch (e) {
+    removeStackSecretsDirs(
+      applied.reconciled.removedStackIds,
+      (stackId, e) => {
         opts.onOutput(
           `Warning: could not remove managed secrets for ${stackId}: ${errorMessage(e)}\n`
         );
       }
-    }
-    try {
-      const live = await db.select({ id: stacks.id }).from(stacks);
-      pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
-    } catch (e) {
-      opts.onOutput(
-        `Warning: could not reconcile orphaned stack secrets: ${errorMessage(e)}\n`
-      );
-    }
+    );
     try {
       await migrateStackSecretsForRepo(
         opts.repoId,
@@ -251,14 +270,8 @@ export async function cloneAndRegisterRepo(input: AddRepositoryInput) {
       },
     });
 
-    const [repo] = await db
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repoId))
-      .limit(1);
-    if (!repo) throw new Error("Repository row missing after create");
-
-    return { discovered: value.total, repository: toWireRepository(repo) };
+    const repository = await getRepository(repoId);
+    return { discovered: value.total, repository };
   } catch (e) {
     rmSync(repoDir, { recursive: true, force: true });
     throw e;
@@ -310,6 +323,7 @@ export async function syncRepository(id: string) {
     preservedSecrets: value.reconciled.preservedSecrets,
     restoredEnvVars: value.reconciled.restoredEnvVars,
     restoredSecrets: value.reconciled.restoredSecrets,
+    archiveRetentionDays: ARCHIVE_RETENTION_DAYS,
   };
 }
 
@@ -323,6 +337,7 @@ export async function deleteRepository(id: string) {
       // Down gates the row delete; teardown uses downProject directly, never the locked runStackOp.
       withRepoLock(id, async () => {
         const live = await getRepoRowOrThrow(id);
+        const repoDir = getRepoDir(id);
         const repoStacks = await db
           .select()
           .from(stacks)
@@ -331,15 +346,25 @@ export async function deleteRepository(id: string) {
         for (const stack of repoStacks) {
           onOutput(`Bringing down ${stack.name}...\n`);
           try {
-            await downProject({
-              projectName: stack.name,
-              composePath: getComposePath(
-                stack.repositoryId,
-                stack.relativePath,
-                stack.composeFile
-              ),
-              onOutput,
+            const composePath = getComposePath(
+              stack.repositoryId,
+              stack.relativePath,
+              stack.composeFile
+            );
+            const loaded = loadCompose(composePath, {
+              missing: "empty",
+              rootDir: repoDir,
             });
+            await withStackComposeSnapshot(
+              stack.id,
+              { composePath, raw: loaded.raw, secrets: loaded.secrets },
+              (snapshotPath) =>
+                downProject({
+                  projectName: stack.name,
+                  composePath: snapshotPath,
+                  onOutput,
+                })
+            );
           } catch (e) {
             throw new ActionFailedError(
               `Could not bring down stack ${stack.name} (${errorMessage(e)})`
@@ -353,25 +378,16 @@ export async function deleteRepository(id: string) {
         });
 
         const warnings: string[] = [];
-        try {
-          for (const stack of repoStacks) {
-            removeStackSecretsDir(stack.id);
+        removeStackSecretsDirs(
+          repoStacks.map((stack) => stack.id),
+          (_stackId, e) => {
+            warnings.push(
+              `Stack secrets were left on disk: ${errorMessage(e)}`
+            );
           }
-        } catch (e) {
-          warnings.push(
-            `Stack secrets were left on disk: ${errorMessage(e)}`
-          );
-        }
+        );
         try {
-          const live = await db.select({ id: stacks.id }).from(stacks);
-          pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
-        } catch (e) {
-          warnings.push(
-            `Orphaned stack secrets were left on disk: ${errorMessage(e)}`
-          );
-        }
-        try {
-          rmSync(getRepoDir(id), { recursive: true, force: true });
+          rmSync(repoDir, { recursive: true, force: true });
         } catch (e) {
           warnings.push(
             `Repository files were left on disk: ${errorMessage(e)}`

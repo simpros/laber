@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "fs";
-import { dirname, resolve } from "path";
 import * as v from "valibot";
 import { parse } from "yaml";
 import { errorMessage } from "@laber/logging";
@@ -181,24 +180,23 @@ function readConfined(confinedPath: string): {
 
 export function loadComposeDocument(
   composePath: string,
-  options?: { rootDir?: string }
+  options: { rootDir: string }
 ): {
   raw: string;
   doc: ComposeDocument;
   secrets: SecretDefinition[];
 } {
-  const rootDir = options?.rootDir ?? dirname(resolve(composePath));
-  const confinedPath = confineComposePath(composePath, rootDir);
+  const confinedPath = confineComposePath(composePath, options.rootDir);
   return readConfined(confinedPath);
 }
 
 export function loadCompose(
   composePath: string,
-  opts: { missing: "error"; errorPrefix?: string; rootDir?: string }
+  opts: { missing: "error"; errorPrefix?: string; rootDir: string }
 ): { raw: string; doc: ComposeDocument; secrets: SecretDefinition[] };
 export function loadCompose(
   composePath: string,
-  opts: { missing: "empty"; rootDir?: string }
+  opts: { missing: "empty"; rootDir: string }
 ): {
   raw: string;
   doc: ComposeDocument | null;
@@ -209,15 +207,14 @@ export function loadCompose(
   opts: {
     missing: "empty" | "error";
     errorPrefix?: string;
-    rootDir?: string;
+    rootDir: string;
   }
 ): {
   raw: string;
   doc: ComposeDocument | null;
   secrets: SecretDefinition[];
 } {
-  const rootDir = opts.rootDir ?? dirname(resolve(composePath));
-  const confinedPath = confineComposePath(composePath, rootDir);
+  const confinedPath = confineComposePath(composePath, opts.rootDir);
   if (!existsSync(confinedPath)) {
     if (opts.missing === "empty")
       return { raw: "", doc: null, secrets: [] };

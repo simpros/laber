@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getLogger } from "@laber/logging";
 
 const logger = getLogger("web", "stack-logs");
@@ -27,12 +27,15 @@ export function useStackLogs(
   const [status, setStatus] = useState<StackLogsStatus>("closed");
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const pendingRef = useRef("");
+  const frameRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
     setOutput("");
     setStatus("connecting");
     setUnavailable(false);
+    pendingRef.current = "";
 
     if (typeof EventSource === "undefined") {
       setStatus("closed");
@@ -42,6 +45,34 @@ export function useStackLogs(
 
     let stopped = false;
     const source = new EventSource(stackLogsUrl(name, tail));
+
+    const cancelFrame = () => {
+      if (frameRef.current === null) return;
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(frameRef.current);
+      } else {
+        clearTimeout(frameRef.current);
+      }
+      frameRef.current = null;
+    };
+
+    const flush = () => {
+      frameRef.current = null;
+      if (stopped) return;
+      const chunk = pendingRef.current;
+      pendingRef.current = "";
+      if (chunk === "") return;
+      setOutput((prev) => (prev + chunk).slice(-MAX_LOG_CHARS));
+    };
+
+    const scheduleFlush = () => {
+      if (frameRef.current !== null) return;
+      if (typeof requestAnimationFrame === "function") {
+        frameRef.current = requestAnimationFrame(flush);
+      } else {
+        frameRef.current = setTimeout(flush, 16) as unknown as number;
+      }
+    };
 
     source.onopen = () => {
       if (!stopped) setStatus("streaming");
@@ -64,12 +95,21 @@ export function useStackLogs(
         return;
       }
       setStatus("streaming");
-      setOutput((prev) => (prev + parsed).slice(-MAX_LOG_CHARS));
+      pendingRef.current = (pendingRef.current + parsed).slice(
+        -MAX_LOG_CHARS
+      );
+      scheduleFlush();
     };
     // Any error (404 before a container exists, network drop, server close) ends the
     // subscription so the UI can fall back to the snapshot instead of spinning.
     source.onerror = () => {
       if (stopped) return;
+      cancelFrame();
+      const chunk = pendingRef.current;
+      pendingRef.current = "";
+      if (chunk !== "") {
+        setOutput((prev) => (prev + chunk).slice(-MAX_LOG_CHARS));
+      }
       stopped = true;
       source.close();
       setStatus("closed");
@@ -78,6 +118,8 @@ export function useStackLogs(
 
     return () => {
       stopped = true;
+      cancelFrame();
+      pendingRef.current = "";
       source.close();
     };
   }, [name, enabled, tail, attempt]);

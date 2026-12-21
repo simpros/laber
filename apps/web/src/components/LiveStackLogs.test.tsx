@@ -78,11 +78,56 @@ describe("LiveStackLogs", () => {
       source.emitData(JSON.stringify("deploy finished\n"));
     });
 
-    const output = document.querySelector("pre")!;
-    expect(output.textContent).toContain("deploy started");
-    expect(output.textContent).toContain("deploy finished");
-    expect(output.textContent).not.toContain("wrong shape");
+    await waitFor(() => {
+      const output = document.querySelector("pre")!;
+      expect(output.textContent).toContain("deploy started");
+      expect(output.textContent).toContain("deploy finished");
+      expect(output.textContent).not.toContain("wrong shape");
+    });
     expect(source.closed).toBe(false);
+  });
+
+  it("batches frames into one animation-frame flush and bounds output", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    };
+    globalThis.cancelAnimationFrame = () => {};
+    try {
+      render(<LiveStackLogs name="batched" enabled />);
+      const source = StubEventSource.instances[0]!;
+      act(() => source.open());
+      act(() => {
+        for (let i = 0; i < 50; i++) {
+          source.emitData(JSON.stringify(`line-${i}\n`));
+        }
+      });
+      expect(frames).toHaveLength(1);
+      act(() => frames[0]!(0));
+      await waitFor(() => {
+        const text = document.querySelector("pre")!.textContent ?? "";
+        expect(text).toContain("line-0");
+        expect(text).toContain("line-49");
+      });
+
+      const big = "x".repeat(70_000);
+      act(() => {
+        source.emitData(JSON.stringify(big));
+      });
+      expect(frames).toHaveLength(2);
+      act(() => frames[1]!(0));
+      await waitFor(() => {
+        const text = document.querySelector("pre")!.textContent ?? "";
+        expect(text.length).toBeLessThanOrEqual(64_000);
+        expect(text.endsWith("xxx")).toBe(true);
+      });
+    } finally {
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancel;
+    }
   });
 
   it("closes the stream on disable, stack change, and unmount", async () => {

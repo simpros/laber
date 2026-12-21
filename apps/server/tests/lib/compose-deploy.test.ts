@@ -427,7 +427,7 @@ describe("loadComposeDocument", () => {
     const filePath = join(tempDir, "docker-compose.yaml");
     writeFileSync(filePath, content, "utf-8");
 
-    const { doc } = loadComposeDocument(filePath);
+    const { doc } = loadComposeDocument(filePath, { rootDir: tempDir });
     expect(doc.services.web.image).toBe("nginx:latest");
     expect(extractNetworkName(doc)).toBe("traefik-net");
   });
@@ -437,7 +437,9 @@ describe("loadComposeDocument", () => {
     const filePath = join(tempDir, "docker-compose.yaml");
     writeFileSync(filePath, content, "utf-8");
 
-    const { raw, doc } = loadComposeDocument(filePath);
+    const { raw, doc } = loadComposeDocument(filePath, {
+      rootDir: tempDir,
+    });
     expect(raw).toBe(content);
     expect(doc.services.web.image).toBe("nginx:latest");
   });
@@ -446,7 +448,9 @@ describe("loadComposeDocument", () => {
     const filePath = join(tempDir, "docker-compose.yaml");
     writeFileSync(filePath, "version: '3'\n", "utf-8");
 
-    expect(() => loadComposeDocument(filePath)).toThrow(ValidationError);
+    expect(() =>
+      loadComposeDocument(filePath, { rootDir: tempDir })
+    ).toThrow(ValidationError);
   });
 
   it("rejects a compose file symlink escaping the root", () => {
@@ -457,7 +461,9 @@ describe("loadComposeDocument", () => {
       const link = join(tempDir, "docker-compose.yaml");
       symlinkSync(target, link);
 
-      expect(() => loadComposeDocument(link)).toThrow(ValidationError);
+      expect(() =>
+        loadComposeDocument(link, { rootDir: tempDir })
+      ).toThrow(ValidationError);
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
     }

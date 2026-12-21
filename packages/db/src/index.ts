@@ -1,3 +1,4 @@
+export { count } from "drizzle-orm";
 export { db } from "./client";
 export type { Db } from "./client";
 export { runMigrations } from "./migrate";

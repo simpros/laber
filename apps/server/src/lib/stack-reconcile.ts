@@ -14,8 +14,9 @@ import { and, eq, inArray, lt } from "drizzle-orm";
 
 const logger = getLogger("server", "reconcile");
 
+export const ARCHIVE_RETENTION_DAYS = 30;
 // Archived plaintext secrets expire so unrestored removals do not accumulate forever.
-const ARCHIVE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const ARCHIVE_RETENTION_MS = ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 export type ReconcileCounts = {
   added: number;
@@ -102,24 +103,42 @@ function archiveRemovedConfigTx(
 ): { preservedEnvVars: number; preservedSecrets: number } {
   let preservedEnvVars = 0;
   let preservedSecrets = 0;
+  if (removed.length === 0) return { preservedEnvVars, preservedSecrets };
+  const removedIds = removed.map((stack) => stack.id);
+  const envRows = tx
+    .select({
+      stackId: stackEnvVars.stackId,
+      key: stackEnvVars.key,
+      value: stackEnvVars.value,
+      isSecret: stackEnvVars.isSecret,
+    })
+    .from(stackEnvVars)
+    .where(inArray(stackEnvVars.stackId, removedIds))
+    .all();
+  const secretRows = tx
+    .select({
+      stackId: stackSecrets.stackId,
+      name: stackSecrets.name,
+      value: stackSecrets.value,
+    })
+    .from(stackSecrets)
+    .where(inArray(stackSecrets.stackId, removedIds))
+    .all();
+  const envByStack = new Map<string, ArchivedEnvVar[]>();
+  for (const { stackId, ...entry } of envRows) {
+    const rows = envByStack.get(stackId) ?? [];
+    rows.push(entry);
+    envByStack.set(stackId, rows);
+  }
+  const secretsByStack = new Map<string, ArchivedSecret[]>();
+  for (const { stackId, ...entry } of secretRows) {
+    const rows = secretsByStack.get(stackId) ?? [];
+    rows.push(entry);
+    secretsByStack.set(stackId, rows);
+  }
   for (const stack of removed) {
-    const envVars = tx
-      .select({
-        key: stackEnvVars.key,
-        value: stackEnvVars.value,
-        isSecret: stackEnvVars.isSecret,
-      })
-      .from(stackEnvVars)
-      .where(eq(stackEnvVars.stackId, stack.id))
-      .all();
-    const secrets = tx
-      .select({
-        name: stackSecrets.name,
-        value: stackSecrets.value,
-      })
-      .from(stackSecrets)
-      .where(eq(stackSecrets.stackId, stack.id))
-      .all();
+    const envVars = envByStack.get(stack.id) ?? [];
+    const secrets = secretsByStack.get(stack.id) ?? [];
     if (envVars.length === 0 && secrets.length === 0) continue;
 
     const envJson = JSON.stringify(envVars satisfies ArchivedEnvVar[]);
@@ -155,21 +174,9 @@ function archiveRemovedConfigTx(
 
 function restoreArchivedConfigTx(
   tx: StackTx,
-  repoId: string,
   stackId: string,
-  relativePath: string
+  archived: typeof stackConfigArchive.$inferSelect | undefined
 ): { restoredEnvVars: number; restoredSecrets: number } {
-  const archived = tx
-    .select()
-    .from(stackConfigArchive)
-    .where(
-      and(
-        eq(stackConfigArchive.repositoryId, repoId),
-        eq(stackConfigArchive.relativePath, relativePath)
-      )
-    )
-    .limit(1)
-    .all()[0];
   if (!archived) return { restoredEnvVars: 0, restoredSecrets: 0 };
 
   const envVars = parseArchiveRows<ArchivedEnvVar>(
@@ -301,6 +308,24 @@ export function reconcileStacksTx(
         `Stack name(s) already registered: ${[...new Set(dupInBatch)].join(", ")}`
       );
     }
+    const addedPaths = added.map((stack) => stack.relativePath);
+    const archivedByPath = new Map<
+      string,
+      typeof stackConfigArchive.$inferSelect
+    >();
+    const archivedRows = tx
+      .select()
+      .from(stackConfigArchive)
+      .where(
+        and(
+          eq(stackConfigArchive.repositoryId, repoId),
+          inArray(stackConfigArchive.relativePath, addedPaths)
+        )
+      )
+      .all();
+    for (const row of archivedRows) {
+      archivedByPath.set(row.relativePath, row);
+    }
     for (const stack of added) {
       const stackId = nanoid();
       try {
@@ -321,9 +346,8 @@ export function reconcileStacksTx(
       }
       const restored = restoreArchivedConfigTx(
         tx,
-        repoId,
         stackId,
-        stack.relativePath
+        archivedByPath.get(stack.relativePath)
       );
       restoredEnvVars += restored.restoredEnvVars;
       restoredSecrets += restored.restoredSecrets;

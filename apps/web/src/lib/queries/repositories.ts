@@ -43,7 +43,7 @@ export function useSyncRepository() {
       ];
       if (synced.removedStacks.length > 0) {
         parts.push(
-          `${synced.removedStacks.length} removed (${synced.removedStacks.join(", ")}); preserved ${synced.preservedEnvVars} env var(s) / ${synced.preservedSecrets} secret(s) for the removed path(s) (restored only if the same path returns within 30 days)`
+          `${synced.removedStacks.length} removed (${synced.removedStacks.join(", ")}); preserved ${synced.preservedEnvVars} env var(s) / ${synced.preservedSecrets} secret(s) for the removed path(s) (restored only if the same path returns within ${synced.archiveRetentionDays} days)`
         );
       }
       return `Synced. Found ${parts.join(", ")} stack(s).`;

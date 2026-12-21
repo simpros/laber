@@ -1,10 +1,4 @@
-import {
-  writeFileSync,
-  unlinkSync,
-  rmSync,
-  readFileSync,
-  rmdirSync,
-} from "fs";
+import { writeFileSync, unlinkSync, readFileSync, rmdirSync } from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
 import { errorDetails, errorMessage, getLogger } from "@laber/logging";
@@ -12,11 +6,11 @@ import { runComposeCommand, downProject } from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
 import { ActionFailedError, ValidationError } from "./errors";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
-import { composeSnapshotPath } from "./stack-secret-migration";
+import type { SecretDefinition } from "./compose-parse";
 import {
   assertManagedSecretTarget,
   ensureManagedSecretDir,
-  rewriteComposeSecretFiles,
+  withStackComposeSnapshot,
   writeFileAtomic,
 } from "./stack-secret-files";
 
@@ -35,8 +29,10 @@ type StagedSecretFile = {
 
 // Applies the composeBytes snapshot exactly: networks → up → Traefik attach → commit.
 type DeployOptions = {
+  stackId?: string;
   composePath: string;
   composeBytes: string;
+  composeSecrets?: readonly SecretDefinition[];
   commitLive?: boolean;
   envVars: Record<string, string>;
   secretFiles?: SecretFile[];
@@ -132,96 +128,99 @@ export async function deployStack(
 ): Promise<{ output: string }> {
   let envFilePath: string | undefined;
   const stagedSecretFiles: StagedSecretFile[] = [];
-  let composeUp = false;
-  let snapshotPath: string | undefined;
-  let composePath = options.composePath;
   const secretFiles = options.secretFiles ?? [];
+  const managedPaths = new Map(
+    secretFiles.map((file) => [file.name, file.filePath])
+  );
   try {
-    const snapshotBytes =
-      secretFiles.length > 0
-        ? rewriteComposeSecretFiles(options.composeBytes, secretFiles)
-        : options.composeBytes;
-    snapshotPath = composeSnapshotPath(options.composePath, "deploy");
-    writeFileSync(snapshotPath, snapshotBytes, "utf-8");
-    composePath = snapshotPath;
+    return await withStackComposeSnapshot(
+      options.stackId ?? "",
+      {
+        composePath: options.composePath,
+        raw: options.composeBytes,
+        secrets: options.composeSecrets ?? [],
+      },
+      async (composePath) => {
+        let composeUp = false;
+        try {
+          if (secretFiles.length > 0) {
+            stageSecretFiles(secretFiles, stagedSecretFiles);
+          }
 
-    if (secretFiles.length > 0) {
-      stageSecretFiles(secretFiles, stagedSecretFiles);
-    }
+          const envArgs: string[] = [];
+          if (Object.keys(options.envVars).length > 0) {
+            envFilePath = writeEnvFile(options.envVars);
+            envArgs.push("--env-file", envFilePath);
+          }
 
-    const envArgs: string[] = [];
-    if (Object.keys(options.envVars).length > 0) {
-      envFilePath = writeEnvFile(options.envVars);
-      envArgs.push("--env-file", envFilePath);
-    }
+          const networkNames = [...new Set(options.networks ?? [])];
+          const created = await Promise.all(
+            networkNames.map((networkName) => ensureNetwork(networkName))
+          );
+          networkNames.forEach((networkName, index) => {
+            if (created[index]) {
+              options.onOutput?.(`Created network ${networkName}\n`);
+            }
+          });
 
-    const networkNames = [...new Set(options.networks ?? [])];
-    const created = await Promise.all(
-      networkNames.map((networkName) => ensureNetwork(networkName))
+          const { output: base } = await runComposeCommand(
+            composePath,
+            [...envArgs, "up", "-d"],
+            options.projectName,
+            options.onOutput
+          );
+          composeUp = true;
+
+          let output = base;
+
+          if (options.attachTraefikTo) {
+            try {
+              await connectTraefikToNetwork(options.attachTraefikTo);
+            } catch (e) {
+              const reason = e instanceof Error ? e.message : String(e);
+              const detail = `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}\n`;
+              output += detail;
+              options.onOutput?.(detail);
+              throw new ActionFailedError(
+                `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}`
+              );
+            }
+          }
+
+          if (options.commitLive) {
+            writeFileSync(
+              options.composePath,
+              options.composeBytes,
+              "utf-8"
+            );
+          }
+          return { output };
+        } catch (e) {
+          if (stagedSecretFiles.length > 0) {
+            rollbackStagedSecretFiles(stagedSecretFiles);
+          }
+          if (composeUp) {
+            try {
+              await downProject({
+                projectName: options.projectName,
+                composePath,
+                onOutput: options.onOutput,
+              });
+            } catch (downError) {
+              options.onOutput?.(
+                `Deploy cleanup (down) also failed: ${errorMessage(downError)}\n`
+              );
+            }
+          }
+          throw e;
+        }
+      },
+      { alwaysSnapshot: true, managedPaths }
     );
-    networkNames.forEach((networkName, index) => {
-      if (created[index]) {
-        options.onOutput?.(`Created network ${networkName}\n`);
-      }
-    });
-
-    const { output: base } = await runComposeCommand(
-      composePath,
-      [...envArgs, "up", "-d"],
-      options.projectName,
-      options.onOutput
-    );
-    composeUp = true;
-
-    let output = base;
-
-    if (options.attachTraefikTo) {
-      try {
-        await connectTraefikToNetwork(options.attachTraefikTo);
-      } catch (e) {
-        const reason = e instanceof Error ? e.message : String(e);
-        const detail = `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}\n`;
-        output += detail;
-        options.onOutput?.(detail);
-        throw new ActionFailedError(
-          `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}`
-        );
-      }
-    }
-
-    if (options.commitLive) {
-      writeFileSync(options.composePath, options.composeBytes, "utf-8");
-    }
-    return { output };
-  } catch (e) {
-    if (stagedSecretFiles.length > 0) {
-      rollbackStagedSecretFiles(stagedSecretFiles);
-    }
-    if (composeUp) {
-      try {
-        await downProject({
-          projectName: options.projectName,
-          composePath,
-          onOutput: options.onOutput,
-        });
-      } catch (downError) {
-        options.onOutput?.(
-          `Deploy cleanup (down) also failed: ${errorMessage(downError)}\n`
-        );
-      }
-    }
-    throw e;
   } finally {
     if (envFilePath) {
       try {
         unlinkSync(envFilePath);
-      } catch {
-        // Cleanup must not mask the deploy error.
-      }
-    }
-    if (snapshotPath) {
-      try {
-        rmSync(snapshotPath, { force: true });
       } catch {
         // Cleanup must not mask the deploy error.
       }

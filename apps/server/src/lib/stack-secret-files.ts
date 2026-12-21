@@ -5,17 +5,113 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { nanoid } from "nanoid";
 import { parse, stringify } from "yaml";
 import { DATA_DIR } from "./config";
+import type { SecretDefinition } from "./compose-parse";
 import { ValidationError } from "./errors";
 import { isWithin } from "./path-confinement";
 
 const STACK_SECRETS_ROOT = resolve(DATA_DIR, "stack-secrets");
+
+const STALE_SNAPSHOT_MS = 60 * 60 * 1000;
+const COMPOSE_SNAPSHOT_PATTERN = /^(?:snapshot|run|deploy)-.+\.tmp$/;
+
+type ComposeSnapshotKind = "snapshot" | "run" | "deploy";
+
+export function composeSnapshotPath(
+  composePath: string,
+  kind: ComposeSnapshotKind = "snapshot"
+): string {
+  return `${composePath}.${kind}-${nanoid(8)}.tmp`;
+}
+
+export function pruneStaleComposeSnapshots(
+  composePath: string,
+  now = Date.now()
+): void {
+  const dir = dirname(composePath);
+  if (!existsSync(dir)) return;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const prefix = `${basename(composePath)}.`;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+    if (!COMPOSE_SNAPSHOT_PATTERN.test(entry.name.slice(prefix.length))) {
+      continue;
+    }
+    const full = resolve(dir, entry.name);
+    try {
+      if (now - statSync(full).mtimeMs > STALE_SNAPSHOT_MS) {
+        unlinkSync(full);
+      }
+    } catch {
+      // A concurrent cleanup already removed it.
+    }
+  }
+}
+
+export type StackComposeSnapshotInput = {
+  composePath: string;
+  raw: string;
+  secrets: readonly SecretDefinition[];
+};
+
+export async function withStackComposeSnapshot<T>(
+  stackId: string,
+  input: StackComposeSnapshotInput,
+  fn: (composePath: string) => Promise<T>,
+  options?: {
+    alwaysSnapshot?: boolean;
+    managedPaths?: ReadonlyMap<string, string>;
+  }
+): Promise<T> {
+  pruneStaleComposeSnapshots(input.composePath);
+  const referenced = input.secrets.filter(
+    (secret) => secret.services.length > 0
+  );
+  if (!options?.alwaysSnapshot && referenced.length === 0) {
+    return fn(input.composePath);
+  }
+  let bytes = input.raw;
+  if (referenced.length > 0) {
+    bytes = rewriteComposeSecretFiles(
+      input.raw,
+      referenced.map((secret) => {
+        const mapped = options?.managedPaths?.get(secret.name);
+        const managedPath =
+          mapped ?? getManagedSecretPath(stackId, secret.name);
+        return {
+          name: secret.name,
+          filePath:
+            mapped !== undefined || existsSync(managedPath)
+              ? managedPath
+              : secret.filePath,
+        };
+      })
+    );
+  }
+  const snapshotPath = composeSnapshotPath(input.composePath);
+  writeFileSync(snapshotPath, bytes, "utf-8");
+  try {
+    return await fn(snapshotPath);
+  } finally {
+    try {
+      rmSync(snapshotPath, { force: true });
+    } catch {
+      // Cleanup must not mask the compose error.
+    }
+  }
+}
 
 function isManagedSecretPath(path: string): boolean {
   return isWithin(STACK_SECRETS_ROOT, path);

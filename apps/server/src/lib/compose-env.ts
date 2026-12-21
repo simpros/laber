@@ -1,5 +1,5 @@
 // Docker CLI/config vars stay available so remote daemons and credential helpers still work; server secrets never reach compose interpolation.
-const COMPOSE_ENV_ALLOWLIST = [
+export const COMPOSE_ENV_ALLOWLIST = [
   "PATH",
   "HOME",
   "TMPDIR",
@@ -20,13 +20,42 @@ const COMPOSE_ENV_ALLOWLIST = [
   "DOCKER_CERT_PATH",
 ] as const;
 
-export function buildComposeEnv(
-  source: Record<string, string | undefined> = process.env
+// Git/ssh needs the agent socket and user config locations, never the server's secrets.
+export const GIT_ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LANGUAGE",
+  "XDG_CONFIG_HOME",
+  "SSH_AUTH_SOCK",
+  "SSH_AGENT_PID",
+] as const;
+
+export function buildChildEnv(
+  source: Readonly<Record<string, string | undefined>>,
+  allowlist: readonly string[]
 ): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of COMPOSE_ENV_ALLOWLIST) {
+  for (const key of allowlist) {
     const value = source[key];
     if (value !== undefined) env[key] = value;
   }
   return env;
+}
+
+export function buildComposeEnv(
+  source: Readonly<Record<string, string | undefined>> = process.env
+): Record<string, string> {
+  return buildChildEnv(source, COMPOSE_ENV_ALLOWLIST);
+}
+
+export function buildGitEnv(
+  source: Readonly<Record<string, string | undefined>> = process.env
+): Record<string, string> {
+  return buildChildEnv(source, GIT_ENV_ALLOWLIST);
 }

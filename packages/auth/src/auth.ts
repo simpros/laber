@@ -1,14 +1,12 @@
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { db, schema } from "@laber/db";
+import { count, db, schema, user } from "@laber/db";
 import { resolveAuthConfig } from "./config";
 
 const { baseURL, secret } = resolveAuthConfig();
 
-function countUsers(): number {
-  const row = db.$client
-    .query("SELECT COUNT(*) AS count FROM user")
-    .get() as { count: number };
+async function countUsers(): Promise<number> {
+  const [row] = await db.select({ count: count() }).from(user);
   return row.count;
 }
 
@@ -26,7 +24,7 @@ export const auth = betterAuth({
         // The authoritative gate: disableSignUp is a module-init boolean and
         // cannot allow the first account while blocking later ones.
         before: async () => {
-          if (countUsers() > 0) {
+          if ((await countUsers()) > 0) {
             throw APIError.from("FORBIDDEN", {
               message:
                 "Sign-up is closed; this instance has a single owner account",

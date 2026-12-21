@@ -1,11 +1,20 @@
 import "../setup";
 import { describe, it, expect } from "bun:test";
 import {
+  mkdirSync,
+  mkdtempSync,
+  symlinkSync,
+  writeFileSync,
+  rmSync,
+} from "fs";
+import { tmpdir } from "os";
+import { join, resolve } from "path";
+import {
   getRepoDir,
   getComposePath,
   DATA_DIR,
 } from "../../src/lib/config";
-import { resolve } from "path";
+import { ValidationError } from "../../src/lib/errors";
 
 describe("DATA_DIR", () => {
   it("is defined as a string", () => {
@@ -56,5 +65,32 @@ describe("getComposePath", () => {
     expect(result).toBe(
       resolve(DATA_DIR, "repos", "repo-1", "path", "docker-compose.yml")
     );
+  });
+
+  it("rejects traversal out of the repository root", () => {
+    expect(() =>
+      getComposePath("repo-1", "../escape", "compose.yaml")
+    ).toThrow(ValidationError);
+    expect(() =>
+      getComposePath("repo-1", "stacks/app", "../../../escape.yaml")
+    ).toThrow(ValidationError);
+  });
+
+  it("rejects a compose file symlink escaping the repository root", () => {
+    const repoId = "symlink-compose-repo";
+    const stackDir = join(getRepoDir(repoId), "stacks", "evil");
+    mkdirSync(stackDir, { recursive: true });
+    const outsideDir = mkdtempSync(join(tmpdir(), "laber-confine-"));
+    try {
+      const target = join(outsideDir, "escape.yaml");
+      writeFileSync(target, "services: {}\n", "utf-8");
+      symlinkSync(target, join(stackDir, "compose.yaml"));
+      expect(() =>
+        getComposePath(repoId, join("stacks", "evil"), "compose.yaml")
+      ).toThrow(ValidationError);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+      rmSync(getRepoDir(repoId), { recursive: true, force: true });
+    }
   });
 });
