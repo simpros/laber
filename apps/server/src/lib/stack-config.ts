@@ -11,19 +11,17 @@ import {
 } from "./stack-context";
 import type { ConfigValue } from "./config";
 import { ValidationError } from "./errors";
-import { confineComposePath } from "./path-confinement";
 import type { StackTx } from "./db-tx";
 
 export async function saveComposeContent(name: string, content: string) {
   if (!content) {
     throw new ValidationError("Compose content must not be empty");
   }
-  return withLockedStack(name, async ({ composePath, repoDir }) => {
-    const confinedPath = confineComposePath(composePath, repoDir);
-    parseComposeDocument(content, confinedPath);
+  return withLockedStack(name, async ({ composePath }) => {
+    parseComposeDocument(content, composePath);
 
-    mkdirSync(dirname(confinedPath), { recursive: true });
-    writeFileSync(confinedPath, content, "utf-8");
+    mkdirSync(dirname(composePath), { recursive: true });
+    writeFileSync(composePath, content, "utf-8");
 
     return { success: true };
   });
@@ -65,7 +63,10 @@ async function replaceStackKeyedBag(options: {
 
   db.transaction((tx) => {
     const existingByKey = options.loadExisting(tx, stack.id);
-    const merged = replaceNullableKeyedRows(existingByKey, options.entries);
+    const merged = replaceNullableKeyedRows(
+      existingByKey,
+      options.entries
+    );
     options.writeAll(tx, stack.id, merged);
   });
 
@@ -87,7 +88,9 @@ export async function replaceStackEnv(name: string, entries: EnvEntry[]) {
       return new Map(existing.map((e) => [e.key, e.value]));
     },
     writeAll: (tx, stackId, merged) => {
-      tx.delete(stackEnvVars).where(eq(stackEnvVars.stackId, stackId)).run();
+      tx.delete(stackEnvVars)
+        .where(eq(stackEnvVars.stackId, stackId))
+        .run();
       if (merged.length > 0) {
         tx.insert(stackEnvVars)
           .values(
@@ -120,7 +123,9 @@ export async function replaceStackSecrets(
       return new Map(existing.map((s) => [s.name, s.value]));
     },
     writeAll: (tx, stackId, merged) => {
-      tx.delete(stackSecrets).where(eq(stackSecrets.stackId, stackId)).run();
+      tx.delete(stackSecrets)
+        .where(eq(stackSecrets.stackId, stackId))
+        .run();
       if (merged.length > 0) {
         tx.insert(stackSecrets)
           .values(

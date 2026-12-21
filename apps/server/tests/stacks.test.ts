@@ -286,7 +286,7 @@ describe("GET /api/stacks/:name", () => {
       return data.services[0].traefikRoute;
     };
 
-    expect((await readHost())!.host).toBe("grafana.${ROOT_DOMAIN}");
+    expect((await readHost())!.host).toBe("grafana.");
     await db.insert(coreConfig).values({
       key: "ROOT_DOMAIN",
       value: "example.com",
@@ -299,6 +299,93 @@ describe("GET /api/stacks/:name", () => {
     } finally {
       await db.delete(coreConfig);
     }
+  });
+
+  it("substitutes compose interpolation rules for route hosts and stack env", async () => {
+    const INTERPOLATION_COMPOSE = [
+      "services:",
+      "  bare:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.bare.rule=Host(`bare.$ROOT_DOMAIN`)",
+      "  fallback:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.fallback.rule=Host(`fallback.${ROOT_DOMAIN:-fallback.test}`)",
+      "  stackenv:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.stackenv.rule=Host(`${STACK_HOST}`)",
+      "",
+    ].join("\n");
+    const { stack } = await seedStack(
+      "route-interpolation",
+      INTERPOLATION_COMPOSE
+    );
+    await db.insert(stackEnvVars).values({
+      stackId: stack.id,
+      key: "STACK_HOST",
+      value: "custom.example.test",
+      isSecret: false,
+    });
+    await db.delete(coreConfig);
+    await db.insert(coreConfig).values({
+      key: "ROOT_DOMAIN",
+      value: "example.com",
+      isSecret: false,
+    });
+    try {
+      const res = await app.handle(
+        req("/api/stacks/route-interpolation", { headers: { cookie } })
+      );
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        services: Array<{
+          name: string;
+          traefikRoute?: { host: string };
+        }>;
+      };
+      const hosts = Object.fromEntries(
+        data.services.map((svc) => [svc.name, svc.traefikRoute?.host])
+      );
+      expect(hosts.bare).toBe("bare.example.com");
+      expect(hosts.fallback).toBe("fallback.example.com");
+      expect(hosts.stackenv).toBe("custom.example.test");
+    } finally {
+      await db.delete(coreConfig);
+    }
+  });
+
+  it("keeps stack detail loadable when a route host uses required syntax", async () => {
+    const REQUIRED_COMPOSE = [
+      "services:",
+      "  app:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.app.rule=Host(`app.${DOMAIN:?set DOMAIN}`)",
+      "  raw:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.raw.rule=Host(`raw.${DOMAIN?set DOMAIN}`)",
+      "",
+    ].join("\n");
+    await seedStack("route-required-missing", REQUIRED_COMPOSE);
+
+    const res = await app.handle(
+      req("/api/stacks/route-required-missing", { headers: { cookie } })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      services: Array<{
+        name: string;
+        traefikRoute?: { host: string };
+      }>;
+    };
+    const hosts = Object.fromEntries(
+      data.services.map((svc) => [svc.name, svc.traefikRoute?.host])
+    );
+    expect(hosts.app).toBe("app.");
+    expect(hosts.raw).toBe("raw.");
   });
 
   it("returns empty compose sections when the compose file is missing", async () => {
@@ -560,6 +647,61 @@ describe("POST /api/stacks/:name/deploy", () => {
     expect(
       readFileSync(getManagedSecretPath(stack.id, "mysecret"), "utf-8")
     ).toBe("s3cr3t");
+  });
+
+  it("injects ROOT_DOMAIN into the deploy env and lets stack env override it", async () => {
+    const ROOT_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    labels:",
+      "      - traefik.http.routers.web.rule=Host(`web.${ROOT_DOMAIN}`)",
+      "",
+    ].join("\n");
+    const { stack } = await seedStack("deploy-root-domain", ROOT_COMPOSE);
+    await db.delete(coreConfig);
+    await db.insert(coreConfig).values({
+      key: "ROOT_DOMAIN",
+      value: "example.com",
+      isSecret: false,
+    });
+    const envContents: string[] = [];
+    dockerStub.runComposeCommand = async (_composePath, command) => {
+      const flag = command.indexOf("--env-file");
+      envContents.push(readFileSync(command[flag + 1]!, "utf-8"));
+      return { output: "deployed\n" };
+    };
+    try {
+      const res = await app.handle(
+        jsonReq(
+          "/api/stacks/deploy-root-domain/deploy",
+          "POST",
+          {},
+          cookie
+        )
+      );
+      expect(res.status).toBe(200);
+      expect(envContents[0]).toContain("ROOT_DOMAIN=example.com");
+
+      await db.insert(stackEnvVars).values({
+        stackId: stack.id,
+        key: "ROOT_DOMAIN",
+        value: "override.example.com",
+        isSecret: false,
+      });
+      const overrideRes = await app.handle(
+        jsonReq(
+          "/api/stacks/deploy-root-domain/deploy",
+          "POST",
+          {},
+          cookie
+        )
+      );
+      expect(overrideRes.status).toBe(200);
+      expect(envContents[1]).toContain("ROOT_DOMAIN=override.example.com");
+    } finally {
+      await db.delete(coreConfig);
+    }
   });
 
   it("returns 400 when secret values are missing", async () => {
@@ -1054,6 +1196,46 @@ describe("POST /api/stacks/:name/deploy", () => {
 });
 
 describe("POST /api/stacks/:name/stop|restart|pull", () => {
+  it("stops with a snapshot pointing migrated secrets at managed paths", async () => {
+    const { stack, composePath } = await seedStack(
+      "stop-migrated-secret",
+      SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    mkdirSync(getStackSecretsDir(stack.id), {
+      recursive: true,
+      mode: 0o700,
+    });
+    writeFileSync(managedPath, "s3cr3t", {
+      mode: 0o600,
+      encoding: "utf-8",
+    });
+    const legacyPath = join(composePath, "..", "mysecret.txt");
+    expect(existsSync(legacyPath)).toBe(false);
+
+    let stopComposePath = "";
+    let snapshotContent = "";
+    dockerStub.downProject = async (options) => {
+      stopComposePath = options.composePath ?? "";
+      snapshotContent = readFileSync(stopComposePath, "utf-8");
+      return { output: "stopped" };
+    };
+
+    const res = await app.handle(
+      jsonReq("/api/stacks/stop-migrated-secret/stop", "POST", {}, cookie)
+    );
+    expect(res.status).toBe(200);
+    expect(stopComposePath).not.toBe(composePath);
+    expect(snapshotContent).toContain(managedPath);
+    expect(existsSync(stopComposePath)).toBe(false);
+    expect(readFileSync(composePath, "utf-8")).toContain("./mysecret.txt");
+  });
+
   it("stops a stack and marks it stopped", async () => {
     const { stack } = await seedStack("stop-me", BASIC_COMPOSE);
     await db

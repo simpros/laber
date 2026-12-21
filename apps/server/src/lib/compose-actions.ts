@@ -1,5 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from "fs";
-import { errorDetails, getLogger } from "@laber/logging";
+import { getLogger } from "@laber/logging";
 import { runComposeCommand } from "./compose-cli";
 import { downProject } from "./compose-cli";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
@@ -10,14 +9,10 @@ import {
 } from "./stack-context";
 import { CORE_PROJECT, getCoreComposePath } from "./core-identity";
 import { loadCompose } from "./compose-parse";
+import { withStackComposeSnapshot } from "./stack-secret-files";
 import {
-  getManagedSecretPath,
-  rewriteComposeSecretFiles,
-} from "./stack-secret-files";
-import {
-  composeSnapshotPath,
-  migrateStackSecretsForStack,
-  pruneStaleComposeSnapshots,
+  migrateStackSecretsForStackSafe,
+  secretValuesFor,
 } from "./stack-secret-migration";
 
 const logger = getLogger("server", "secrets");
@@ -110,44 +105,35 @@ function runLifecycleOp(
   });
 }
 
-function createSecretAwareSnapshot(
-  stackId: string,
+async function runActionWithSecretSnapshot(
+  op: LifecycleOp,
+  def: OpDef,
+  stack: Awaited<ReturnType<typeof getStackAndRepo>>["stack"],
   composePath: string,
-  repoDir: string
-): { composePath: string; cleanup: () => void } {
-  const { raw, secrets } = loadCompose(composePath, {
-    missing: "error",
-    rootDir: repoDir,
-  });
-  const referenced = secrets.filter(
-    (secret) => secret.services.length > 0
+  repoDir: string,
+  missing: "empty" | "error"
+): Promise<{ output: string }> {
+  const secretValues = await secretValuesFor(stack.id);
+  const loaded =
+    missing === "empty"
+      ? loadCompose(composePath, { missing: "empty", rootDir: repoDir })
+      : loadCompose(composePath, { missing: "error", rootDir: repoDir });
+  await migrateStackSecretsForStackSafe(
+    stack,
+    repoDir,
+    (message) => logger.warn("{warning}", { warning: message }),
+    { composePath, loaded, secretValues }
   );
-  if (referenced.length === 0) {
-    return { composePath, cleanup: () => {} };
-  }
-  pruneStaleComposeSnapshots(composePath);
-  const rewritten = rewriteComposeSecretFiles(
-    raw,
-    referenced.map((secret) => {
-      const managedPath = getManagedSecretPath(stackId, secret.name);
-      return {
-        name: secret.name,
-        filePath: existsSync(managedPath) ? managedPath : secret.filePath,
-      };
-    })
+  return withStackComposeSnapshot(
+    stack.id,
+    { composePath, raw: loaded.raw, secrets: loaded.secrets },
+    (snapshotPath) =>
+      runLifecycleOp(op, def.stackIdentity(stack.id), {
+        projectName: stack.name,
+        composePath: snapshotPath,
+        label: stack.name,
+      })
   );
-  const snapshotPath = composeSnapshotPath(composePath, "run");
-  writeFileSync(snapshotPath, rewritten, "utf-8");
-  return {
-    composePath: snapshotPath,
-    cleanup: () => {
-      try {
-        rmSync(snapshotPath, { force: true });
-      } catch {
-        // Cleanup must not mask the compose error.
-      }
-    },
-  };
 }
 
 // Stop holds the repo lock (it removes containers the sync probe reads); restart/pull run unlocked and never write status.
@@ -159,37 +145,24 @@ export async function runStackOp(
   const def = OPS[op];
   if (!def.holdsRepoLock) {
     const { stack, composePath, repoDir } = await getStackAndRepo(name);
-    try {
-      await migrateStackSecretsForStack(stack, repoDir, (message) =>
-        logger.warn("{warning}", { warning: message })
-      );
-    } catch (e) {
-      logger.warn(
-        "Could not migrate legacy secrets for {stack}: {error}",
-        { stack: stack.name, error: errorDetails(e) }
-      );
-    }
-    const snapshot = createSecretAwareSnapshot(
-      stack.id,
+    return runActionWithSecretSnapshot(
+      op,
+      def,
+      stack,
       composePath,
-      repoDir
+      repoDir,
+      "error"
     );
-    try {
-      return await runLifecycleOp(op, def.stackIdentity(stack.id), {
-        projectName: stack.name,
-        composePath: snapshot.composePath,
-        label: stack.name,
-      });
-    } finally {
-      snapshot.cleanup();
-    }
   }
-  return withLockedStack(name, async ({ stack, composePath }) =>
-    runLifecycleOp(op, def.stackIdentity(stack.id), {
-      projectName: stack.name,
+  return withLockedStack(name, async ({ stack, composePath, repoDir }) =>
+    runActionWithSecretSnapshot(
+      op,
+      def,
+      stack,
       composePath,
-      label: stack.name,
-    })
+      repoDir,
+      "empty"
+    )
   );
 }
 

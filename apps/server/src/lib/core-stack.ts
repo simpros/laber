@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { stringify } from "yaml";
 import { ValidationError } from "./errors";
 import { db, coreConfig } from "@laber/db";
@@ -23,18 +23,6 @@ type CoreServiceStatus = {
   image: string;
 };
 
-export async function getConfiguredRootDomain(): Promise<
-  string | undefined
-> {
-  const [row] = await db
-    .select({ value: coreConfig.value })
-    .from(coreConfig)
-    .where(eq(coreConfig.key, "ROOT_DOMAIN"))
-    .limit(1);
-  const value = row?.value.trim();
-  return value ? value : undefined;
-}
-
 export async function loadCoreConfig(): Promise<CoreConfig> {
   const rows = await db.select().from(coreConfig);
   const configMap = new Map(rows.map((r) => [r.key, r.value]));
@@ -48,23 +36,22 @@ export async function loadCoreConfig(): Promise<CoreConfig> {
     );
   }
 
-  const required = (key: CoreKey): string => {
+  const required = (key: "ROOT_DOMAIN" | "CF_DNS_API_TOKEN"): string => {
     const value = configMap.get(key);
     if (!value) throw new ValidationError(`${key} is required`);
-    return value;
+    const field = CORE_KEYS.find((k) => k.key === key)!;
+    return "normalize" in field ? field.normalize(value) : value;
   };
-  const config = {} as CoreConfig;
+  const config: CoreConfig = {
+    rootDomain: required("ROOT_DOMAIN"),
+    cfDnsApiToken: required("CF_DNS_API_TOKEN"),
+  };
   for (const field of CORE_KEYS) {
+    if (field.required) continue;
     const stored = configMap.get(field.key);
-    let value: string | undefined;
-    if (field.required) {
-      value = required(field.key);
-    } else if (stored !== undefined && stored !== "") {
-      value = stored;
-    }
-    if (value === undefined) continue;
-    config[field.prop] =
-      "normalize" in field ? field.normalize(value) : value;
+    if (stored === undefined || stored === "") continue;
+    const value = "normalize" in field ? field.normalize(stored) : stored;
+    config[field.prop] = value;
   }
 
   return config;
@@ -162,24 +149,7 @@ export async function saveCoreConfig(
 export async function deployCore() {
   const config = await loadCoreConfig();
   const composePath = getCoreComposePath();
-  const compose = buildCoreCompose(config);
-
-  const envVars: Record<string, string> = {
-    ROOT_DOMAIN: config.rootDomain,
-    CF_DNS_API_TOKEN: config.cfDnsApiToken,
-  };
-  if (config.tunnelToken) {
-    envVars.TUNNEL_TOKEN = config.tunnelToken;
-  }
-  if (config.httpTimeout) {
-    envVars.HTTP_TIMEOUT = config.httpTimeout;
-  }
-  if (config.pollingInterval) {
-    envVars.POLLING_INTERVAL = config.pollingInterval;
-  }
-  if (config.propagationTimeout) {
-    envVars.PROPAGATION_TIMEOUT = config.propagationTimeout;
-  }
+  const { compose, envVars } = buildCoreCompose(config);
 
   return runLoggedDeploy({
     title: "Deploying core services",

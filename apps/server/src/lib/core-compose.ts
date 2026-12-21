@@ -1,4 +1,7 @@
-import type { CoreConfigShape } from "./core-keys";
+import {
+  CORE_PROXY_TIMEOUT_KEYS,
+  type CoreConfigShape,
+} from "./core-keys";
 import {
   CORE_NETWORK,
   getCoreDynamicDir,
@@ -20,15 +23,17 @@ export type CoreCompose = {
   volumes: Record<string, null>;
 };
 
+export type CoreComposeResult = {
+  compose: CoreCompose;
+  envVars: Record<string, string>;
+};
+
 export function buildCoreCompose(
   config: CoreConfigShape,
   dynamicDir: string = getCoreDynamicDir()
-): CoreCompose {
+): CoreComposeResult {
   const acmeEmail = config.acmeEmail ?? `admin@${config.rootDomain}`;
   const logLevel = config.logLevel ?? "INFO";
-  const httpTimeout = config.httpTimeout ?? "180";
-  const pollingInterval = config.pollingInterval ?? "30";
-  const propagationTimeout = config.propagationTimeout ?? "300";
   const ttl = config.ttl ?? "1";
   // Only the proxy joins the extra networks; the tunnel and companion need only the core network.
   const networks = [
@@ -39,15 +44,17 @@ export function buildCoreCompose(
   const proxyEnvironment: Record<string, string> = {
     CF_DNS_API_TOKEN: "${CF_DNS_API_TOKEN}",
   };
-  if (config.httpTimeout) {
-    proxyEnvironment.CLOUDFLARE_HTTP_TIMEOUT = "${HTTP_TIMEOUT}";
+  const envVars: Record<string, string> = {
+    CF_DNS_API_TOKEN: config.cfDnsApiToken,
+  };
+  if (config.tunnelToken) {
+    envVars.TUNNEL_TOKEN = config.tunnelToken;
   }
-  if (config.pollingInterval) {
-    proxyEnvironment.CLOUDFLARE_POLLING_INTERVAL = "${POLLING_INTERVAL}";
-  }
-  if (config.propagationTimeout) {
-    proxyEnvironment.CLOUDFLARE_PROPAGATION_TIMEOUT =
-      "${PROPAGATION_TIMEOUT}";
+  for (const field of CORE_PROXY_TIMEOUT_KEYS) {
+    const value = config[field.prop];
+    if (!value) continue;
+    proxyEnvironment[field.proxyEnv] = `\${${field.key}}`;
+    envVars[field.key] = value;
   }
 
   const services: Record<string, Record<string, unknown>> = {
@@ -105,27 +112,29 @@ export function buildCoreCompose(
   }
 
   if (config.zoneId) {
+    const companionEnvironment: Record<string, string> = {
+      CF_TOKEN: "${CF_DNS_API_TOKEN}",
+      TARGET_DOMAIN: config.rootDomain,
+      DOMAIN1: config.rootDomain,
+      DOMAIN1_ZONE_ID: config.zoneId,
+      DOMAIN1_PROXIED: "true",
+      TRAEFIK_FILTER_LABEL: "proxy-public",
+      DOCKER_HOST: "unix:///var/run/docker.sock",
+      REFRESH_ENTRIES: "true",
+      LOG_TYPE: "CONSOLE",
+      CF_DNS_API_TOKEN: "${CF_DNS_API_TOKEN}",
+      DNS_TTL: ttl,
+    };
+    for (const field of CORE_PROXY_TIMEOUT_KEYS) {
+      companionEnvironment[field.key] =
+        config[field.prop] ?? field.defaultValue;
+    }
     services["cloudflare-companion"] = {
       image: CLOUDFLARE_COMPANION_IMAGE,
       container_name: "laber-cloudflare-companion",
       restart: "unless-stopped",
       security_opt: ["no-new-privileges:true"],
-      environment: {
-        CF_TOKEN: "${CF_DNS_API_TOKEN}",
-        TARGET_DOMAIN: config.rootDomain,
-        DOMAIN1: config.rootDomain,
-        DOMAIN1_ZONE_ID: config.zoneId,
-        DOMAIN1_PROXIED: "true",
-        TRAEFIK_FILTER_LABEL: "proxy-public",
-        DOCKER_HOST: "unix:///var/run/docker.sock",
-        REFRESH_ENTRIES: "true",
-        LOG_TYPE: "CONSOLE",
-        CF_DNS_API_TOKEN: "${CF_DNS_API_TOKEN}",
-        DNS_TTL: ttl,
-        HTTP_TIMEOUT: httpTimeout,
-        POLLING_INTERVAL: pollingInterval,
-        PROPAGATION_TIMEOUT: propagationTimeout,
-      },
+      environment: companionEnvironment,
       // Label watching needs the Docker API; the socket mount grants daemon access despite :ro.
       volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"],
       networks: [CORE_NETWORK],
@@ -133,13 +142,16 @@ export function buildCoreCompose(
   }
 
   return {
-    services,
-    networks: Object.fromEntries(
-      networks.map((name) => [name, { name, external: true }])
-    ),
-    volumes: {
-      acme: null,
-      traefik: null,
+    compose: {
+      services,
+      networks: Object.fromEntries(
+        networks.map((name) => [name, { name, external: true }])
+      ),
+      volumes: {
+        acme: null,
+        traefik: null,
+      },
     },
+    envVars,
   };
 }

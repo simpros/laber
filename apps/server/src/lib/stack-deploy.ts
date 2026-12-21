@@ -1,15 +1,17 @@
 import { db, stackEnvVars } from "@laber/db";
 import { eq } from "drizzle-orm";
-import { errorDetails, getLogger } from "@laber/logging";
+import { getLogger } from "@laber/logging";
 import { loadCompose } from "./compose-parse";
+import type { ComposeDocument, SecretDefinition } from "./compose-parse";
 import { extractNetworkName } from "./compose-services";
+import { resolveStackInterpolationEnv } from "./compose-interpolation";
 import type { DeployOptions } from "./deploy";
 import { runLoggedDeploy } from "./deploy";
 import { type getStackAndRepo, withLockedStack } from "./stack-context";
 import { ValidationError } from "./errors";
 import { managedSecretPathsFor } from "./stack-secret-files";
 import {
-  migrateStackSecretsForStack,
+  migrateStackSecretsForStackSafe,
   secretValuesFor,
 } from "./stack-secret-migration";
 
@@ -25,31 +27,32 @@ export async function resolveStackDeployInputsFor(
   stackId: string;
   repositoryId: string;
   composeRaw: string;
+  loaded: {
+    raw: string;
+    doc: ComposeDocument;
+    secrets: SecretDefinition[];
+  };
+  secretValues: Map<string, string>;
   deploy: Omit<DeployOptions, "onOutput" | "composeBytes">;
 }> {
-  const envVars = await db
+  const envRows = await db
     .select()
     .from(stackEnvVars)
     .where(eq(stackEnvVars.stackId, stack.id));
+  const envVars = await resolveStackInterpolationEnv(stack, envRows);
 
-  const envMap: Record<string, string> = {};
-  for (const ev of envVars) envMap[ev.key] = ev.value;
-
-  const {
-    raw,
-    doc,
-    secrets: defs,
-  } = loadCompose(composePath, {
+  const loaded = loadCompose(composePath, {
     missing: "error",
     errorPrefix: "Cannot deploy",
     rootDir: repoDir,
   });
+  const { raw, doc, secrets: defs } = loaded;
   const networkName = extractNetworkName(doc);
   const referencedDefs = defs.filter((d) => d.services.length > 0);
+  const secretMap = await secretValuesFor(stack.id);
   let secretFiles: { name: string; filePath: string; value: string }[] =
     [];
   if (referencedDefs.length > 0) {
-    const secretMap = await secretValuesFor(stack.id);
     const missing = referencedDefs
       .filter((d) => (secretMap.get(d.name) ?? "") === "")
       .map((d) => d.name);
@@ -72,9 +75,13 @@ export async function resolveStackDeployInputsFor(
     stackId: stack.id,
     repositoryId: stack.repositoryId,
     composeRaw: raw,
+    loaded,
+    secretValues: secretMap,
     deploy: {
+      stackId: stack.id,
       composePath,
-      envVars: envMap,
+      composeSecrets: defs,
+      envVars,
       secretFiles,
       networks: networkName ? [networkName] : [],
       attachTraefikTo: networkName,
@@ -85,7 +92,7 @@ export async function resolveStackDeployInputsFor(
 
 export async function deployStackByName(name: string) {
   return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
-    const { stackId, deploy, composeRaw } =
+    const { stackId, deploy, composeRaw, loaded, secretValues } =
       await resolveStackDeployInputsFor(stack, composePath, repoDir);
     const result = await runLoggedDeploy({
       title: `Deploying ${name}`,
@@ -94,16 +101,12 @@ export async function deployStackByName(name: string) {
       failureMessage: `Deploying ${name} failed`,
       deploy: { ...deploy, composeBytes: composeRaw },
     });
-    try {
-      await migrateStackSecretsForStack(stack, repoDir, (message) =>
-        logger.warn("{warning}", { warning: message })
-      );
-    } catch (e) {
-      logger.warn(
-        "Could not clean up legacy secrets for {stack}: {error}",
-        { stack: stack.name, error: errorDetails(e) }
-      );
-    }
+    await migrateStackSecretsForStackSafe(
+      stack,
+      repoDir,
+      (message) => logger.warn("{warning}", { warning: message }),
+      { composePath, loaded, secretValues }
+    );
     return result;
   });
 }

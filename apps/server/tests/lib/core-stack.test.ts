@@ -38,7 +38,7 @@ const withHostDataDir = <T>(value: string | undefined, fn: () => T): T => {
 };
 
 const getCoreComposeContent = (config: CoreConfig) =>
-  stringify(buildCoreCompose(config, DYNAMIC_DIR));
+  stringify(buildCoreCompose(config, DYNAMIC_DIR).compose);
 
 describe("getCoreComposeContent", () => {
   describe("base config with minimal required fields", () => {
@@ -161,7 +161,7 @@ describe("getCoreComposeContent", () => {
 
     it("mounts the configured HOST_DATA_DIR path instead of DATA_DIR", () => {
       const parsed = withHostDataDir("/srv/laber-data", () =>
-        parse(stringify(buildCoreCompose(minimalConfig)))
+        parse(stringify(buildCoreCompose(minimalConfig).compose))
       );
       const volumes = parsed.services["reverse-proxy"].volumes as string[];
       expect(volumes).toContain(
@@ -180,7 +180,7 @@ describe("getCoreComposeContent", () => {
 
     it("defaults the dynamic bind source to the homelab host path", () => {
       const parsed = withHostDataDir(undefined, () =>
-        parse(stringify(buildCoreCompose(minimalConfig)))
+        parse(stringify(buildCoreCompose(minimalConfig).compose))
       );
       expect(parsed.services["reverse-proxy"].volumes).toContain(
         `${DEFAULT_HOST_DATA_DIR}/core/dynamic:/etc/traefik/dynamic`
@@ -891,14 +891,14 @@ describe("getCoreComposeContent", () => {
       return envContent;
     };
 
-    it("includes ROOT_DOMAIN and secrets, omitting unset timeouts", async () => {
+    it("includes secrets, omitting unset timeouts", async () => {
       await saveCoreConfig({
         ROOT_DOMAIN: "example.com",
         CF_DNS_API_TOKEN: "tok",
       });
       const envContent = await captureEnv();
-      expect(envContent).toContain("ROOT_DOMAIN=example.com");
       expect(envContent).toContain("CF_DNS_API_TOKEN=tok");
+      expect(envContent).not.toContain("ROOT_DOMAIN=");
       expect(envContent).not.toContain("HTTP_TIMEOUT=");
       expect(envContent).not.toContain("POLLING_INTERVAL=");
       expect(envContent).not.toContain("PROPAGATION_TIMEOUT=");
@@ -913,7 +913,7 @@ describe("getCoreComposeContent", () => {
         PROPAGATION_TIMEOUT: "600",
       });
       const envContent = await captureEnv();
-      expect(envContent).toContain("ROOT_DOMAIN=example.com");
+      expect(envContent).not.toContain("ROOT_DOMAIN=");
       expect(envContent).toContain("HTTP_TIMEOUT=60");
       expect(envContent).toContain("POLLING_INTERVAL=10");
       expect(envContent).toContain("PROPAGATION_TIMEOUT=600");
@@ -925,7 +925,12 @@ describe("getCoreComposeContent", () => {
         { key: "CF_DNS_API_TOKEN", value: "tok", isSecret: true },
       ]);
       const envContent = await captureEnv();
-      expect(envContent).toContain("ROOT_DOMAIN=example.com");
+      const live = readFileSync(
+        join(TEST_DATA_DIR, "core", "docker-compose.yaml"),
+        "utf-8"
+      );
+      expect(envContent).toContain("CF_DNS_API_TOKEN=tok");
+      expect(live).toContain("admin@example.com");
     });
   });
 });

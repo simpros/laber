@@ -1,98 +1,79 @@
-import { spawnSync } from "child_process";
-import { existsSync, readdirSync, statSync, unlinkSync } from "fs";
-import { basename, dirname, relative, resolve } from "path";
+import { existsSync, unlinkSync } from "fs";
+import { relative, resolve } from "path";
 import { db, stacks, stackSecrets } from "@laber/db";
 import { eq, inArray } from "drizzle-orm";
-import { nanoid } from "nanoid";
 import { getComposePath, getRepoDir } from "./config";
 import { errorDetails, errorMessage } from "@laber/logging";
 import { loadCompose } from "./compose-parse";
+import type { ComposeDocument, SecretDefinition } from "./compose-parse";
+import { buildGitEnv } from "./compose-env";
 import { isWithin } from "./path-confinement";
 import {
   getManagedSecretPath,
   writeManagedSecretFile,
 } from "./stack-secret-files";
 
-const STALE_SNAPSHOT_MS = 60 * 60 * 1000;
-const COMPOSE_SNAPSHOT_PATTERN = /^(?:run|deploy)-.+\.tmp$/;
-
 type StackIdentity = Pick<
   typeof stacks.$inferSelect,
-  "id" | "repositoryId" | "relativePath" | "composeFile"
+  "id" | "name" | "repositoryId" | "relativePath" | "composeFile"
 >;
 
 type WarningSink = (message: string) => void;
 
-type ComposeSnapshotKind = "run" | "deploy";
+export type LoadedStackCompose = {
+  raw: string;
+  doc: ComposeDocument | null;
+  secrets: SecretDefinition[];
+};
 
-export function composeSnapshotPath(
-  composePath: string,
-  kind: ComposeSnapshotKind
-): string {
-  return `${composePath}.${kind}-${nanoid(8)}.tmp`;
-}
+type TrackedFiles = ReadonlySet<string> | null;
+type TrackedFilesLoader = () => Promise<TrackedFiles>;
 
-function isUntrackedFile(repoDir: string, filePath: string): boolean {
-  const root = resolve(repoDir);
-  const target = resolve(filePath);
-  if (!isWithin(root, target)) {
-    return false;
-  }
-  const rel = relative(root, target);
-  const result = spawnSync("git", ["-C", repoDir, "ls-files", "--", rel], {
-    encoding: "utf-8",
-  });
-  if (result.error || result.status !== 0) return false;
-  return result.stdout.trim() === "";
-}
-
-export function pruneStaleComposeSnapshots(
-  composePath: string,
-  now = Date.now()
-): void {
-  const dir = dirname(composePath);
-  if (!existsSync(dir)) return;
-  let entries;
+async function listTrackedFiles(repoDir: string): Promise<TrackedFiles> {
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    const proc = Bun.spawn(["git", "-C", repoDir, "ls-files", "-z"], {
+      env: buildGitEnv(),
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const [stdout, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      proc.exited,
+    ]);
+    if (exitCode !== 0) return null;
+    return new Set(stdout.split("\0").filter((path) => path !== ""));
   } catch {
-    return;
-  }
-  const prefix = `${basename(composePath)}.`;
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
-    if (!COMPOSE_SNAPSHOT_PATTERN.test(entry.name.slice(prefix.length))) {
-      continue;
-    }
-    const full = resolve(dir, entry.name);
-    try {
-      if (now - statSync(full).mtimeMs > STALE_SNAPSHOT_MS) {
-        unlinkSync(full);
-      }
-    } catch {
-      // A concurrent cleanup already removed it.
-    }
+    return null;
   }
 }
 
-export function migrateStackSecretFiles(options: {
+function createTrackedFilesLoader(repoDir: string): TrackedFilesLoader {
+  let cached: Promise<TrackedFiles> | undefined;
+  return () => (cached ??= listTrackedFiles(repoDir));
+}
+
+export function migrationWarning(
+  stackName: string,
+  error: unknown
+): string {
+  return `Could not migrate legacy secrets for stack ${stackName}: ${errorDetails(error)}`;
+}
+
+export async function migrateStackSecretFiles(options: {
   stackId: string;
   composePath: string;
   repoDir: string;
+  loaded: LoadedStackCompose;
   secretValues: ReadonlyMap<string, string>;
   onWarning?: WarningSink;
-}): void {
-  const loaded = loadCompose(options.composePath, {
-    missing: "empty",
-    rootDir: options.repoDir,
-  });
-  if (!loaded.doc) {
-    pruneStaleComposeSnapshots(options.composePath);
-    return;
-  }
+  getTrackedFiles?: TrackedFilesLoader;
+}): Promise<void> {
+  if (!options.loaded.doc) return;
   const composePath = resolve(options.composePath);
   const repoDir = resolve(options.repoDir);
-  for (const secret of loaded.secrets) {
+  const getTrackedFiles =
+    options.getTrackedFiles ?? createTrackedFilesLoader(options.repoDir);
+  for (const secret of options.loaded.secrets) {
     const managedPath = getManagedSecretPath(options.stackId, secret.name);
     const storedValue = options.secretValues.get(secret.name) ?? "";
     const managedExists = existsSync(managedPath);
@@ -110,11 +91,14 @@ export function migrateStackSecretFiles(options: {
     ) {
       continue;
     }
-    const removable =
-      (managedExists || storedValue !== "") &&
-      isWithin(repoDir, legacyPath) &&
-      isUntrackedFile(options.repoDir, legacyPath);
-    if (!removable) continue;
+    if (
+      !(managedExists || storedValue !== "") ||
+      !isWithin(repoDir, legacyPath)
+    ) {
+      continue;
+    }
+    const tracked = await getTrackedFiles();
+    if (!tracked || tracked.has(relative(repoDir, legacyPath))) continue;
     try {
       unlinkSync(legacyPath);
     } catch (e) {
@@ -125,7 +109,6 @@ export function migrateStackSecretFiles(options: {
       }
     }
   }
-  pruneStaleComposeSnapshots(options.composePath);
 }
 
 export async function secretValuesFor(
@@ -162,32 +145,53 @@ async function secretValuesForStacks(
   return byStack;
 }
 
-function migrateStackSecretsWithValues(
-  stack: StackIdentity,
-  repoDir: string,
-  secretValues: ReadonlyMap<string, string>,
-  onWarning?: WarningSink
-): void {
-  migrateStackSecretFiles({
-    stackId: stack.id,
-    composePath: getComposePath(
-      stack.repositoryId,
-      stack.relativePath,
-      stack.composeFile
-    ),
-    repoDir,
-    secretValues,
-    onWarning,
-  });
-}
+export type MigrateStackOptions = {
+  composePath?: string;
+  loaded?: LoadedStackCompose;
+  secretValues?: ReadonlyMap<string, string>;
+  getTrackedFiles?: TrackedFilesLoader;
+};
 
 export async function migrateStackSecretsForStack(
   stack: StackIdentity,
   repoDir: string,
-  onWarning?: WarningSink
+  onWarning?: WarningSink,
+  options?: MigrateStackOptions
 ): Promise<void> {
-  const secretValues = await secretValuesFor(stack.id);
-  migrateStackSecretsWithValues(stack, repoDir, secretValues, onWarning);
+  const composePath =
+    options?.composePath ??
+    getComposePath(
+      stack.repositoryId,
+      stack.relativePath,
+      stack.composeFile
+    );
+  const loaded =
+    options?.loaded ??
+    loadCompose(composePath, { missing: "empty", rootDir: repoDir });
+  const secretValues =
+    options?.secretValues ?? (await secretValuesFor(stack.id));
+  await migrateStackSecretFiles({
+    stackId: stack.id,
+    composePath,
+    repoDir,
+    loaded,
+    secretValues,
+    onWarning,
+    getTrackedFiles: options?.getTrackedFiles,
+  });
+}
+
+export async function migrateStackSecretsForStackSafe(
+  stack: StackIdentity,
+  repoDir: string,
+  onWarning?: WarningSink,
+  options?: MigrateStackOptions
+): Promise<void> {
+  try {
+    await migrateStackSecretsForStack(stack, repoDir, onWarning, options);
+  } catch (e) {
+    onWarning?.(migrationWarning(stack.name, e));
+  }
 }
 
 export async function migrateStackSecretsForRepo(
@@ -202,18 +206,16 @@ export async function migrateStackSecretsForRepo(
   const secretValuesByStack = await secretValuesForStacks(
     repoStacks.map((stack) => stack.id)
   );
+  const getTrackedFiles = createTrackedFilesLoader(repoDir);
   for (const stack of repoStacks) {
     try {
-      migrateStackSecretsWithValues(
-        stack,
-        repoDir,
-        secretValuesByStack.get(stack.id) ?? new Map<string, string>(),
-        onWarning
-      );
+      await migrateStackSecretsForStack(stack, repoDir, onWarning, {
+        secretValues:
+          secretValuesByStack.get(stack.id) ?? new Map<string, string>(),
+        getTrackedFiles,
+      });
     } catch (e) {
-      onWarning?.(
-        `Could not migrate legacy secrets for stack ${stack.name}: ${errorDetails(e)}`
-      );
+      onWarning?.(migrationWarning(stack.name, e));
     }
   }
 }
@@ -225,18 +227,22 @@ export async function migrateAllStackSecrets(
   const secretValuesByStack = await secretValuesForStacks(
     allStacks.map((stack) => stack.id)
   );
+  const trackedLoaders = new Map<string, TrackedFilesLoader>();
   for (const stack of allStacks) {
+    const repoDir = getRepoDir(stack.repositoryId);
+    let getTrackedFiles = trackedLoaders.get(repoDir);
+    if (!getTrackedFiles) {
+      getTrackedFiles = createTrackedFilesLoader(repoDir);
+      trackedLoaders.set(repoDir, getTrackedFiles);
+    }
     try {
-      migrateStackSecretsWithValues(
-        stack,
-        getRepoDir(stack.repositoryId),
-        secretValuesByStack.get(stack.id) ?? new Map<string, string>(),
-        onWarning
-      );
+      await migrateStackSecretsForStack(stack, repoDir, onWarning, {
+        secretValues:
+          secretValuesByStack.get(stack.id) ?? new Map<string, string>(),
+        getTrackedFiles,
+      });
     } catch (e) {
-      onWarning?.(
-        `Could not migrate legacy secrets for stack ${stack.name}: ${errorDetails(e)}`
-      );
+      onWarning?.(migrationWarning(stack.name, e));
     }
   }
 }

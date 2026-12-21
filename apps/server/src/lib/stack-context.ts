@@ -2,7 +2,6 @@ import { db, stacks, repositories } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { getComposePath, getRepoDir } from "./config";
 import { NotFoundError, ValidationError } from "./errors";
-import { confineComposePath } from "./path-confinement";
 import { withRepoLock } from "./repo-lock";
 
 export async function getStackAndRepo(stackName: string) {
@@ -23,9 +22,10 @@ export async function getStackAndRepo(stackName: string) {
   if (!repo) throw new NotFoundError("Repository not found");
 
   const repoDir = getRepoDir(repo.id);
-  const composePath = confineComposePath(
-    getComposePath(repo.id, stack.relativePath, stack.composeFile),
-    repoDir
+  const composePath = getComposePath(
+    repo.id,
+    stack.relativePath,
+    stack.composeFile
   );
 
   return { stack, repo, composePath, repoDir };
