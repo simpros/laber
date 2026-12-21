@@ -1,5 +1,6 @@
 import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
+import { execFileSync } from "child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -523,6 +524,26 @@ describe("POST /api/stacks/:name/deploy", () => {
       name: "mysecret",
       value: "s3cr3t",
     });
+    const repoDir = getRepoDir(stack.repositoryId);
+    execFileSync("git", ["init", "-b", "main"], { cwd: repoDir });
+    execFileSync(
+      "git",
+      ["add", "stacks/legacy-deploy-secret/docker-compose.yaml"],
+      { cwd: repoDir }
+    );
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "init",
+      ],
+      { cwd: repoDir }
+    );
     const legacyPath = join(composePath, "..", "mysecret.txt");
     writeFileSync(legacyPath, "OLD", "utf-8");
 

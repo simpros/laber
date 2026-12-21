@@ -47,12 +47,11 @@ function isUntrackedFile(repoDir: string, filePath: string): boolean {
   ) {
     return false;
   }
-  const result = spawnSync(
-    "git",
-    ["-C", repoDir, "ls-files", "--error-unmatch", "--", rel],
-    { stdio: "ignore" }
-  );
-  return result.status === 1;
+  const result = spawnSync("git", ["-C", repoDir, "ls-files", "--", rel], {
+    encoding: "utf-8",
+  });
+  if (result.error || result.status !== 0) return false;
+  return result.stdout.trim() === "";
 }
 
 export function pruneStaleComposeSnapshots(
@@ -122,10 +121,9 @@ export function migrateStackSecretFiles(options: {
     }
     if (!existsSync(legacyPath)) continue;
     const removable =
-      managedExists ||
-      (storedValue !== "" &&
-        isWithin(options.repoDir, legacyPath) &&
-        isUntrackedFile(options.repoDir, legacyPath));
+      (managedExists || storedValue !== "") &&
+      isWithin(options.repoDir, legacyPath) &&
+      isUntrackedFile(options.repoDir, legacyPath);
     if (!removable) continue;
     try {
       unlinkSync(legacyPath);

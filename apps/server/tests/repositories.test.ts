@@ -29,6 +29,7 @@ import {
   getStackSecretsDir,
 } from "../src/lib/stack-secret-files";
 import { subscribe } from "../src/lib/activity";
+import { migrateAllStackSecrets } from "../src/lib/stack-secret-migration";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
 let cookie = "";
@@ -653,6 +654,120 @@ describe("repositories", () => {
     expect(
       readFileSync(getManagedSecretPath(stack.id, "mysecret"), "utf-8")
     ).toBe("s3cr3t");
+
+    const delRes = await app.handle(
+      req(`/api/repositories/${repo.id}`, {
+        method: "DELETE",
+        headers: { cookie },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  it("keeps git-tracked compose secret files on deploy, sync and startup migration", async () => {
+    const SECRET_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - mysecret",
+      "secrets:",
+      "  mysecret:",
+      "    file: ./mysecret.txt",
+      "",
+    ].join("\n");
+    const fixtureDir = initFixtureRepo(["tracked-secret"]);
+    const fixtureStackDir = join(fixtureDir, "stacks", "tracked-secret");
+    writeFileSync(
+      join(fixtureStackDir, "docker-compose.yaml"),
+      SECRET_COMPOSE
+    );
+    writeFileSync(join(fixtureStackDir, "mysecret.txt"), "TRACKED");
+    execFileSync("git", ["add", "."], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "add tracked secret",
+      ],
+      { cwd: fixtureDir }
+    );
+
+    const addRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "tracked-secret-fixture",
+          url: fixtureDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(addRes.status).toBe(201);
+    const list = (await (
+      await app.handle(req("/api/repositories", { headers: { cookie } }))
+    ).json()) as {
+      repositories: Array<{ id: string; name: string }>;
+    };
+    const repo = list.repositories.find(
+      (r) => r.name === "tracked-secret-fixture"
+    )!;
+    const [stack] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedDir = getStackSecretsDir(stack.id);
+    mkdirSync(managedDir, { recursive: true, mode: 0o700 });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    writeFileSync(managedPath, "s3cr3t", { mode: 0o600 });
+
+    const cloneDir = getRepoDir(repo.id);
+    const legacyPath = join(
+      cloneDir,
+      "stacks",
+      "tracked-secret",
+      "mysecret.txt"
+    );
+    const gitStatus = () =>
+      execFileSync("git", ["status", "--porcelain"], {
+        cwd: cloneDir,
+        encoding: "utf-8",
+      });
+
+    const deployRes = await app.handle(
+      jsonReq("/api/stacks/tracked-secret/deploy", "POST", {}, cookie)
+    );
+    expect(deployRes.status).toBe(200);
+    expect(readFileSync(legacyPath, "utf-8")).toBe("TRACKED");
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+    expect(gitStatus()).toBe("");
+
+    dockerStub.listContainers = async () => [];
+    const syncRes = await app.handle(
+      jsonReq(`/api/repositories/${repo.id}/sync`, "POST", {}, cookie)
+    );
+    expect(syncRes.status).toBe(200);
+    expect(readFileSync(legacyPath, "utf-8")).toBe("TRACKED");
+    expect(gitStatus()).toBe("");
+
+    await migrateAllStackSecrets();
+    expect(readFileSync(legacyPath, "utf-8")).toBe("TRACKED");
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+    expect(gitStatus()).toBe("");
 
     const delRes = await app.handle(
       req(`/api/repositories/${repo.id}`, {

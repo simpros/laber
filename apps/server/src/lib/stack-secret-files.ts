@@ -85,6 +85,8 @@ export function removeStackSecretsDir(stackId: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
+// Callers pass stack ids from every repository: a managed secret directory
+// exists only after its stack row commits, so no live other-repo dir is pruned.
 export function pruneOrphanStackSecretDirs(
   liveStackIds: ReadonlySet<string>
 ): void {
