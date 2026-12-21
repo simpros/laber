@@ -6,7 +6,7 @@ import { leaveApp, signOut, useSession } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 import { useActivity } from "@/lib/activity";
 
-type NavIconName = "grid" | "layers" | "cpu" | "settings";
+type NavIconName = "grid" | "layers" | "cpu" | "repository";
 
 const NAV_ICONS: Record<NavIconName, ReactNode> = {
   grid: (
@@ -30,10 +30,10 @@ const NAV_ICONS: Record<NavIconName, ReactNode> = {
       <path d="M6.5 1.5V4M9.5 1.5V4M6.5 12V14.5M9.5 12V14.5M1.5 6.5H4M1.5 9.5H4M12 6.5H14.5M12 9.5H14.5" />
     </>
   ),
-  settings: (
+  repository: (
     <>
-      <circle cx="8" cy="8" r="3" />
-      <path d="M5 2.5L6.5 5M11 2.5L9.5 5M2.5 5L5 6.5M2.5 11L5 9.5M5 13.5L6.5 11M11 13.5L9.5 11M13.5 5L11 6.5M13.5 11L11 9.5" />
+      <path d="M1.5 4.5a1 1 0 011-1h3.5l1.5 2h6a1 1 0 011 1v6a1 1 0 01-1 1h-11a1 1 0 01-1-1z" />
+      <path d="M1.5 6.5h13" />
     </>
   ),
 };
@@ -45,7 +45,7 @@ const nav: Array<{ to: string; label: string; icon: NavIconName }> = [
 ];
 
 const bottomNav: Array<{ to: string; label: string; icon: NavIconName }> =
-  [{ to: "/settings/repository", label: "Repository", icon: "settings" }];
+  [{ to: "/settings/repository", label: "Repository", icon: "repository" }];
 
 function useIsActive(href: string) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -98,7 +98,7 @@ export function ActivityLauncher({
   onNavigate?: () => void;
   iconOnly?: boolean;
 }) {
-  const { hasRunning, setOpen } = useActivity();
+  const { hasRunning, open, setOpen } = useActivity();
   const openPanel = () => {
     setOpen(true);
     onNavigate?.();
@@ -106,9 +106,16 @@ export function ActivityLauncher({
   if (iconOnly) {
     return (
       <button
+        type="button"
         onClick={openPanel}
-        className="text-text-secondary hover:text-text-primary relative ml-auto rounded-md p-1 transition-colors"
+        className={`relative ml-auto rounded-md p-1 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96] ${
+          open
+            ? "bg-accent/10 text-accent"
+            : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
+        }`}
         aria-label="Open activity panel"
+        aria-expanded={open}
+        aria-controls="activity-panel"
       >
         <Icon>
           <path d="M8 1.5v5l3 1.5" />
@@ -122,16 +129,30 @@ export function ActivityLauncher({
   }
   return (
     <button
+      type="button"
       onClick={openPanel}
-      className="text-text-secondary hover:bg-surface-2 hover:text-text-primary relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors"
+      className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98] ${
+        open
+          ? "bg-accent/10 text-text-primary font-medium"
+          : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
+      }`}
+      aria-expanded={open}
+      aria-controls="activity-panel"
     >
-      <Icon className="opacity-60">
+      <span
+        className={`bg-accent absolute top-2 bottom-2 -left-3 w-0.5 rounded-full transition-[opacity,transform] duration-200 ease-out ${
+          open ? "scale-y-100 opacity-100" : "scale-y-50 opacity-0"
+        }`}
+      ></span>
+      <Icon
+        className={`transition-colors ${open ? "text-accent" : "opacity-60"}`}
+      >
         <path d="M8 1.5v5l3 1.5" />
         <circle cx="8" cy="8" r="6.5" />
       </Icon>
       Activity
       {hasRunning && (
-        <span className="bg-accent ml-auto h-2 w-2 rounded-full">
+        <span className="bg-accent relative ml-auto h-2 w-2 rounded-full">
           <span className="bg-accent absolute inset-0 h-2 w-2 animate-ping rounded-full opacity-75"></span>
         </span>
       )}
@@ -207,7 +228,7 @@ export default function AppSidebar({
           <div className="flex items-center gap-0.5">
             <button
               onClick={cycle}
-              className="text-text-muted hover:text-text-primary hover:bg-surface-2 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 active:scale-90"
+              className="text-text-muted hover:text-text-primary hover:bg-surface-2 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
               title={`Theme: ${preference}`}
               aria-label={`Theme: ${preference} (click to change)`}
             >
@@ -229,7 +250,7 @@ export default function AppSidebar({
             </button>
             <button
               onClick={handleSignOut}
-              className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 active:scale-90"
+              className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
               title="Sign out"
               aria-label="Sign out"
             >

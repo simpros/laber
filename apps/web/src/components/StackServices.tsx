@@ -5,7 +5,12 @@ import type { ContainerInfo } from "@laber/api-client";
 export type ServiceInfo = {
   name: string;
   image: string;
-  traefikRoute?: { subdomain: string; port: number };
+  traefikRoute?: {
+    host: string;
+    subdomain: string;
+    port: number;
+    routerName: string;
+  };
 };
 
 export default function StackServices({
@@ -73,8 +78,11 @@ export default function StackServices({
               </span>
             </div>
             {svc.traefikRoute && (
-              <p className="text-accent mt-1 font-mono text-xs">
-                {svc.traefikRoute.subdomain}.* :{svc.traefikRoute.port}
+              <p className="text-accent mt-1 font-mono text-xs break-words">
+                {svc.traefikRoute.host}
+                {svc.traefikRoute.port > 0
+                  ? `:${svc.traefikRoute.port}`
+                  : ""}
               </p>
             )}
           </Card>

@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { getRepoDir } from "../src/lib/config";
+import { subscribe } from "../src/lib/activity";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
 let cookie = "";
@@ -302,16 +303,35 @@ describe("repositories", () => {
     rmSync(fixtureDir, { recursive: true, force: true });
   });
 
-  it("returns 500 when cloning fails", async () => {
-    const res = await app.handle(
-      jsonReq(
-        "/api/repositories",
-        "POST",
-        { name: "broken", url: "/nonexistent/path-xyz" },
-        cookie
-      )
-    );
-    expect(res.status).toBe(500);
+  it("returns 500 when cloning fails and logs the failure once", async () => {
+    const chunks: string[] = [];
+    let activityId: string | null = null;
+    const unsubscribe = subscribe((event) => {
+      if (
+        event.type === "start" &&
+        event.activity.title === "Cloning broken-once"
+      ) {
+        activityId = event.activity.id;
+      }
+      if (event.type === "output" && event.id === activityId) {
+        chunks.push(event.chunk);
+      }
+    });
+    try {
+      const res = await app.handle(
+        jsonReq(
+          "/api/repositories",
+          "POST",
+          { name: "broken-once", url: "/nonexistent/path-xyz" },
+          cookie
+        )
+      );
+      expect(res.status).toBe(500);
+    } finally {
+      unsubscribe();
+    }
+    const output = chunks.join("");
+    expect(output.match(/Clone failed/g)).toHaveLength(1);
   });
 
   it("brings live containers down instead of refusing on a stale status", async () => {

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { stringify } from "yaml";
 import { ValidationError } from "./errors";
 import { db, coreConfig } from "@laber/db";
@@ -22,6 +22,18 @@ type CoreServiceStatus = {
   state: string;
   image: string;
 };
+
+export async function getConfiguredRootDomain(): Promise<
+  string | undefined
+> {
+  const [row] = await db
+    .select({ value: coreConfig.value })
+    .from(coreConfig)
+    .where(eq(coreConfig.key, "ROOT_DOMAIN"))
+    .limit(1);
+  const value = row?.value.trim();
+  return value ? value : undefined;
+}
 
 export async function loadCoreConfig(): Promise<CoreConfig> {
   const rows = await db.select().from(coreConfig);

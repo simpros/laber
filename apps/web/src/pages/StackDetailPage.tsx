@@ -28,14 +28,22 @@ export type StackTab = (typeof tabs)[number]["id"];
 
 // Editors stay mounted so drafts survive tab switches.
 function PersistedPanel({
+  id,
   active,
   children,
 }: {
+  id: StackTab;
   active: boolean;
   children: ReactNode;
 }) {
   return (
-    <div hidden={!active} inert={!active}>
+    <div
+      id={`stack-panel-${id}`}
+      role="tabpanel"
+      aria-labelledby={`stack-tab-${id}`}
+      hidden={!active}
+      inert={!active}
+    >
       {children}
     </div>
   );
@@ -67,8 +75,8 @@ export default function StackDetailPage({
 
         return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <div className="flex items-center gap-3">
             <Link
               to="/stacks"
@@ -81,12 +89,12 @@ export default function StackDetailPage({
               {data.stack.name}
             </h1>
           </div>
-          <p className="text-text-muted mt-1 font-mono text-xs">
+          <p className="text-text-muted mt-1 font-mono text-xs break-words">
             {data.stack.relativePath}/{data.stack.composeFile}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <LifecycleToolbar
             actions={lifecycleActions}
             pendingAction={pendingAction}
@@ -102,12 +110,21 @@ export default function StackDetailPage({
         linkActivity
       />
 
-      <div className="border-border flex gap-0 border-b">
+      <div
+        role="tablist"
+        aria-label="Stack sections"
+        className="border-border flex gap-0 overflow-x-auto border-b"
+      >
         {tabs.map((t) => (
           <button
             key={t.id}
+            type="button"
+            role="tab"
+            id={`stack-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`stack-panel-${t.id}`}
             onClick={() => onTabChange(t.id)}
-            className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+            className={`inline-flex min-h-11 shrink-0 items-center justify-center border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-[color,border-color,transform] duration-150 ease-out active:scale-[0.98] sm:min-h-0 sm:px-4 sm:py-2 ${
               tab === t.id
                 ? "border-accent text-text-primary"
                 : "text-text-muted hover:text-text-secondary border-transparent"
@@ -119,12 +136,18 @@ export default function StackDetailPage({
       </div>
 
       {tab === "services" && (
-        <StackServices
-          containers={data.containers}
-          services={data.services}
-        />
+        <div
+          id="stack-panel-services"
+          role="tabpanel"
+          aria-labelledby="stack-tab-services"
+        >
+          <StackServices
+            containers={data.containers}
+            services={data.services}
+          />
+        </div>
       )}
-      <PersistedPanel active={tab === "env"}>
+      <PersistedPanel id="env" active={tab === "env"}>
         <StackEnvEditor
           key={name}
           envVars={data.envVars}
@@ -132,14 +155,14 @@ export default function StackDetailPage({
           detectedEnvVars={data.detectedEnvVars}
         />
       </PersistedPanel>
-      <PersistedPanel active={tab === "secrets"}>
+      <PersistedPanel id="secrets" active={tab === "secrets"}>
         <StackSecretsEditor
           key={name}
           secrets={data.secrets}
           stackName={name}
         />
       </PersistedPanel>
-      <PersistedPanel active={tab === "compose"}>
+      <PersistedPanel id="compose" active={tab === "compose"}>
         <StackComposeView
           key={name}
           content={data.composeRaw}
@@ -147,7 +170,15 @@ export default function StackDetailPage({
           stackName={name}
         />
       </PersistedPanel>
-      {tab === "logs" && <StackDeploymentLogs logs={data.logs} />}
+      {tab === "logs" && (
+        <div
+          id="stack-panel-logs"
+          role="tabpanel"
+          aria-labelledby="stack-tab-logs"
+        >
+          <StackDeploymentLogs logs={data.logs} />
+        </div>
+      )}
         </div>
         );
       }}

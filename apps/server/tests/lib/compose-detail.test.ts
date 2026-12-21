@@ -137,6 +137,7 @@ describe("extractServices", () => {
     };
     const result = extractServices(compose);
     expect(result[0].traefikRoute).toBeDefined();
+    expect(result[0].traefikRoute!.host).toBe("app.example.com");
     expect(result[0].traefikRoute!.subdomain).toBe("app");
     expect(result[0].traefikRoute!.port).toBe(80);
     expect(result[0].traefikRoute!.routerName).toBe("web");
@@ -157,9 +158,28 @@ describe("extractServices", () => {
     };
     const result = extractServices(compose);
     expect(result[0].traefikRoute).toBeDefined();
+    expect(result[0].traefikRoute!.host).toBe("myapp.example.com");
     expect(result[0].traefikRoute!.subdomain).toBe("myapp");
     expect(result[0].traefikRoute!.port).toBe(3000);
     expect(result[0].traefikRoute!.routerName).toBe("myapp");
+  });
+
+  it("keeps the ROOT_DOMAIN token in the extracted route host", () => {
+    const compose = {
+      services: {
+        grafana: {
+          image: "grafana/grafana:latest",
+          labels: [
+            "traefik.http.routers.grafana.rule=Host(`grafana.${ROOT_DOMAIN}`)",
+            "traefik.http.services.grafana.loadbalancer.server.port=3000",
+          ],
+        },
+      },
+    };
+    const result = extractServices(compose);
+    expect(result[0].traefikRoute!.host).toBe("grafana.${ROOT_DOMAIN}");
+    expect(result[0].traefikRoute!.subdomain).toBe("grafana");
+    expect(result[0].traefikRoute!.port).toBe(3000);
   });
 
   it("returns undefined traefikRoute when no traefik labels", () => {

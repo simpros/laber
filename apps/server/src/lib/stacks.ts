@@ -15,6 +15,7 @@ import {
   extractAllEnvVarNames,
 } from "./compose-services";
 import { getStackAndRepo } from "./stack-context";
+import { getConfiguredRootDomain } from "./core-stack";
 import { getRepoDir } from "./config";
 import { toWireLog, toWireStack, toWireEnvVar } from "./wire";
 
@@ -75,33 +76,51 @@ function loadComposeForDetail(composePath: string, repoId: string) {
   };
 }
 
+function resolveRouteHost(host: string, rootDomain?: string) {
+  if (!rootDomain) return host;
+  return host.replaceAll("${ROOT_DOMAIN}", rootDomain);
+}
+
 export async function getStackDetail(name: string) {
   const { stack, repo, composePath } = await getStackAndRepo(name);
 
-  const [envVars, secrets, logs, containers] = await Promise.all([
-    db
-      .select()
-      .from(stackEnvVars)
-      .where(eq(stackEnvVars.stackId, stack.id)),
-    db
-      .select()
-      .from(stackSecrets)
-      .where(eq(stackSecrets.stackId, stack.id)),
-    db
-      .select()
-      .from(deploymentLogs)
-      .where(eq(deploymentLogs.stackId, stack.id))
-      .orderBy(desc(deploymentLogs.createdAt))
-      .limit(20),
-    listContainersSoft(stack.name),
-  ]);
+  const [envVars, secrets, logs, containers, rootDomain] =
+    await Promise.all([
+      db
+        .select()
+        .from(stackEnvVars)
+        .where(eq(stackEnvVars.stackId, stack.id)),
+      db
+        .select()
+        .from(stackSecrets)
+        .where(eq(stackSecrets.stackId, stack.id)),
+      db
+        .select()
+        .from(deploymentLogs)
+        .where(eq(deploymentLogs.stackId, stack.id))
+        .orderBy(desc(deploymentLogs.createdAt))
+        .limit(20),
+      listContainersSoft(stack.name),
+      getConfiguredRootDomain(),
+    ]);
 
   const {
     raw: composeRaw,
-    services,
+    services: extractedServices,
     detectedEnvVars,
     detectedSecrets,
   } = loadComposeForDetail(composePath, repo.id);
+  const services = extractedServices.map((svc) =>
+    svc.traefikRoute
+      ? {
+          ...svc,
+          traefikRoute: {
+            ...svc.traefikRoute,
+            host: resolveRouteHost(svc.traefikRoute.host, rootDomain),
+          },
+        }
+      : svc
+  );
 
   const secretsByName = new Map(secrets.map((s) => [s.name, s]));
 
