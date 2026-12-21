@@ -147,6 +147,16 @@ async function applyDiscoveredRepo(opts: {
   });
 }
 
+export async function getRepository(id: string) {
+  const [repo] = await db
+    .select()
+    .from(repositories)
+    .where(eq(repositories.id, id))
+    .limit(1);
+  if (!repo) throw new NotFoundError("Repository not found");
+  return toWireRepository(repo);
+}
+
 export async function listRepositories() {
   const [repos, allStacks] = await Promise.all([
     db.select().from(repositories),
@@ -207,7 +217,14 @@ export async function cloneAndRegisterRepo(input: AddRepositoryInput) {
       },
     });
 
-    return { discovered: value.total };
+    const [repo] = await db
+      .select()
+      .from(repositories)
+      .where(eq(repositories.id, repoId))
+      .limit(1);
+    if (!repo) throw new Error("Repository row missing after create");
+
+    return { discovered: value.total, repository: toWireRepository(repo) };
   } catch (e) {
     rmSync(repoDir, { recursive: true, force: true });
     throw e;
@@ -249,7 +266,10 @@ export async function syncRepository(id: string) {
             .run();
         },
       });
-      return { output: applied.summary, value: { reconciled: applied.reconciled } };
+      return {
+        output: applied.summary,
+        value: { reconciled: applied.reconciled },
+      };
     },
   });
 
@@ -283,17 +303,15 @@ export async function deleteRepository(id: string) {
         for (const stack of repoStacks) {
           onOutput(`Bringing down ${stack.name}...\n`);
           try {
-            await downProject(
-              {
-                projectName: stack.name,
-                composePath: getComposePath(
-                  stack.repositoryId,
-                  stack.relativePath,
-                  stack.composeFile
-                ),
-                onOutput,
-              }
-            );
+            await downProject({
+              projectName: stack.name,
+              composePath: getComposePath(
+                stack.repositoryId,
+                stack.relativePath,
+                stack.composeFile
+              ),
+              onOutput,
+            });
           } catch (e) {
             throw new ActionFailedError(
               `Could not bring down stack ${stack.name} (${e instanceof Error ? e.message : "unknown error"})`

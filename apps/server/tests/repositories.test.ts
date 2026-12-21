@@ -223,7 +223,8 @@ describe("repositories", () => {
     rmSync(secondDir, { recursive: true, force: true });
   });
 
-  it("returns 404 for unknown repositories", async () => {    const sync = await app.handle(
+  it("returns 404 for unknown repositories", async () => {
+    const sync = await app.handle(
       jsonReq("/api/repositories/does-not-exist/sync", "POST", {}, cookie)
     );
     expect(sync.status).toBe(404);
@@ -820,5 +821,135 @@ describe("repositories", () => {
     expect(remaining).toHaveLength(0);
 
     rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  it("never serializes sshPrivateKey in repository list, detail or create responses", async () => {
+    const DUMMY_KEY =
+      "-----BEGIN OPENSSH PRIVATE KEY-----\nnot-a-real-key\n-----END OPENSSH PRIVATE KEY-----\n";
+    const WIRE_KEYS = [
+      "branch",
+      "createdAt",
+      "hasSshKey",
+      "id",
+      "lastSyncedAt",
+      "name",
+      "stacksPath",
+      "updatedAt",
+      "url",
+    ].sort();
+
+    const keyedDir = initFixtureRepo(["keyed-stack"]);
+    const plainDir = initFixtureRepo(["plain-stack"]);
+
+    const keyedRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "keyed-repo",
+          url: keyedDir,
+          branch: "main",
+          stacksPath: "stacks",
+          sshPrivateKey: DUMMY_KEY,
+        },
+        cookie
+      )
+    );
+    expect(keyedRes.status).toBe(201);
+    const keyedText = await keyedRes.text();
+    expect(keyedText).not.toContain("sshPrivateKey");
+    expect(keyedText).not.toContain("PRIVATE KEY");
+    const keyedBody = JSON.parse(keyedText) as {
+      discovered: number;
+      repository: Record<string, unknown>;
+    };
+    expect(keyedBody.discovered).toBe(1);
+    expect(Object.keys(keyedBody.repository).sort()).toEqual(WIRE_KEYS);
+    expect(keyedBody.repository.hasSshKey).toBe(true);
+
+    const plainRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "plain-repo",
+          url: plainDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(plainRes.status).toBe(201);
+    const plainText = await plainRes.text();
+    expect(plainText).not.toContain("sshPrivateKey");
+    expect(plainText).not.toContain("PRIVATE KEY");
+    const plainBody = JSON.parse(plainText) as {
+      discovered: number;
+      repository: Record<string, unknown>;
+    };
+    expect(Object.keys(plainBody.repository).sort()).toEqual(WIRE_KEYS);
+    expect(plainBody.repository.hasSshKey).toBe(false);
+
+    const [storedKeyed] = await db
+      .select()
+      .from(repositories)
+      .where(eq(repositories.id, keyedBody.repository.id as string));
+    expect(storedKeyed.sshPrivateKey).toBe(DUMMY_KEY);
+
+    const listRes = await app.handle(
+      req("/api/repositories", { headers: { cookie } })
+    );
+    expect(listRes.status).toBe(200);
+    const listText = await listRes.text();
+    expect(listText).not.toContain("sshPrivateKey");
+    expect(listText).not.toContain("PRIVATE KEY");
+    const list = JSON.parse(listText) as {
+      repositories: Array<Record<string, unknown>>;
+    };
+    const listedKeyed = list.repositories.find(
+      (r) => r.name === "keyed-repo"
+    )!;
+    const listedPlain = list.repositories.find(
+      (r) => r.name === "plain-repo"
+    )!;
+    expect(Object.keys(listedKeyed).sort()).toEqual(WIRE_KEYS);
+    expect(Object.keys(listedPlain).sort()).toEqual(WIRE_KEYS);
+    expect(listedKeyed.hasSshKey).toBe(true);
+    expect(listedPlain.hasSshKey).toBe(false);
+
+    for (const [id, hasSshKey] of [
+      [keyedBody.repository.id, true],
+      [plainBody.repository.id, false],
+    ] as Array<[string, boolean]>) {
+      const detailRes = await app.handle(
+        req(`/api/repositories/${id}`, { headers: { cookie } })
+      );
+      expect(detailRes.status).toBe(200);
+      const detailText = await detailRes.text();
+      expect(detailText).not.toContain("sshPrivateKey");
+      expect(detailText).not.toContain("PRIVATE KEY");
+      const detail = JSON.parse(detailText) as Record<string, unknown>;
+      expect(Object.keys(detail).sort()).toEqual(WIRE_KEYS);
+      expect(detail.hasSshKey).toBe(hasSshKey);
+
+      const delRes = await app.handle(
+        req(`/api/repositories/${id}`, {
+          method: "DELETE",
+          headers: { cookie },
+        })
+      );
+      expect(delRes.status).toBe(200);
+    }
+
+    rmSync(keyedDir, { recursive: true, force: true });
+    rmSync(plainDir, { recursive: true, force: true });
+  });
+
+  it("returns 404 for an unknown repository detail", async () => {
+    const res = await app.handle(
+      req("/api/repositories/does-not-exist", { headers: { cookie } })
+    );
+    expect(res.status).toBe(404);
   });
 });

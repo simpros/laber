@@ -10,7 +10,10 @@ export type {
   ContainerInfo,
   CoreConfigEntry,
   CoreKey,
+  RepositoryWire,
+  StackEnvVarWire,
   StackStatus,
+  StackWire,
 } from "@laber/server/api-type";
 
 export type ApiClientOptions = {

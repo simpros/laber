@@ -1,31 +1,91 @@
 // DB timestamp columns materialize as Date; the JSON wire carries ISO
-// strings. Rows cross the wire through a mapper here.
-import type { deploymentLogs } from "@laber/db";
+// strings. Rows cross the wire through explicit allowlists here: never
+// spread a row, so a new secret column cannot leak by default.
+import type {
+  deploymentLogs,
+  repositories,
+  stacks,
+  stackEnvVars,
+} from "@laber/db";
+
+type RepositoryRow = typeof repositories.$inferSelect;
+type StackRow = typeof stacks.$inferSelect;
+type StackEnvVarRow = typeof stackEnvVars.$inferSelect;
+
+export type RepositoryWire = {
+  id: string;
+  name: string;
+  url: string;
+  branch: string;
+  stacksPath: string;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  hasSshKey: boolean;
+};
+
+export type StackWire = {
+  id: string;
+  repositoryId: string;
+  name: string;
+  relativePath: string;
+  composeFile: string;
+  status: StackRow["status"];
+  networkName: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StackEnvVarWire = {
+  id: string;
+  stackId: string;
+  key: string;
+  value: string;
+  isSecret: boolean;
+  hasValue: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
 
 export const toWireLog = (row: typeof deploymentLogs.$inferSelect) => ({
   ...row,
   createdAt: row.createdAt.toISOString(),
 });
 
-type Timestamped = { createdAt: Date; updatedAt: Date };
-
-const withWireTimestamps = <T extends Timestamped>(row: T) => ({
-  ...row,
+export const toWireStack = (row: StackRow): StackWire => ({
+  id: row.id,
+  repositoryId: row.repositoryId,
+  name: row.name,
+  relativePath: row.relativePath,
+  composeFile: row.composeFile,
+  status: row.status,
+  networkName: row.networkName,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
 
-export const toWireStack = withWireTimestamps;
+export const toWireEnvVar = (
+  row: StackEnvVarRow,
+  options: { maskValue?: boolean } = {}
+): StackEnvVarWire => ({
+  id: row.id,
+  stackId: row.stackId,
+  key: row.key,
+  value: options.maskValue ? "" : row.value,
+  isSecret: row.isSecret,
+  hasValue: row.value !== "",
+  createdAt: row.createdAt.toISOString(),
+  updatedAt: row.updatedAt.toISOString(),
+});
 
-export const toWireEnvVar = withWireTimestamps;
-
-export const toWireRepository = <
-  T extends Timestamped & {
-    lastSyncedAt: Date | null;
-  },
->(
-  row: T
-) => ({
-  ...withWireTimestamps(row),
+export const toWireRepository = (row: RepositoryRow): RepositoryWire => ({
+  id: row.id,
+  name: row.name,
+  url: row.url,
+  branch: row.branch,
+  stacksPath: row.stacksPath,
   lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
+  createdAt: row.createdAt.toISOString(),
+  updatedAt: row.updatedAt.toISOString(),
+  hasSshKey: Boolean(row.sshPrivateKey),
 });
