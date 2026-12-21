@@ -15,6 +15,7 @@ laber: Bun + Turborepo TypeScript monorepo. Elysia API (`apps/server`, Eden clie
 ## Conventions
 
 - Account model: single-operator. The first account created from an empty DB is the owner; better-auth's `user.create.before` hook rejects every later sign-up, so sign-up is permanently closed after setup. There are no roles or invites — every authenticated session is the owner, and `requireOwner` in `apps/server/src/app.ts` guards all API routes outside `/api/auth` and `/api/setup`.
+- UI prototypes and mock rounds read the vendored `frontend-design` skill (`.agents/skills/frontend-design/SKILL.md`): state a deliberate visual direction (typography, colour roles, layout, atmosphere) before building; its banned generic defaults are binding, the repo's tokens still supply the palette and component facts.
 - Code style and comments: `docs/code-style.md`.
 - ADRs in `docs/adr/` only for decisions that are hard to understand and hard to revert (e.g. SQLite-only, single core-key table). Never for style or tooling.
 - Issues: GitHub `simpros/laber` via `gh` (`docs/agents/issue-tracker.md`).
