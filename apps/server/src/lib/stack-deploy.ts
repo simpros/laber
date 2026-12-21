@@ -6,6 +6,7 @@ import type { DeployOptions } from "./deploy";
 import { runLoggedDeploy } from "./deploy";
 import { type getStackAndRepo, withLockedStack } from "./stack-context";
 import { ValidationError } from "./errors";
+import { getRepoDir } from "./config";
 
 type StackRow = Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
 
@@ -33,16 +34,18 @@ export async function resolveStackDeployInputsFor(
   } = loadCompose(composePath, {
     missing: "error",
     errorPrefix: "Cannot deploy",
+    rootDir: getRepoDir(stack.repositoryId),
   });
   const networkName = extractNetworkName(doc);
+  const referencedDefs = defs.filter((d) => d.services.length > 0);
   let secretFiles: { filePath: string; value: string }[] = [];
-  if (defs.length > 0) {
+  if (referencedDefs.length > 0) {
     const dbSecrets = await db
       .select()
       .from(stackSecrets)
       .where(eq(stackSecrets.stackId, stack.id));
     const secretMap = new Map(dbSecrets.map((s) => [s.name, s.value]));
-    const missing = defs
+    const missing = referencedDefs
       .filter((d) => (secretMap.get(d.name) ?? "") === "")
       .map((d) => d.name);
     if (missing.length > 0) {
@@ -50,7 +53,7 @@ export async function resolveStackDeployInputsFor(
         `Cannot deploy: missing values for secret(s): ${missing.join(", ")}`
       );
     }
-    secretFiles = defs.map((d) => ({
+    secretFiles = referencedDefs.map((d) => ({
       filePath: d.filePath,
       value: secretMap.get(d.name)!,
     }));

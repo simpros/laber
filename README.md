@@ -41,6 +41,7 @@ the default in code applies (`packages/db/src/paths.ts`,
 
 - `DATABASE_PATH` / `DATA_DIR` — SQLite file and data dir.
 - `HOST_DATA_DIR` — host Docker path whose `core/dynamic` directory is bind-mounted into Traefik at `/etc/traefik/dynamic` (defaults to `/data`).
+- `SECRET_FILE_ROOTS` — colon-separated absolute roots allowed for compose `secrets[].file` paths, in addition to each stack's own directory (defaults to `/opt/stacks`). Relative secret paths must stay inside the stack directory; symlink escapes and lexical `..` escapes are rejected.
 - `BETTER_AUTH_SECRET` (required), `BETTER_AUTH_BASE_URL`.
 - `PORT` (api), `LABER_API_URL` (web dev/preview `/api` proxy).
 

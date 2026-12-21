@@ -1,6 +1,12 @@
 import "../setup";
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync } from "fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  symlinkSync,
+} from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -213,7 +219,7 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
     );
   });
 
-  it("keeps absolute secret paths as-is when resolving", () => {
+  it("rejects absolute secret paths outside allowed roots", () => {
     const content = [
       "services:",
       "  web:",
@@ -225,11 +231,85 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
       "    file: /run/secrets/db_password",
       "",
     ].join("\n");
+    expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
+      ValidationError
+    );
+  });
+
+  it("accepts homelab-style absolute secret paths under the default root", () => {
+    const content = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - admin_password",
+      "secrets:",
+      "  admin_password:",
+      "    file: /opt/stacks/grafana/admin-password.txt",
+      "",
+    ].join("\n");
     const { secrets: result } = parseComposeDocument(
       content,
-      "/data/repos/abc/stacks/myapp/docker-compose.yaml"
+      COMPOSE_PATH
     );
-    expect(result[0].filePath).toBe("/run/secrets/db_password");
+    expect(result[0].filePath).toBe(
+      "/opt/stacks/grafana/admin-password.txt"
+    );
+  });
+
+  it("rejects relative secret paths that escape the stack directory", () => {
+    const content = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - db_password",
+      "secrets:",
+      "  db_password:",
+      "    file: ../other/db_password.txt",
+      "",
+    ].join("\n");
+    expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
+      ValidationError
+    );
+  });
+
+  it("rejects secret paths that escape the stack directory via symlink", () => {
+    const root = mkdtempSync(join(tmpdir(), "laber-secret-symlink-"));
+    try {
+      const stackDir = join(root, "stack");
+      const outsideDir = join(root, "outside");
+      mkdirSync(stackDir);
+      mkdirSync(outsideDir);
+      writeFileSync(join(outsideDir, "target.txt"), "outside");
+      symlinkSync(outsideDir, join(stackDir, "linked"));
+      symlinkSync(
+        join(outsideDir, "target.txt"),
+        join(stackDir, "leaf.txt")
+      );
+      const composePath = join(stackDir, "docker-compose.yaml");
+      const content = (file: string) =>
+        [
+          "services:",
+          "  web:",
+          "    image: nginx:latest",
+          "    secrets:",
+          "      - db_password",
+          "secrets:",
+          "  db_password:",
+          `    file: ${file}`,
+          "",
+        ].join("\n");
+
+      expect(() =>
+        parseComposeDocument(content("./linked/target.txt"), composePath)
+      ).toThrow(ValidationError);
+      expect(() =>
+        parseComposeDocument(content("./leaf.txt"), composePath)
+      ).toThrow(ValidationError);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -367,5 +447,19 @@ describe("loadComposeDocument", () => {
     writeFileSync(filePath, "version: '3'\n", "utf-8");
 
     expect(() => loadComposeDocument(filePath)).toThrow(ValidationError);
+  });
+
+  it("rejects a compose file symlink escaping the root", () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), "laber-outside-"));
+    try {
+      const target = join(outsideDir, "target.yaml");
+      writeFileSync(target, "services:\n  web:\n    image: nginx\n");
+      const link = join(tempDir, "docker-compose.yaml");
+      symlinkSync(target, link);
+
+      expect(() => loadComposeDocument(link)).toThrow(ValidationError);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

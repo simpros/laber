@@ -55,7 +55,11 @@ export async function listStacks() {
 }
 
 function loadComposeForDetail(composePath: string, repoId: string) {
-  const loaded = loadCompose(composePath, { missing: "empty" });
+  const repoDir = getRepoDir(repoId);
+  const loaded = loadCompose(composePath, {
+    missing: "empty",
+    rootDir: repoDir,
+  });
   if (!loaded.doc) {
     return {
       raw: "",
@@ -71,7 +75,7 @@ function loadComposeForDetail(composePath: string, repoId: string) {
     detectedEnvVars: extractAllEnvVarNames(doc),
     detectedSecrets: detectedSecrets.map((d) => ({
       ...d,
-      filePath: relative(getRepoDir(repoId), d.filePath),
+      filePath: relative(repoDir, d.filePath),
     })),
   };
 }

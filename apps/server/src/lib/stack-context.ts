@@ -1,7 +1,8 @@
 import { db, stacks, repositories } from "@laber/db";
 import { eq } from "drizzle-orm";
-import { getComposePath } from "./config";
+import { getComposePath, getRepoDir } from "./config";
 import { NotFoundError, ValidationError } from "./errors";
+import { confineComposePath } from "./path-confinement";
 import { withRepoLock } from "./repo-lock";
 
 export async function getStackAndRepo(stackName: string) {
@@ -21,13 +22,13 @@ export async function getStackAndRepo(stackName: string) {
 
   if (!repo) throw new NotFoundError("Repository not found");
 
-  const composePath = getComposePath(
-    repo.id,
-    stack.relativePath,
-    stack.composeFile
+  const repoDir = getRepoDir(repo.id);
+  const composePath = confineComposePath(
+    getComposePath(repo.id, stack.relativePath, stack.composeFile),
+    repoDir
   );
 
-  return { stack, repo, composePath };
+  return { stack, repo, composePath, repoDir };
 }
 
 export function assertStackName(name: string): string {
@@ -38,12 +39,16 @@ export function assertStackName(name: string): string {
 // Re-resolve under lock so a mid-flight sync delete 404s instead of mutating an orphan.
 export async function withLockedStack<T>(
   name: string,
-  fn: (ctx: { stack: Awaited<ReturnType<typeof getStackAndRepo>>["stack"]; composePath: string }) => Promise<T>
+  fn: (ctx: {
+    stack: Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
+    composePath: string;
+    repoDir: string;
+  }) => Promise<T>
 ): Promise<T> {
   assertStackName(name);
   const { stack: pre } = await getStackAndRepo(name);
   return withRepoLock(pre.repositoryId, async () => {
-    const { stack, composePath } = await getStackAndRepo(name);
-    return fn({ stack, composePath });
+    const { stack, composePath, repoDir } = await getStackAndRepo(name);
+    return fn({ stack, composePath, repoDir });
   });
 }
