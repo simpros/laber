@@ -1,10 +1,10 @@
 import {
   writeFileSync,
   unlinkSync,
-  mkdirSync,
   rmSync,
-  openSync,
-  closeSync,
+  readFileSync,
+  existsSync,
+  rmdirSync,
 } from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
@@ -13,10 +13,22 @@ import { runComposeCommand, downProject } from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
 import { ActionFailedError, ValidationError } from "./errors";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
+import {
+  assertManagedSecretTarget,
+  ensureManagedSecretDir,
+  rewriteComposeSecretFiles,
+  writeFileAtomic,
+} from "./stack-secret-files";
 
 type SecretFile = {
+  name: string;
   filePath: string;
   value: string;
+};
+
+type StagedSecretFile = {
+  filePath: string;
+  previous: string | null;
 };
 
 // Applies the composeBytes snapshot exactly: networks → up → Traefik attach → commit.
@@ -66,32 +78,36 @@ function writeEnvFile(envVars: Record<string, string>): string {
   return envPath;
 }
 
-function writeSecretFiles(files: SecretFile[], created: string[]): void {
+function stageSecretFiles(
+  files: SecretFile[],
+  staged: StagedSecretFile[]
+): void {
+  for (const { filePath } of files) {
+    assertManagedSecretTarget(filePath);
+  }
   for (const { filePath, value } of files) {
-    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-    let fd: number | undefined;
-    try {
-      fd = openSync(filePath, "wx", 0o600);
-      created.push(filePath);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    }
-    if (fd !== undefined) {
-      try {
-        writeFileSync(fd, value, "utf-8");
-      } finally {
-        closeSync(fd);
-      }
-    } else {
-      writeFileSync(filePath, value, { encoding: "utf-8", mode: 0o600 });
-    }
+    const target = ensureManagedSecretDir(filePath);
+    const previous = existsSync(target)
+      ? readFileSync(target, "utf-8")
+      : null;
+    writeFileAtomic(target, value);
+    staged.push({ filePath: target, previous });
   }
 }
 
-function removeSecretFiles(filePaths: string[]): void {
-  for (const filePath of filePaths) {
+function rollbackStagedSecretFiles(staged: StagedSecretFile[]): void {
+  for (const { filePath, previous } of [...staged].reverse()) {
     try {
-      unlinkSync(filePath);
+      if (previous === null) {
+        unlinkSync(filePath);
+        try {
+          rmdirSync(dirname(filePath));
+        } catch {
+          // Other staged files may still occupy the directory.
+        }
+      } else {
+        writeFileAtomic(filePath, previous);
+      }
     } catch {
       // Cleanup must not mask the deploy error.
     }
@@ -102,18 +118,22 @@ export async function deployStack(
   options: DeployOptions
 ): Promise<{ output: string }> {
   let envFilePath: string | undefined;
-  const createdSecretFiles: string[] = [];
+  const stagedSecretFiles: StagedSecretFile[] = [];
   let composeUp = false;
   let snapshotPath: string | undefined;
   let composePath = options.composePath;
   const secretFiles = options.secretFiles ?? [];
   try {
+    const snapshotBytes =
+      secretFiles.length > 0
+        ? rewriteComposeSecretFiles(options.composeBytes, secretFiles)
+        : options.composeBytes;
     snapshotPath = `${options.composePath}.deploy-${nanoid(8)}.tmp`;
-    writeFileSync(snapshotPath, options.composeBytes, "utf-8");
+    writeFileSync(snapshotPath, snapshotBytes, "utf-8");
     composePath = snapshotPath;
 
     if (secretFiles.length > 0) {
-      writeSecretFiles(secretFiles, createdSecretFiles);
+      stageSecretFiles(secretFiles, stagedSecretFiles);
     }
 
     const envArgs: string[] = [];
@@ -161,8 +181,8 @@ export async function deployStack(
     }
     return { output };
   } catch (e) {
-    if (createdSecretFiles.length > 0) {
-      removeSecretFiles(createdSecretFiles);
+    if (stagedSecretFiles.length > 0) {
+      rollbackStagedSecretFiles(stagedSecretFiles);
     }
     if (composeUp) {
       try {

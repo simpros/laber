@@ -1,4 +1,9 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import {
+  sqliteTable,
+  text,
+  integer,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 
 export * from "./auth-schema";
@@ -100,6 +105,34 @@ export const stackSecrets = sqliteTable("stack_secrets", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+export const stackConfigArchive = sqliteTable(
+  "stack_config_archive",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    repositoryId: text("repository_id")
+      .notNull()
+      .references(() => repositories.id, { onDelete: "cascade" }),
+    relativePath: text("relative_path").notNull(),
+    name: text("name").notNull(),
+    envVars: text("env_vars").notNull().default("[]"),
+    secrets: text("secrets").notNull().default("[]"),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("stack_config_archive_identity_idx").on(
+      table.repositoryId,
+      table.relativePath
+    ),
+  ]
+);
 
 export const deploymentLogs = sqliteTable("deployment_logs", {
   id: text("id")

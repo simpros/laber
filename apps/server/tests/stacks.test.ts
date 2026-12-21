@@ -1,5 +1,6 @@
 import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
+import { execFileSync } from "child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   readFileSync,
   existsSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from "fs";
 import { join } from "path";
@@ -24,6 +26,10 @@ import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { getRepoDir } from "../src/lib/config";
+import {
+  getManagedSecretPath,
+  getStackSecretsDir,
+} from "../src/lib/stack-secret-files";
 import { ActionFailedError } from "../src/lib/errors";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
@@ -316,7 +322,7 @@ describe("GET /api/stacks/:name", () => {
 });
 
 describe("POST /api/stacks/:name/deploy", () => {
-  it("deploys end to end and writes secret files", async () => {
+  it("deploys end to end with managed secret files outside the clone", async () => {
     const { stack, composePath } = await seedStack(
       "deploy-me",
       SECRET_COMPOSE
@@ -332,17 +338,21 @@ describe("POST /api/stacks/:name/deploy", () => {
       name: "mysecret",
       value: "s3cr3t",
     });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    let snapshotContent = "";
     dockerStub.runComposeCommand = async (
-      _composePath,
+      composePathArg,
       command,
       projectName,
       onOutput
     ) => {
+      snapshotContent = readFileSync(composePathArg, "utf-8");
       const envFlag = command.indexOf("--env-file");
       expect(envFlag).toBeGreaterThanOrEqual(0);
       const envContent = readFileSync(command[envFlag + 1], "utf-8");
       expect(envContent).toContain("FOO=bar");
       expect(projectName).toBe("deploy-me");
+      expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
       onOutput?.("deploying...\n");
       return { output: "deployed\n" };
     };
@@ -368,8 +378,188 @@ describe("POST /api/stacks/:name/deploy", () => {
       .where(eq(deploymentLogs.stackId, stack.id));
     expect(logs.some((l) => l.action === "deploy")).toBe(true);
 
-    const secretPath = join(composePath, "..", "mysecret.txt");
-    expect(readFileSync(secretPath, "utf-8")).toBe("s3cr3t");
+    const cloneSecretPath = join(composePath, "..", "mysecret.txt");
+    expect(existsSync(cloneSecretPath)).toBe(false);
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(statSync(getStackSecretsDir(stack.id)).mode & 0o777).toBe(
+      0o700
+    );
+    expect(managedPath.startsWith(getRepoDir(stack.repositoryId))).toBe(
+      false
+    );
+    expect(snapshotContent).toContain(managedPath);
+    expect(readFileSync(composePath, "utf-8")).toContain("./mysecret.txt");
+  });
+
+  it("resolves managed secrets on a second deploy of the same stack", async () => {
+    const { stack } = await seedStack("redeploy-secret", SECRET_COMPOSE);
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    const snapshots: string[] = [];
+    dockerStub.runComposeCommand = async (composePathArg) => {
+      snapshots.push(readFileSync(composePathArg, "utf-8"));
+      expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+      return { output: "deployed\n" };
+    };
+
+    for (let i = 0; i < 2; i++) {
+      const res = await app.handle(
+        jsonReq("/api/stacks/redeploy-secret/deploy", "POST", {}, cookie)
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[1]).toContain(managedPath);
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+  });
+
+  it("restart uses a rewritten snapshot pointing at managed secrets", async () => {
+    const { stack } = await seedStack("restart-secret", SECRET_COMPOSE);
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    const res = await app.handle(
+      jsonReq("/api/stacks/restart-secret/deploy", "POST", {}, cookie)
+    );
+    expect(res.status).toBe(200);
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+
+    let restartComposePath = "";
+    dockerStub.runComposeCommand = async (composePathArg) => {
+      restartComposePath = composePathArg;
+      expect(readFileSync(composePathArg, "utf-8")).toContain(managedPath);
+      return { output: "restarted\n" };
+    };
+    const restartRes = await app.handle(
+      jsonReq("/api/stacks/restart-secret/restart", "POST", {}, cookie)
+    );
+    expect(restartRes.status).toBe(200);
+    expect(restartComposePath).not.toBe(
+      join(
+        getRepoDir(stack.repositoryId),
+        stack.relativePath,
+        stack.composeFile
+      )
+    );
+    expect(existsSync(restartComposePath)).toBe(false);
+  });
+
+  it("materialises managed secrets on restart when only the stored value exists", async () => {
+    const { stack } = await seedStack(
+      "restart-legacy-secret",
+      SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    expect(existsSync(managedPath)).toBe(false);
+
+    let restartComposePath = "";
+    dockerStub.runComposeCommand = async (composePathArg) => {
+      restartComposePath = composePathArg;
+      expect(readFileSync(composePathArg, "utf-8")).toContain(managedPath);
+      return { output: "restarted\n" };
+    };
+    const restartRes = await app.handle(
+      jsonReq(
+        "/api/stacks/restart-legacy-secret/restart",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(restartRes.status).toBe(200);
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(existsSync(restartComposePath)).toBe(false);
+  });
+
+  it("falls back to the legacy clone secret path when no managed copy exists", async () => {
+    const { stack, composePath } = await seedStack(
+      "restart-fallback-secret",
+      SECRET_COMPOSE
+    );
+    const legacyPath = join(composePath, "..", "mysecret.txt");
+    writeFileSync(legacyPath, "LEGACY", "utf-8");
+    expect(existsSync(getManagedSecretPath(stack.id, "mysecret"))).toBe(
+      false
+    );
+
+    let snapshot = "";
+    dockerStub.runComposeCommand = async (composePathArg) => {
+      snapshot = readFileSync(composePathArg, "utf-8");
+      return { output: "restarted\n" };
+    };
+    const res = await app.handle(
+      jsonReq(
+        "/api/stacks/restart-fallback-secret/restart",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(snapshot).toContain(legacyPath);
+    expect(readFileSync(legacyPath, "utf-8")).toBe("LEGACY");
+  });
+
+  it("removes a legacy clone secret file after a successful deploy", async () => {
+    const { stack, composePath } = await seedStack(
+      "legacy-deploy-secret",
+      SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const repoDir = getRepoDir(stack.repositoryId);
+    execFileSync("git", ["init", "-b", "main"], { cwd: repoDir });
+    execFileSync(
+      "git",
+      ["add", "stacks/legacy-deploy-secret/docker-compose.yaml"],
+      { cwd: repoDir }
+    );
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "init",
+      ],
+      { cwd: repoDir }
+    );
+    const legacyPath = join(composePath, "..", "mysecret.txt");
+    writeFileSync(legacyPath, "OLD", "utf-8");
+
+    const res = await app.handle(
+      jsonReq(
+        "/api/stacks/legacy-deploy-secret/deploy",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(existsSync(legacyPath)).toBe(false);
+    expect(
+      readFileSync(getManagedSecretPath(stack.id, "mysecret"), "utf-8")
+    ).toBe("s3cr3t");
   });
 
   it("returns 400 when secret values are missing", async () => {
@@ -537,8 +727,12 @@ describe("POST /api/stacks/:name/deploy", () => {
     );
     expect(res.status).toBe(500);
 
-    const secretPath = join(composePath, "..", "mysecret.txt");
-    expect(existsSync(secretPath)).toBe(false);
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    expect(existsSync(join(composePath, "..", "mysecret.txt"))).toBe(
+      false
+    );
+    expect(existsSync(managedPath)).toBe(false);
+    expect(existsSync(getStackSecretsDir(stack.id))).toBe(false);
   });
 
   it("rejects absolute secret paths outside allowed roots", async () => {
@@ -683,6 +877,7 @@ describe("POST /api/stacks/:name/deploy", () => {
         value: "homelab-secret",
       });
 
+      const managedPath = getManagedSecretPath(stack.id, "admin_password");
       const res = await app.handle(
         jsonReq(
           "/api/stacks/homelab-secret-root/deploy",
@@ -692,7 +887,8 @@ describe("POST /api/stacks/:name/deploy", () => {
         )
       );
       expect(res.status).toBe(200);
-      expect(readFileSync(secretPath, "utf-8")).toBe("homelab-secret");
+      expect(readFileSync(managedPath, "utf-8")).toBe("homelab-secret");
+      expect(existsSync(secretPath)).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.SECRET_FILE_ROOTS;
       else process.env.SECRET_FILE_ROOTS = previous;
@@ -723,7 +919,12 @@ describe("POST /api/stacks/:name/deploy", () => {
       { stackId: stack.id, name: "existing_secret", value: "updated" },
       { stackId: stack.id, name: "new_secret", value: "fresh" },
     ]);
-    const existingPath = join(composePath, "..", "existing.txt");
+    const existingPath = getManagedSecretPath(stack.id, "existing_secret");
+    const newPath = getManagedSecretPath(stack.id, "new_secret");
+    mkdirSync(getStackSecretsDir(stack.id), {
+      recursive: true,
+      mode: 0o700,
+    });
     writeFileSync(existingPath, "PRE-EXISTING", "utf-8");
     dockerStub.runComposeCommand = async () => {
       throw new ActionFailedError("Compose up -d failed");
@@ -738,7 +939,11 @@ describe("POST /api/stacks/:name/deploy", () => {
       )
     );
     expect(res.status).toBe(500);
-    expect(existsSync(existingPath)).toBe(true);
+    expect(readFileSync(existingPath, "utf-8")).toBe("PRE-EXISTING");
+    expect(existsSync(newPath)).toBe(false);
+    expect(existsSync(join(composePath, "..", "existing.txt"))).toBe(
+      false
+    );
     expect(existsSync(join(composePath, "..", "new.txt"))).toBe(false);
   });
 
@@ -767,6 +972,9 @@ describe("POST /api/stacks/:name/deploy", () => {
     );
     expect(res.status).toBe(200);
     expect(existsSync(join(composePath, "..", "unused.txt"))).toBe(false);
+    expect(
+      existsSync(getManagedSecretPath(stack.id, "unused_secret"))
+    ).toBe(false);
   });
 
   it("wipes secrets and brings the project down when Traefik attach fails", async () => {
@@ -821,6 +1029,9 @@ describe("POST /api/stacks/:name/deploy", () => {
     );
     expect(res.status).toBe(500);
     expect(existsSync(join(composePath, "..", "mysecret.txt"))).toBe(
+      false
+    );
+    expect(existsSync(getManagedSecretPath(row.id, "mysecret"))).toBe(
       false
     );
     expect(downCalls).toEqual(["traefik-secret-deploy"]);

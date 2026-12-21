@@ -45,6 +45,15 @@ the default in code applies (`packages/db/src/paths.ts`,
 - `BETTER_AUTH_SECRET` (required), `BETTER_AUTH_BASE_URL`.
 - `PORT` (api), `LABER_API_URL` (web dev/preview `/api` proxy).
 
+## Stack config archive
+
+When a sync removes a stack, its env vars and secrets are archived in
+`stack_config_archive`, keyed by repository and stack relative path, and its
+managed secret files are removed. The archive holds plaintext secrets and
+expires after 30 days. It is restored automatically only when a stack returns
+at the same relative path; renaming a stack directory archives the config
+under the old path and does not migrate it to the new path.
+
 ## Verification
 
 ```sh
