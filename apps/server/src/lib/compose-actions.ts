@@ -1,4 +1,3 @@
-import { nanoid } from "nanoid";
 import { existsSync, rmSync, writeFileSync } from "fs";
 import { errorDetails, getLogger } from "@laber/logging";
 import { runComposeCommand } from "./compose-cli";
@@ -16,6 +15,7 @@ import {
   rewriteComposeSecretFiles,
 } from "./stack-secret-files";
 import {
+  composeSnapshotPath,
   migrateStackSecretsForStack,
   pruneStaleComposeSnapshots,
 } from "./stack-secret-migration";
@@ -136,7 +136,7 @@ function createSecretAwareSnapshot(
       };
     })
   );
-  const snapshotPath = `${composePath}.run-${nanoid(8)}.tmp`;
+  const snapshotPath = composeSnapshotPath(composePath, "run");
   writeFileSync(snapshotPath, rewritten, "utf-8");
   return {
     composePath: snapshotPath,

@@ -14,6 +14,7 @@ import {
 } from "./stack-reconcile";
 import type { StackTx } from "./db-tx";
 import { getRepoDir, getComposePath } from "./config";
+import { errorMessage } from "@laber/logging";
 import { downProject } from "./compose-cli";
 import { RemovableClearance } from "./stack-presence";
 import { withRepoLock } from "./repo-lock";
@@ -79,15 +80,14 @@ async function pullOrCloneRemoteTree(
   }
 }
 
-// Re-check under lock: a concurrent delete may have committed between lookup and lock.
-async function requireLiveRepo(id: string) {
-  const [live] = await db
+async function getRepoRowOrThrow(id: string) {
+  const [repo] = await db
     .select()
     .from(repositories)
     .where(eq(repositories.id, id))
     .limit(1);
-  if (!live) throw new NotFoundError("Repository not found");
-  return live;
+  if (!repo) throw new NotFoundError("Repository not found");
+  return repo;
 }
 
 function reconcileAndSummarizeTx(
@@ -127,8 +127,13 @@ async function applyDiscoveredRepo(opts: {
   total: number;
 }> {
   return withRepoLock(opts.repoId, async () => {
-    if (opts.expectRepo) await requireLiveRepo(opts.repoId);
-    const discovered = await discoverStacks(opts.repoDir, opts.stacksPath);
+    // Re-check under lock: a concurrent delete may have committed between lookup and lock.
+    if (opts.expectRepo) await getRepoRowOrThrow(opts.repoId);
+    const discovered = await discoverStacks(
+      opts.repoDir,
+      opts.stacksPath,
+      opts.onOutput
+    );
     const paths = new Set(discovered.map((s) => s.relativePath));
     const existing = await db
       .select()
@@ -153,7 +158,7 @@ async function applyDiscoveredRepo(opts: {
         removeStackSecretsDir(stackId);
       } catch (e) {
         opts.onOutput(
-          `Warning: could not remove managed secrets for ${stackId}: ${e instanceof Error ? e.message : "unknown error"}\n`
+          `Warning: could not remove managed secrets for ${stackId}: ${errorMessage(e)}\n`
         );
       }
     }
@@ -162,7 +167,7 @@ async function applyDiscoveredRepo(opts: {
       pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
     } catch (e) {
       opts.onOutput(
-        `Warning: could not reconcile orphaned stack secrets: ${e instanceof Error ? e.message : "unknown error"}\n`
+        `Warning: could not reconcile orphaned stack secrets: ${errorMessage(e)}\n`
       );
     }
     try {
@@ -175,7 +180,7 @@ async function applyDiscoveredRepo(opts: {
       );
     } catch (e) {
       opts.onOutput(
-        `Warning: could not migrate legacy stack secrets: ${e instanceof Error ? e.message : "unknown error"}\n`
+        `Warning: could not migrate legacy stack secrets: ${errorMessage(e)}\n`
       );
     }
     return applied;
@@ -183,13 +188,7 @@ async function applyDiscoveredRepo(opts: {
 }
 
 export async function getRepository(id: string) {
-  const [repo] = await db
-    .select()
-    .from(repositories)
-    .where(eq(repositories.id, id))
-    .limit(1);
-  if (!repo) throw new NotFoundError("Repository not found");
-  return toWireRepository(repo);
+  return toWireRepository(await getRepoRowOrThrow(id));
 }
 
 export async function listRepositories() {
@@ -267,12 +266,7 @@ export async function cloneAndRegisterRepo(input: AddRepositoryInput) {
 }
 
 export async function syncRepository(id: string) {
-  const [repo] = await db
-    .select()
-    .from(repositories)
-    .where(eq(repositories.id, id))
-    .limit(1);
-  if (!repo) throw new NotFoundError("Repository not found");
+  const repo = await getRepoRowOrThrow(id);
 
   const { value } = await runActivity<{
     reconciled: ReconcileCounts;
@@ -320,12 +314,7 @@ export async function syncRepository(id: string) {
 }
 
 export async function deleteRepository(id: string) {
-  const [repo] = await db
-    .select()
-    .from(repositories)
-    .where(eq(repositories.id, id))
-    .limit(1);
-  if (!repo) throw new NotFoundError("Repository not found");
+  const repo = await getRepoRowOrThrow(id);
 
   const { value } = await runActivity<{ warnings: string[] }>({
     title: `Deleting repository ${repo.name}`,
@@ -333,7 +322,7 @@ export async function deleteRepository(id: string) {
     run: async (onOutput) =>
       // Down gates the row delete; teardown uses downProject directly, never the locked runStackOp.
       withRepoLock(id, async () => {
-        const live = await requireLiveRepo(id);
+        const live = await getRepoRowOrThrow(id);
         const repoStacks = await db
           .select()
           .from(stacks)
@@ -353,7 +342,7 @@ export async function deleteRepository(id: string) {
             });
           } catch (e) {
             throw new ActionFailedError(
-              `Could not bring down stack ${stack.name} (${e instanceof Error ? e.message : "unknown error"})`
+              `Could not bring down stack ${stack.name} (${errorMessage(e)})`
             );
           }
         }
@@ -370,7 +359,7 @@ export async function deleteRepository(id: string) {
           }
         } catch (e) {
           warnings.push(
-            `Stack secrets were left on disk: ${e instanceof Error ? e.message : "unknown error"}`
+            `Stack secrets were left on disk: ${errorMessage(e)}`
           );
         }
         try {
@@ -378,14 +367,14 @@ export async function deleteRepository(id: string) {
           pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
         } catch (e) {
           warnings.push(
-            `Orphaned stack secrets were left on disk: ${e instanceof Error ? e.message : "unknown error"}`
+            `Orphaned stack secrets were left on disk: ${errorMessage(e)}`
           );
         }
         try {
           rmSync(getRepoDir(id), { recursive: true, force: true });
         } catch (e) {
           warnings.push(
-            `Repository files were left on disk: ${e instanceof Error ? e.message : "unknown error"}`
+            `Repository files were left on disk: ${errorMessage(e)}`
           );
         }
 

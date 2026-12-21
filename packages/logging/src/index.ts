@@ -30,6 +30,10 @@ export function getLogger(...parts: string[]) {
   return getLogTapeLogger([ROOT, ...parts]);
 }
 
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "unknown error";
+}
+
 export function errorDetails(error: unknown): string {
   if (error instanceof Error) return error.stack ?? error.message;
   if (typeof error === "string") return error;

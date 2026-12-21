@@ -1,26 +1,25 @@
 import "../setup";
 import { describe, it, expect } from "bun:test";
 import {
-  extractEnvVarNames,
+  envVarNamesIn,
   extractServices,
-  extractAllEnvVarNames,
 } from "../../src/lib/compose-services";
 
-describe("extractEnvVarNames", () => {
+describe("envVarNamesIn", () => {
   it("returns empty array for undefined input", () => {
-    expect(extractEnvVarNames(undefined)).toEqual([]);
+    expect(envVarNamesIn(undefined)).toEqual([]);
   });
 
   it("extracts variable names from array format", () => {
     const env = ["DB_HOST=${DB_HOST}", "DB_PORT=${DB_PORT}"];
-    const result = extractEnvVarNames(env);
+    const result = envVarNamesIn(env);
     expect(result).toContain("DB_HOST");
     expect(result).toContain("DB_PORT");
   });
 
   it("extracts variable names without braces", () => {
     const env = ["DB_HOST=$DB_HOST"];
-    const result = extractEnvVarNames(env);
+    const result = envVarNamesIn(env);
     expect(result).toContain("DB_HOST");
   });
 
@@ -29,27 +28,27 @@ describe("extractEnvVarNames", () => {
       db_host: "${DB_HOST}",
       db_port: "${DB_PORT}",
     };
-    const result = extractEnvVarNames(env);
+    const result = envVarNamesIn(env);
     expect(result).toContain("DB_HOST");
     expect(result).toContain("DB_PORT");
   });
 
   it("deduplicates variable names", () => {
     const env = ["VAR=${MY_VAR}", "OTHER=${MY_VAR}"];
-    const result = extractEnvVarNames(env);
+    const result = envVarNamesIn(env);
     expect(result.filter((v) => v === "MY_VAR")).toHaveLength(1);
   });
 
   it("extracts multiple variables from a single value", () => {
     const env = ["CONNECTION=${DB_HOST}:${DB_PORT}"];
-    const result = extractEnvVarNames(env);
+    const result = envVarNamesIn(env);
     expect(result).toContain("DB_HOST");
     expect(result).toContain("DB_PORT");
   });
 
   it("ignores values without variable references", () => {
     const env = ["DB_HOST=localhost", "DB_PORT=5432"];
-    expect(extractEnvVarNames(env)).toEqual([]);
+    expect(envVarNamesIn(env)).toEqual([]);
   });
 });
 
@@ -226,7 +225,7 @@ describe("extractServices", () => {
   });
 });
 
-describe("extractAllEnvVarNames", () => {
+describe("envVarNamesIn documents", () => {
   it("collects env vars from all services", () => {
     const compose = {
       services: {
@@ -234,7 +233,7 @@ describe("extractAllEnvVarNames", () => {
         db: { environment: ["DB_PASS=${DB_PASSWORD}"] },
       },
     };
-    const result = extractAllEnvVarNames(compose);
+    const result = envVarNamesIn(compose);
     expect(result).toContain("APP_KEY");
     expect(result).toContain("DB_PASSWORD");
   });
@@ -246,7 +245,7 @@ describe("extractAllEnvVarNames", () => {
         worker: { environment: ["SHARED=${SHARED_VAR}"] },
       },
     };
-    const result = extractAllEnvVarNames(compose);
+    const result = envVarNamesIn(compose);
     expect(result.filter((v) => v === "SHARED_VAR")).toHaveLength(1);
   });
 
@@ -256,7 +255,7 @@ describe("extractAllEnvVarNames", () => {
         web: { image: "nginx:latest" },
       },
     };
-    expect(extractAllEnvVarNames(compose)).toEqual([]);
+    expect(envVarNamesIn(compose)).toEqual([]);
   });
 
   it("detects variables referenced in labels, hostname and command", () => {
@@ -276,7 +275,7 @@ describe("extractAllEnvVarNames", () => {
         },
       },
     };
-    const result = extractAllEnvVarNames(compose);
+    const result = envVarNamesIn(compose);
     expect(result).toContain("PUID");
     expect(result).toContain("PGID");
     expect(result).toContain("ROOT_DOMAIN");
@@ -297,7 +296,7 @@ describe("extractAllEnvVarNames", () => {
         },
       },
     };
-    const result = extractAllEnvVarNames(compose);
+    const result = envVarNamesIn(compose);
     expect(result).toContain("FOO");
     expect(result).not.toContain("HOME");
     expect(result).not.toContain("POSTGRES_USER");
@@ -312,7 +311,7 @@ describe("extractAllEnvVarNames", () => {
         },
       },
     };
-    const result = extractAllEnvVarNames(compose);
+    const result = envVarNamesIn(compose);
     expect(result).toEqual(["VAR"]);
   });
 
@@ -339,7 +338,7 @@ describe("extractAllEnvVarNames", () => {
         },
       },
     };
-    const result = extractAllEnvVarNames(compose);
+    const result = envVarNamesIn(compose);
     expect(result).toContain("IMAGE_TAG");
     expect(result).toContain("DATA_DIR");
     expect(result).toContain("HOST_PORT");
