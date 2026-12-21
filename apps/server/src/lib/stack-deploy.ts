@@ -1,5 +1,6 @@
 import { db, stackEnvVars, stackSecrets } from "@laber/db";
 import { eq } from "drizzle-orm";
+import { errorDetails, getLogger } from "@laber/logging";
 import { loadCompose } from "./compose-parse";
 import { extractNetworkName } from "./compose-services";
 import type { DeployOptions } from "./deploy";
@@ -8,6 +9,9 @@ import { type getStackAndRepo, withLockedStack } from "./stack-context";
 import { ValidationError } from "./errors";
 import { getRepoDir } from "./config";
 import { getManagedSecretPath } from "./stack-secret-files";
+import { migrateStackSecretsForStack } from "./stack-secret-migration";
+
+const logger = getLogger("server", "secrets");
 
 type StackRow = Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
 
@@ -78,15 +82,26 @@ export async function resolveStackDeployInputsFor(
 }
 
 export async function deployStackByName(name: string) {
-  return withLockedStack(name, async ({ stack, composePath }) => {
+  return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
     const { stackId, deploy, composeRaw } =
       await resolveStackDeployInputsFor(stack, composePath);
-    return runLoggedDeploy({
+    const result = await runLoggedDeploy({
       title: `Deploying ${name}`,
       action: "deploy",
       identity: { kind: "stack", stackId, onSuccess: "deployed" },
       failureMessage: `Deploying ${name} failed`,
       deploy: { ...deploy, composeBytes: composeRaw },
     });
+    try {
+      await migrateStackSecretsForStack(stack, repoDir, (message) =>
+        logger.warn("{warning}", { warning: message })
+      );
+    } catch (e) {
+      logger.warn(
+        "Could not clean up legacy secrets for {stack}: {error}",
+        { stack: stack.name, error: errorDetails(e) }
+      );
+    }
+    return result;
   });
 }

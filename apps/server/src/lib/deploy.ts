@@ -4,7 +4,6 @@ import {
   rmSync,
   readFileSync,
   existsSync,
-  chmodSync,
   rmdirSync,
 } from "fs";
 import { join, dirname } from "path";
@@ -18,6 +17,7 @@ import {
   assertManagedSecretTarget,
   ensureManagedSecretDir,
   rewriteComposeSecretFiles,
+  writeFileAtomic,
 } from "./stack-secret-files";
 
 type SecretFile = {
@@ -90,8 +90,7 @@ function stageSecretFiles(
     const previous = existsSync(target)
       ? readFileSync(target, "utf-8")
       : null;
-    writeFileSync(target, value, { encoding: "utf-8", mode: 0o600 });
-    chmodSync(target, 0o600);
+    writeFileAtomic(target, value);
     staged.push({ filePath: target, previous });
   }
 }
@@ -107,11 +106,7 @@ function rollbackStagedSecretFiles(staged: StagedSecretFile[]): void {
           // Other staged files may still occupy the directory.
         }
       } else {
-        writeFileSync(filePath, previous, {
-          encoding: "utf-8",
-          mode: 0o600,
-        });
-        chmodSync(filePath, 0o600);
+        writeFileAtomic(filePath, previous);
       }
     } catch {
       // Cleanup must not mask the deploy error.

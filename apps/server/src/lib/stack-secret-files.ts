@@ -1,5 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from "fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { nanoid } from "nanoid";
 import { parse, stringify } from "yaml";
 import { DATA_DIR } from "./config";
 import { ValidationError } from "./errors";
@@ -98,6 +108,31 @@ export function ensureManagedSecretDir(filePath: string): string {
   chmodSync(STACK_SECRETS_ROOT, 0o700);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
+  return target;
+}
+
+export function writeFileAtomic(filePath: string, content: string): void {
+  const tempPath = `${filePath}.${nanoid(8)}.tmp`;
+  try {
+    writeFileSync(tempPath, content, { encoding: "utf-8", mode: 0o600 });
+    chmodSync(tempPath, 0o600);
+    renameSync(tempPath, filePath);
+  } catch (e) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // Cleanup must not mask the write error.
+    }
+    throw e;
+  }
+}
+
+export function writeManagedSecretFile(
+  filePath: string,
+  value: string
+): string {
+  const target = ensureManagedSecretDir(filePath);
+  writeFileAtomic(target, value);
   return target;
 }
 

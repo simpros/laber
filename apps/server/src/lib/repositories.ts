@@ -24,6 +24,7 @@ import {
   pruneOrphanStackSecretDirs,
   removeStackSecretsDir,
 } from "./stack-secret-files";
+import { migrateStackSecretsForRepo } from "./stack-secret-migration";
 
 export type AddRepositoryInput = {
   name: string;
@@ -162,6 +163,19 @@ async function applyDiscoveredRepo(opts: {
     } catch (e) {
       opts.onOutput(
         `Warning: could not reconcile orphaned stack secrets: ${e instanceof Error ? e.message : "unknown error"}\n`
+      );
+    }
+    try {
+      await migrateStackSecretsForRepo(
+        opts.repoId,
+        opts.repoDir,
+        (message) => {
+          opts.onOutput(`Warning: ${message}\n`);
+        }
+      );
+    } catch (e) {
+      opts.onOutput(
+        `Warning: could not migrate legacy stack secrets: ${e instanceof Error ? e.message : "unknown error"}\n`
       );
     }
     return applied;

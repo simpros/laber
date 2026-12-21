@@ -451,6 +451,96 @@ describe("POST /api/stacks/:name/deploy", () => {
     expect(existsSync(restartComposePath)).toBe(false);
   });
 
+  it("materialises managed secrets on restart when only the stored value exists", async () => {
+    const { stack } = await seedStack(
+      "restart-legacy-secret",
+      SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    expect(existsSync(managedPath)).toBe(false);
+
+    let restartComposePath = "";
+    dockerStub.runComposeCommand = async (composePathArg) => {
+      restartComposePath = composePathArg;
+      expect(readFileSync(composePathArg, "utf-8")).toContain(managedPath);
+      return { output: "restarted\n" };
+    };
+    const restartRes = await app.handle(
+      jsonReq(
+        "/api/stacks/restart-legacy-secret/restart",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(restartRes.status).toBe(200);
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(existsSync(restartComposePath)).toBe(false);
+  });
+
+  it("falls back to the legacy clone secret path when no managed copy exists", async () => {
+    const { stack, composePath } = await seedStack(
+      "restart-fallback-secret",
+      SECRET_COMPOSE
+    );
+    const legacyPath = join(composePath, "..", "mysecret.txt");
+    writeFileSync(legacyPath, "LEGACY", "utf-8");
+    expect(existsSync(getManagedSecretPath(stack.id, "mysecret"))).toBe(
+      false
+    );
+
+    let snapshot = "";
+    dockerStub.runComposeCommand = async (composePathArg) => {
+      snapshot = readFileSync(composePathArg, "utf-8");
+      return { output: "restarted\n" };
+    };
+    const res = await app.handle(
+      jsonReq(
+        "/api/stacks/restart-fallback-secret/restart",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(snapshot).toContain(legacyPath);
+    expect(readFileSync(legacyPath, "utf-8")).toBe("LEGACY");
+  });
+
+  it("removes a legacy clone secret file after a successful deploy", async () => {
+    const { stack, composePath } = await seedStack(
+      "legacy-deploy-secret",
+      SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const legacyPath = join(composePath, "..", "mysecret.txt");
+    writeFileSync(legacyPath, "OLD", "utf-8");
+
+    const res = await app.handle(
+      jsonReq(
+        "/api/stacks/legacy-deploy-secret/deploy",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(existsSync(legacyPath)).toBe(false);
+    expect(
+      readFileSync(getManagedSecretPath(stack.id, "mysecret"), "utf-8")
+    ).toBe("s3cr3t");
+  });
+
   it("returns 400 when secret values are missing", async () => {
     await seedStack("missing-secret", SECRET_COMPOSE);
     const res = await app.handle(

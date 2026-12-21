@@ -1141,10 +1141,6 @@
         {
           "value": "relative_path",
           "isExpression": false
-        },
-        {
-          "value": "name",
-          "isExpression": false
         }
       ],
       "isUnique": true,

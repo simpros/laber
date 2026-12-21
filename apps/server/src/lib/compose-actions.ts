@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
-import { rmSync, writeFileSync } from "fs";
+import { existsSync, rmSync, writeFileSync } from "fs";
+import { errorDetails, getLogger } from "@laber/logging";
 import { runComposeCommand } from "./compose-cli";
 import { downProject } from "./compose-cli";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
@@ -14,6 +15,12 @@ import {
   getManagedSecretPath,
   rewriteComposeSecretFiles,
 } from "./stack-secret-files";
+import {
+  migrateStackSecretsForStack,
+  pruneStaleComposeSnapshots,
+} from "./stack-secret-migration";
+
+const logger = getLogger("server", "secrets");
 
 type LifecycleOp = "stop" | "restart" | "pull";
 
@@ -118,12 +125,16 @@ function createSecretAwareSnapshot(
   if (referenced.length === 0) {
     return { composePath, cleanup: () => {} };
   }
+  pruneStaleComposeSnapshots(composePath);
   const rewritten = rewriteComposeSecretFiles(
     raw,
-    referenced.map((secret) => ({
-      name: secret.name,
-      filePath: getManagedSecretPath(stackId, secret.name),
-    }))
+    referenced.map((secret) => {
+      const managedPath = getManagedSecretPath(stackId, secret.name);
+      return {
+        name: secret.name,
+        filePath: existsSync(managedPath) ? managedPath : secret.filePath,
+      };
+    })
   );
   const snapshotPath = `${composePath}.run-${nanoid(8)}.tmp`;
   writeFileSync(snapshotPath, rewritten, "utf-8");
@@ -148,6 +159,16 @@ export async function runStackOp(
   const def = OPS[op];
   if (!def.holdsRepoLock) {
     const { stack, composePath, repoDir } = await getStackAndRepo(name);
+    try {
+      await migrateStackSecretsForStack(stack, repoDir, (message) =>
+        logger.warn("{warning}", { warning: message })
+      );
+    } catch (e) {
+      logger.warn(
+        "Could not migrate legacy secrets for {stack}: {error}",
+        { stack: stack.name, error: errorDetails(e) }
+      );
+    }
     const snapshot = createSecretAwareSnapshot(
       stack.id,
       composePath,

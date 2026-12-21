@@ -10,4 +10,4 @@ CREATE TABLE `stack_config_archive` (
 	CONSTRAINT `fk_stack_config_archive_repository_id_repositories_id_fk` FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `stack_config_archive_identity_idx` ON `stack_config_archive` (`repository_id`,`relative_path`,`name`);
+CREATE UNIQUE INDEX `stack_config_archive_identity_idx` ON `stack_config_archive` (`repository_id`,`relative_path`);

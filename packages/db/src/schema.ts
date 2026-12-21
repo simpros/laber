@@ -129,8 +129,7 @@ export const stackConfigArchive = sqliteTable(
   (table) => [
     uniqueIndex("stack_config_archive_identity_idx").on(
       table.repositoryId,
-      table.relativePath,
-      table.name
+      table.relativePath
     ),
   ]
 );

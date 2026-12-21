@@ -573,6 +573,97 @@ describe("repositories", () => {
     rmSync(fixtureDir, { recursive: true, force: true });
   });
 
+  it("materialises stored secrets and removes legacy clone files on sync", async () => {
+    const SECRET_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - mysecret",
+      "secrets:",
+      "  mysecret:",
+      "    file: ./mysecret.txt",
+      "",
+    ].join("\n");
+    const fixtureDir = initFixtureRepo(["legacy-sync"]);
+    writeFileSync(
+      join(fixtureDir, "stacks", "legacy-sync", "docker-compose.yaml"),
+      SECRET_COMPOSE
+    );
+    execFileSync("git", ["add", "."], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "add secret",
+      ],
+      { cwd: fixtureDir }
+    );
+
+    const addRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "legacy-sync-fixture",
+          url: fixtureDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(addRes.status).toBe(201);
+    const list = (await (
+      await app.handle(req("/api/repositories", { headers: { cookie } }))
+    ).json()) as {
+      repositories: Array<{ id: string; name: string }>;
+    };
+    const repo = list.repositories.find(
+      (r) => r.name === "legacy-sync-fixture"
+    )!;
+    const [stack] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const legacyPath = join(
+      getRepoDir(repo.id),
+      "stacks",
+      "legacy-sync",
+      "mysecret.txt"
+    );
+    writeFileSync(legacyPath, "OLD", "utf-8");
+    dockerStub.listContainers = async () => [];
+
+    const syncRes = await app.handle(
+      jsonReq(`/api/repositories/${repo.id}/sync`, "POST", {}, cookie)
+    );
+    expect(syncRes.status).toBe(200);
+    expect(existsSync(legacyPath)).toBe(false);
+    expect(
+      readFileSync(getManagedSecretPath(stack.id, "mysecret"), "utf-8")
+    ).toBe("s3cr3t");
+
+    const delRes = await app.handle(
+      req(`/api/repositories/${repo.id}`, {
+        method: "DELETE",
+        headers: { cookie },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
   it("returns 409 when a second repo discovers an already-registered stack name", async () => {
     const firstDir = initFixtureRepo(["collision-demo"]);
     const firstRes = await app.handle(

@@ -6,10 +6,16 @@ import {
   stackSecrets,
   stackConfigArchive,
 } from "@laber/db";
+import { errorDetails, getLogger } from "@laber/logging";
 import type { StackTx } from "./db-tx";
 import type { DiscoveredStack } from "./git";
 import type { RemovableClearance } from "./stack-presence";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
+
+const logger = getLogger("server", "reconcile");
+
+// Archived plaintext secrets expire so unrestored removals do not accumulate forever.
+const ARCHIVE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type ReconcileCounts = {
   added: number;
@@ -33,12 +39,27 @@ type ArchivedSecret = {
   value: string;
 };
 
-function parseArchiveRows<T>(raw: string): T[] {
+function parseArchiveRows<T>(
+  raw: string,
+  field: string,
+  archiveId: string
+): T[] | null {
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
+    if (!Array.isArray(parsed)) {
+      logger.warn(
+        "Corrupt stack config archive row {id} ({field} is not an array); keeping row",
+        { id: archiveId, field }
+      );
+      return null;
+    }
+    return parsed as T[];
+  } catch (e) {
+    logger.warn(
+      "Corrupt stack config archive row {id} ({field}): {error}; keeping row",
+      { id: archiveId, field, error: errorDetails(e) }
+    );
+    return null;
   }
 }
 
@@ -117,9 +138,9 @@ function archiveRemovedConfigTx(
         target: [
           stackConfigArchive.repositoryId,
           stackConfigArchive.relativePath,
-          stackConfigArchive.name,
         ],
         set: {
+          name: stack.name,
           envVars: envJson,
           secrets: secretsJson,
           updatedAt: now,
@@ -147,13 +168,23 @@ function restoreArchivedConfigTx(
         eq(stackConfigArchive.relativePath, relativePath)
       )
     )
-    .orderBy(desc(stackConfigArchive.updatedAt))
     .limit(1)
     .all()[0];
   if (!archived) return { restoredEnvVars: 0, restoredSecrets: 0 };
 
-  const envVars = parseArchiveRows<ArchivedEnvVar>(archived.envVars);
-  const secrets = parseArchiveRows<ArchivedSecret>(archived.secrets);
+  const envVars = parseArchiveRows<ArchivedEnvVar>(
+    archived.envVars,
+    "env_vars",
+    archived.id
+  );
+  const secrets = parseArchiveRows<ArchivedSecret>(
+    archived.secrets,
+    "secrets",
+    archived.id
+  );
+  if (envVars === null || secrets === null) {
+    return { restoredEnvVars: 0, restoredSecrets: 0 };
+  }
   if (envVars.length > 0) {
     tx.insert(stackEnvVars)
       .values(
@@ -192,6 +223,15 @@ export function reconcileStacksTx(
   discovered: DiscoveredStack[],
   clearance?: RemovableClearance
 ): ReconcileCounts {
+  const cutoff = new Date(Date.now() - ARCHIVE_RETENTION_MS);
+  tx.delete(stackConfigArchive)
+    .where(
+      and(
+        eq(stackConfigArchive.repositoryId, repoId),
+        lt(stackConfigArchive.updatedAt, cutoff)
+      )
+    )
+    .run();
   const existing = tx
     .select()
     .from(stacks)
@@ -292,6 +332,7 @@ export function reconcileStacksTx(
     const prev = existingByPath.get(stack.relativePath)!;
     tx.update(stacks)
       .set({
+        name: stack.name,
         composeFile: stack.composeFile,
         updatedAt: new Date(),
       })
