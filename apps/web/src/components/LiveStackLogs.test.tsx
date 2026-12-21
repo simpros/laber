@@ -57,6 +57,9 @@ describe("LiveStackLogs", () => {
     render(<LiveStackLogs name="homelab stack" enabled />);
 
     expect(screen.getByText("Connecting")).toBeTruthy();
+    expect(document.querySelector("pre")?.textContent).toBe(
+      "Connecting to live logs..."
+    );
     const source = StubEventSource.instances[0]!;
     expect(source.url).toBe(
       "/api/stacks/homelab%20stack/logs?follow=true&tail=100"
@@ -64,6 +67,9 @@ describe("LiveStackLogs", () => {
 
     act(() => source.open());
     expect(screen.getByText("Streaming")).toBeTruthy();
+    expect(document.querySelector("pre")?.textContent).toBe(
+      "Waiting for log output..."
+    );
 
     act(() => {
       source.emitData(JSON.stringify("deploy started\n"));
@@ -123,6 +129,9 @@ describe("LiveStackLogs", () => {
 
     expect(source.closed).toBe(true);
     expect(screen.getByText("Closed")).toBeTruthy();
+    expect(document.querySelector("pre")?.textContent).toBe(
+      "Live stream closed"
+    );
     expect(
       screen.getByText(
         /Live logs unavailable — showing deployment history/

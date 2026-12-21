@@ -28,15 +28,18 @@ const tabs = [
 export type StackTab = (typeof tabs)[number]["id"];
 
 // Editors stay mounted so drafts survive tab switches.
-function PersistedPanel({
+function TabPanel({
   id,
   active,
+  persistent = false,
   children,
 }: {
   id: StackTab;
   active: boolean;
+  persistent?: boolean;
   children: ReactNode;
 }) {
+  if (!persistent && !active) return null;
   return (
     <div
       id={`stack-panel-${id}`}
@@ -136,57 +139,45 @@ export default function StackDetailPage({
         ))}
       </div>
 
-      {tab === "services" && (
-        <div
-          id="stack-panel-services"
-          role="tabpanel"
-          aria-labelledby="stack-tab-services"
-        >
-          <StackServices
-            containers={data.containers}
-            services={data.services}
-          />
-        </div>
-      )}
-      <PersistedPanel id="env" active={tab === "env"}>
+      <TabPanel id="services" active={tab === "services"}>
+        <StackServices
+          containers={data.containers}
+          services={data.services}
+        />
+      </TabPanel>
+      <TabPanel id="env" active={tab === "env"} persistent>
         <StackEnvEditor
           key={name}
           envVars={data.envVars}
           stackName={name}
           detectedEnvVars={data.detectedEnvVars}
         />
-      </PersistedPanel>
-      <PersistedPanel id="secrets" active={tab === "secrets"}>
+      </TabPanel>
+      <TabPanel id="secrets" active={tab === "secrets"} persistent>
         <StackSecretsEditor
           key={name}
           secrets={data.secrets}
           stackName={name}
         />
-      </PersistedPanel>
-      <PersistedPanel id="compose" active={tab === "compose"}>
+      </TabPanel>
+      <TabPanel id="compose" active={tab === "compose"} persistent>
         <StackComposeView
           key={name}
           content={data.composeRaw}
           fileName={data.stack.composeFile}
           stackName={name}
         />
-      </PersistedPanel>
-      {tab === "logs" && (
-        <div
-          id="stack-panel-logs"
-          role="tabpanel"
-          aria-labelledby="stack-tab-logs"
-        >
-          <div className="space-y-4">
-            <LiveStackLogs
-              name={name}
-              enabled={actionMutation.isPending}
-              action={pendingAction}
-            />
-            <StackDeploymentLogs logs={data.logs} />
-          </div>
+      </TabPanel>
+      <TabPanel id="logs" active={tab === "logs"}>
+        <div className="space-y-4">
+          <LiveStackLogs
+            name={name}
+            enabled={actionMutation.isPending}
+            action={pendingAction}
+          />
+          <StackDeploymentLogs logs={data.logs} />
         </div>
-      )}
+      </TabPanel>
         </div>
         );
       }}

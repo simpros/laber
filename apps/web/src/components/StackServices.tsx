@@ -1,17 +1,11 @@
 import { Card } from "@laber/ui";
 import { statusColor, containerStatusBg } from "@/lib/utils";
 import type { ContainerInfo } from "@laber/api-client";
+import type { useStackDetail } from "@/lib/queries/stacks";
 
-export type ServiceInfo = {
-  name: string;
-  image: string;
-  traefikRoute?: {
-    host: string;
-    subdomain: string;
-    port: number;
-    routerName: string;
-  };
-};
+export type ServiceInfo = NonNullable<
+  ReturnType<typeof useStackDetail>["data"]
+>["services"][number];
 
 export default function StackServices({
   containers,
