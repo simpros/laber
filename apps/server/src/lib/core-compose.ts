@@ -7,6 +7,13 @@ import {
 } from "./core-identity";
 import { parseExtraNetworks } from "./core-networks";
 
+// Digest pins keep third-party images immutable across core redeploys.
+const TRAEFIK_IMAGE = "traefik:v3.8.2";
+const CLOUDFLARED_IMAGE =
+  "cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4";
+const CLOUDFLARE_COMPANION_IMAGE =
+  "ghcr.io/tiredofit/docker-traefik-cloudflare-companion:7.4.0@sha256:9aa01b6d0914e6578ea492d1fefa9e86cb33e06fcba69e6f9bf695b38e174b3b";
+
 export type CoreCompose = {
   services: Record<string, Record<string, unknown>>;
   networks: Record<string, { name: string; external: true }>;
@@ -45,11 +52,11 @@ export function buildCoreCompose(
 
   const services: Record<string, Record<string, unknown>> = {
     [TRAEFIK_SERVICE]: {
-      image: "traefik:v3.8.2",
+      image: TRAEFIK_IMAGE,
       container_name: TRAEFIK_CONTAINER,
       restart: "unless-stopped",
       security_opt: ["no-new-privileges:true"],
-      ports: ["80:80", "443:443", "8080:8080"],
+      ports: ["80:80", "443:443"],
       environment: proxyEnvironment,
       volumes: [
         "/var/run/docker.sock:/var/run/docker.sock:ro",
@@ -60,8 +67,6 @@ export function buildCoreCompose(
       command: [
         `--log.level=${logLevel}`,
         "--log.format=json",
-        "--api.insecure=true",
-        "--api.dashboard=true",
         "--providers.docker=true",
         "--providers.docker.exposedbydefault=false",
         `--providers.docker.network=${CORE_NETWORK}`,
@@ -81,23 +86,16 @@ export function buildCoreCompose(
         "--certificatesresolvers.letsencrypt.acme.dnschallenge.delaybeforecheck=300",
         "--serversTransport.insecureSkipVerify=true",
       ],
-      labels: [
-        "traefik.enable=true",
-        "traefik.http.routers.api.rule=Host(`traefik.${ROOT_DOMAIN}`)",
-        "traefik.http.routers.api.service=api@internal",
-        "traefik.http.routers.api.entrypoints=websecure",
-        "traefik.http.routers.api.tls.certresolver=letsencrypt",
-        "traefik.http.services.api.loadbalancer.server.port=8080",
-      ],
       networks,
     },
   };
 
   if (config.tunnelToken) {
     services.tunnel = {
-      image: "cloudflare/cloudflared:latest",
+      image: CLOUDFLARED_IMAGE,
       container_name: "laber-tunnel",
       restart: "unless-stopped",
+      security_opt: ["no-new-privileges:true"],
       command: "tunnel run",
       environment: {
         TUNNEL_TOKEN: "${TUNNEL_TOKEN}",
@@ -108,10 +106,10 @@ export function buildCoreCompose(
 
   if (config.zoneId) {
     services["cloudflare-companion"] = {
-      image:
-        "ghcr.io/tiredofit/docker-traefik-cloudflare-companion:latest",
+      image: CLOUDFLARE_COMPANION_IMAGE,
       container_name: "laber-cloudflare-companion",
       restart: "unless-stopped",
+      security_opt: ["no-new-privileges:true"],
       environment: {
         CF_TOKEN: "${CF_DNS_API_TOKEN}",
         TARGET_DOMAIN: config.rootDomain,
@@ -128,6 +126,7 @@ export function buildCoreCompose(
         POLLING_INTERVAL: pollingInterval,
         PROPAGATION_TIMEOUT: propagationTimeout,
       },
+      // Label watching needs the Docker API; the socket mount grants daemon access despite :ro.
       volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"],
       networks: [CORE_NETWORK],
     };
