@@ -113,10 +113,14 @@ describe("getCoreComposeContent", () => {
       expect(parsed.services["reverse-proxy"].ports).toContain("443:443");
     });
 
-    it("exposes port 8080", () => {
+    it("does not publish port 8080", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"].ports).toContain(
+      expect(parsed.services["reverse-proxy"].ports).toEqual([
+        "80:80",
+        "443:443",
+      ]);
+      expect(parsed.services["reverse-proxy"].ports).not.toContain(
         "8080:8080"
       );
     });
@@ -241,36 +245,60 @@ describe("getCoreComposeContent", () => {
   });
 
   describe("injection resistance", () => {
-    it("keeps the dashboard Host label interpolated for a hostile rootDomain", () => {
+    it("keeps a hostile rootDomain out of labels and YAML structure", () => {
       const hostile = 'example.com"\n  evil: injected';
       const result = getCoreComposeContent({
         ...minimalConfig,
         rootDomain: hostile,
         acmeEmail: "ops@example.com",
+        zoneId: "zone-abc-123",
       });
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"]).toBeDefined();
       expect(parsed.evil).toBeUndefined();
-      const labels = parsed.services["reverse-proxy"].labels as string[];
-      expect(labels).toContain(
-        "traefik.http.routers.api.rule=Host(`traefik.${ROOT_DOMAIN}`)"
-      );
+      expect(parsed.services["reverse-proxy"].labels).toBeUndefined();
+      expect(
+        parsed.services["cloudflare-companion"].environment.TARGET_DOMAIN
+      ).toBe(hostile);
       expect(result).not.toContain(hostile);
     });
   });
 
   describe("labels", () => {
-    it("enables traefik and exposes the dashboard route", () => {
+    it("does not expose an api@internal dashboard router", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"].labels).toEqual([
-        "traefik.enable=true",
-        "traefik.http.routers.api.rule=Host(`traefik.${ROOT_DOMAIN}`)",
-        "traefik.http.routers.api.service=api@internal",
-        "traefik.http.routers.api.entrypoints=websecure",
-        "traefik.http.routers.api.tls.certresolver=letsencrypt",
-        "traefik.http.services.api.loadbalancer.server.port=8080",
-      ]);
+      expect(parsed.services["reverse-proxy"].labels).toBeUndefined();
+      expect(result).not.toContain("api@internal");
+      expect(result).not.toContain("routers.api");
+    });
+  });
+
+  describe("image pinning", () => {
+    it("pins every service image away from mutable latest tags", () => {
+      const result = getCoreComposeContent({
+        ...minimalConfig,
+        tunnelToken: "tunnel-token",
+        zoneId: "zone-abc-123",
+      });
+      const parsed = parse(result);
+      const services = parsed.services as Record<
+        string,
+        { image: string }
+      >;
+      const images = Object.values(services).map(
+        (service) => service.image
+      );
+      expect(images).toHaveLength(3);
+      for (const image of images) {
+        expect(image).not.toMatch(/:latest(@|$)/);
+      }
+      expect(parsed.services.tunnel.image).toMatch(
+        /^cloudflare\/cloudflared:[^:]+@sha256:[0-9a-f]{64}$/
+      );
+      expect(parsed.services["cloudflare-companion"].image).toMatch(
+        /^ghcr\.io\/tiredofit\/docker-traefik-cloudflare-companion:[^:]+@sha256:[0-9a-f]{64}$/
+      );
     });
   });
 
@@ -290,6 +318,18 @@ describe("getCoreComposeContent", () => {
   });
 
   describe("command defaults", () => {
+    it("does not enable the insecure API or dashboard", () => {
+      const result = getCoreComposeContent(minimalConfig);
+      const parsed = parse(result);
+      const command = parsed.services["reverse-proxy"].command as string[];
+      expect(command.some((c) => c.startsWith("--api.insecure"))).toBe(
+        false
+      );
+      expect(command.some((c) => c.startsWith("--api.dashboard"))).toBe(
+        false
+      );
+    });
+
     it("defaults log level to INFO", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
@@ -452,12 +492,20 @@ describe("getCoreComposeContent", () => {
       expect(parsed.services.tunnel).toBeDefined();
     });
 
-    it("uses cloudflare/cloudflared:latest image", () => {
+    it("uses a pinned cloudflare/cloudflared image", () => {
       const result = getCoreComposeContent(tunnelConfig);
       const parsed = parse(result);
       expect(parsed.services.tunnel.image).toBe(
-        "cloudflare/cloudflared:latest"
+        "cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4"
       );
+    });
+
+    it("sets no-new-privileges security opt", () => {
+      const result = getCoreComposeContent(tunnelConfig);
+      const parsed = parse(result);
+      expect(parsed.services.tunnel.security_opt).toEqual([
+        "no-new-privileges:true",
+      ]);
     });
 
     it("sets tunnel container name", () => {
@@ -505,11 +553,19 @@ describe("getCoreComposeContent", () => {
       expect(parsed.services["cloudflare-companion"]).toBeDefined();
     });
 
-    it("uses correct companion image", () => {
+    it("uses pinned companion image", () => {
       const result = getCoreComposeContent(zoneConfig);
       const parsed = parse(result);
       expect(parsed.services["cloudflare-companion"].image).toBe(
-        "ghcr.io/tiredofit/docker-traefik-cloudflare-companion:latest"
+        "ghcr.io/tiredofit/docker-traefik-cloudflare-companion:7.4.0@sha256:9aa01b6d0914e6578ea492d1fefa9e86cb33e06fcba69e6f9bf695b38e174b3b"
+      );
+    });
+
+    it("sets no-new-privileges security opt", () => {
+      const result = getCoreComposeContent(zoneConfig);
+      const parsed = parse(result);
+      expect(parsed.services["cloudflare-companion"].security_opt).toEqual(
+        ["no-new-privileges:true"]
       );
     });
 
