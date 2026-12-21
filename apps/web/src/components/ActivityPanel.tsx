@@ -53,7 +53,7 @@ export default function ActivityPanel() {
   return (
     <>
       <button
-        className={`fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px] transition-opacity duration-200 ease-out ${
+        className={`drawer-backdrop fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px] ${
           open ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
         onClick={() => setOpen(false)}
@@ -65,7 +65,7 @@ export default function ActivityPanel() {
         ref={panelRef}
         id="activity-panel"
         tabIndex={-1}
-        className={`safe-area bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl transition-transform duration-300 ease-(--ease-drawer) outline-none ${
+        className={`drawer safe-area bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl outline-none ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
         inert={!open}
@@ -90,7 +90,7 @@ export default function ActivityPanel() {
             {activities.length > 0 && !hasRunning && (
               <button
                 onClick={clear}
-                className="text-text-muted hover:bg-surface-2 hover:text-text-secondary rounded-md p-1.5 text-xs transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+                className="text-text-muted hover:bg-surface-2 hover:text-text-secondary rounded-md p-1.5 text-xs active:scale-[0.96]"
                 title="Clear completed"
               >
                 Clear
@@ -98,7 +98,7 @@ export default function ActivityPanel() {
             )}
             <button
               onClick={() => setOpen(false)}
-              className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+              className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 active:scale-[0.96]"
               title="Close panel"
               aria-label="Close panel"
             >
@@ -124,13 +124,11 @@ export default function ActivityPanel() {
           ) : (
             <div className="divide-border divide-y">
               {activities.map((activity) => (
-                <div key={activity.id} className="animate-fade px-4 py-3">
+                <div key={activity.id} className="px-4 py-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       {activity.status === "running" ? (
-                        <span className="bg-accent relative mt-0.5 h-2 w-2 shrink-0 rounded-full">
-                          <span className="bg-accent absolute inset-0 animate-ping rounded-full opacity-75"></span>
-                        </span>
+                        <span className="bg-accent mt-0.5 h-2 w-2 shrink-0 rounded-full" />
                       ) : activity.status === "success" ? (
                         <Icon size="sm" className="text-success shrink-0">
                           <path d="M3.5 8.5l3 3 6-7" />

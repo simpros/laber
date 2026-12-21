@@ -129,7 +129,7 @@ export default function StackDetailPage({
             aria-selected={tab === t.id}
             aria-controls={`stack-panel-${t.id}`}
             onClick={() => onTabChange(t.id)}
-            className={`inline-flex min-h-11 shrink-0 items-center justify-center border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-[color,border-color,transform] duration-150 ease-out active:scale-[0.98] sm:min-h-0 sm:px-4 sm:py-2 ${
+            className={`inline-flex min-h-11 shrink-0 items-center justify-center border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap active:scale-[0.98] sm:min-h-0 sm:px-4 sm:py-2 ${
               tab === t.id
                 ? "border-accent text-text-primary"
                 : "text-text-muted hover:text-text-secondary border-transparent"

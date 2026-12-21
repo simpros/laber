@@ -50,14 +50,14 @@ export function StackComposeView({
           <button
             type="button"
             onClick={toggleEditing}
-            className="text-text-muted hover:text-text-secondary flex items-center gap-1 text-xs transition-colors"
+            className="text-text-muted hover:text-text-secondary flex items-center gap-1 text-xs"
           >
             <StableLabel active={editing} idle="Edit" alternate="Cancel" />
           </button>
           <button
             type="button"
             onClick={copyToClipboard}
-            className="text-text-muted hover:text-text-secondary flex items-center gap-1 text-xs transition-colors"
+            className="text-text-muted hover:text-text-secondary flex items-center gap-1 text-xs"
           >
             <Icon>
               {copied ? (

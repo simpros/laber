@@ -190,7 +190,7 @@ export default function StackEnvEditor({
               <button
                 type="button"
                 onClick={() => removeEnvVar(i)}
-                className="text-text-muted hover:text-danger ml-auto p-1 transition-colors"
+                className="text-text-muted hover:text-danger ml-auto p-1"
                 aria-label="Remove variable"
               >
                 <Icon>
@@ -239,7 +239,7 @@ export default function StackEnvEditor({
                     key={name}
                     type="button"
                     onClick={() => addDetectedVar(name)}
-                    className="border-warning/40 text-warning hover:bg-warning/10 rounded border px-2 py-0.5 font-mono text-xs transition-colors"
+                    className="border-warning/40 text-warning hover:bg-warning/10 rounded border px-2 py-0.5 font-mono text-xs"
                   >
                     + {name}
                   </button>

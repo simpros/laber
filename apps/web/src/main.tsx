@@ -7,8 +7,17 @@ import { queryClient } from "@/lib/query-client";
 import { router } from "@/router";
 import "@/app.css";
 
-// Chromium can defer :active until touchend while it waits for a scroll gesture.
+document.addEventListener(
+  "keydown",
+  () => {
+    document.documentElement.setAttribute("data-keyboard", "");
+  },
+  true
+);
+
 document.addEventListener("pointerdown", (event) => {
+  document.documentElement.removeAttribute("data-keyboard");
+  // Chromium can defer :active until touchend while it waits for a scroll gesture.
   if (event.pointerType !== "touch" || !event.isPrimary) return;
   const control =
     event.target instanceof Element

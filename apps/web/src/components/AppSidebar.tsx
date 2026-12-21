@@ -45,7 +45,13 @@ const nav: Array<{ to: string; label: string; icon: NavIconName }> = [
 ];
 
 const bottomNav: Array<{ to: string; label: string; icon: NavIconName }> =
-  [{ to: "/settings/repository", label: "Repository", icon: "repository" }];
+  [
+    {
+      to: "/settings/repository",
+      label: "Repository",
+      icon: "repository",
+    },
+  ];
 
 function useIsActive(href: string) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -70,20 +76,16 @@ function NavLink({
       to={to}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      className={`relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98] ${
+      className={`relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm active:scale-[0.98] ${
         active
           ? "bg-accent/10 text-text-primary font-medium"
           : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
       }`}
     >
-      <span
-        className={`bg-accent absolute top-2 bottom-2 -left-3 w-0.5 rounded-full transition-[opacity,transform] duration-200 ease-out ${
-          active ? "scale-y-100 opacity-100" : "scale-y-50 opacity-0"
-        }`}
-      ></span>
-      <Icon
-        className={`transition-colors ${active ? "text-accent" : "opacity-60"}`}
-      >
+      {active && (
+        <span className="bg-accent absolute top-2 bottom-2 -left-3 w-0.5 rounded-full" />
+      )}
+      <Icon className={active ? "text-accent" : "opacity-60"}>
         {NAV_ICONS[icon]}
       </Icon>
       {label}
@@ -108,7 +110,7 @@ export function ActivityLauncher({
       <button
         type="button"
         onClick={openPanel}
-        className={`relative ml-auto rounded-md p-1 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96] ${
+        className={`relative ml-auto rounded-md p-1 active:scale-[0.96] ${
           open
             ? "bg-accent/10 text-accent"
             : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
@@ -131,7 +133,7 @@ export function ActivityLauncher({
     <button
       type="button"
       onClick={openPanel}
-      className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98] ${
+      className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm active:scale-[0.98] ${
         open
           ? "bg-accent/10 text-text-primary font-medium"
           : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
@@ -139,22 +141,16 @@ export function ActivityLauncher({
       aria-expanded={open}
       aria-controls="activity-panel"
     >
-      <span
-        className={`bg-accent absolute top-2 bottom-2 -left-3 w-0.5 rounded-full transition-[opacity,transform] duration-200 ease-out ${
-          open ? "scale-y-100 opacity-100" : "scale-y-50 opacity-0"
-        }`}
-      ></span>
-      <Icon
-        className={`transition-colors ${open ? "text-accent" : "opacity-60"}`}
-      >
+      {open && (
+        <span className="bg-accent absolute top-2 bottom-2 -left-3 w-0.5 rounded-full" />
+      )}
+      <Icon className={open ? "text-accent" : "opacity-60"}>
         <path d="M8 1.5v5l3 1.5" />
         <circle cx="8" cy="8" r="6.5" />
       </Icon>
       Activity
       {hasRunning && (
-        <span className="bg-accent relative ml-auto h-2 w-2 rounded-full">
-          <span className="bg-accent absolute inset-0 h-2 w-2 animate-ping rounded-full opacity-75"></span>
-        </span>
+        <span className="bg-accent ml-auto h-2 w-2 rounded-full" />
       )}
     </button>
   );
@@ -218,17 +214,23 @@ export default function AppSidebar({
       <div className="border-border border-t px-4 py-3">
         <div className="flex items-center justify-between">
           <div className="min-h-9 min-w-0">
-            <p className="text-text-primary truncate text-sm font-medium" title={user?.name}>
+            <p
+              className="text-text-primary truncate text-sm font-medium"
+              title={user?.name}
+            >
               {user?.name ?? ""}
             </p>
-            <p className="text-text-muted truncate text-xs" title={user?.email}>
+            <p
+              className="text-text-muted truncate text-xs"
+              title={user?.email}
+            >
               {user?.email ?? ""}
             </p>
           </div>
           <div className="flex items-center gap-0.5">
             <button
               onClick={cycle}
-              className="text-text-muted hover:text-text-primary hover:bg-surface-2 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+              className="text-text-muted hover:text-text-primary hover:bg-surface-2 rounded-md p-1.5 active:scale-[0.96]"
               title={`Theme: ${preference}`}
               aria-label={`Theme: ${preference} (click to change)`}
             >
@@ -250,7 +252,7 @@ export default function AppSidebar({
             </button>
             <button
               onClick={handleSignOut}
-              className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+              className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 active:scale-[0.96]"
               title="Sign out"
               aria-label="Sign out"
             >

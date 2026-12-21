@@ -90,7 +90,7 @@ function FieldActions({
       <button
         type="button"
         onClick={onUndo}
-        className="text-text-muted hover:text-danger shrink-0 p-1 transition-colors"
+        className="text-text-muted hover:text-danger shrink-0 p-1"
         aria-label="Undo changes"
         title="Undo changes"
       >
@@ -112,7 +112,7 @@ function FieldActions({
       <button
         type="button"
         onClick={onClear}
-        className="text-text-muted hover:text-danger shrink-0 p-1 text-xs transition-colors"
+        className="text-text-muted hover:text-danger shrink-0 p-1 text-xs"
         title="Clear stored value"
       >
         Clear
