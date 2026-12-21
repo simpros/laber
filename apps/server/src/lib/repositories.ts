@@ -20,6 +20,10 @@ import { withRepoLock } from "./repo-lock";
 import { toWireRepository, toWireStack } from "./wire";
 import { runActivity } from "./logged-action";
 import { NotFoundError, ActionFailedError } from "./errors";
+import {
+  pruneOrphanStackSecretDirs,
+  removeStackSecretsDir,
+} from "./stack-secret-files";
 
 export type AddRepositoryInput = {
   name: string;
@@ -96,8 +100,10 @@ function reconcileAndSummarizeTx(
   const summary =
     `Discovered ${discovered.length} stack(s)` +
     ` (${reconciled.added} new, ${reconciled.updated} updated` +
+    `, ${reconciled.removed.length} removed,` +
+    ` preserved ${reconciled.preservedEnvVars} env var(s) / ${reconciled.preservedSecrets} secret(s)` +
     (reconciled.removed.length > 0
-      ? `, ${reconciled.removed.length} no longer in repo: ${reconciled.removed.join(", ")}`
+      ? `: ${reconciled.removed.join(", ")}`
       : "") +
     ")\n";
   onOutput(summary);
@@ -122,15 +128,15 @@ async function applyDiscoveredRepo(opts: {
   return withRepoLock(opts.repoId, async () => {
     if (opts.expectRepo) await requireLiveRepo(opts.repoId);
     const discovered = await discoverStacks(opts.repoDir, opts.stacksPath);
-    const names = new Set(discovered.map((s) => s.name));
+    const paths = new Set(discovered.map((s) => s.relativePath));
     const existing = await db
       .select()
       .from(stacks)
       .where(eq(stacks.repositoryId, opts.repoId));
     const clearance = await opts.clearanceFor?.(
-      existing.filter((stack) => !names.has(stack.name))
+      existing.filter((stack) => !paths.has(stack.relativePath))
     );
-    return db.transaction((tx) => {
+    const applied = db.transaction((tx) => {
       opts.commitRepoRow(tx);
       const { reconciled, summary } = reconcileAndSummarizeTx(
         tx,
@@ -141,6 +147,24 @@ async function applyDiscoveredRepo(opts: {
       );
       return { summary, reconciled, total: discovered.length };
     });
+    for (const stackId of applied.reconciled.removedStackIds) {
+      try {
+        removeStackSecretsDir(stackId);
+      } catch (e) {
+        opts.onOutput(
+          `Warning: could not remove managed secrets for ${stackId}: ${e instanceof Error ? e.message : "unknown error"}\n`
+        );
+      }
+    }
+    try {
+      const live = await db.select({ id: stacks.id }).from(stacks);
+      pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
+    } catch (e) {
+      opts.onOutput(
+        `Warning: could not reconcile orphaned stack secrets: ${e instanceof Error ? e.message : "unknown error"}\n`
+      );
+    }
+    return applied;
   });
 }
 
@@ -274,6 +298,10 @@ export async function syncRepository(id: string) {
     newStacks: value.reconciled.added,
     updatedStacks: value.reconciled.updated,
     removedStacks: value.reconciled.removed,
+    preservedEnvVars: value.reconciled.preservedEnvVars,
+    preservedSecrets: value.reconciled.preservedSecrets,
+    restoredEnvVars: value.reconciled.restoredEnvVars,
+    restoredSecrets: value.reconciled.restoredSecrets,
   };
 }
 
@@ -322,6 +350,23 @@ export async function deleteRepository(id: string) {
         });
 
         const warnings: string[] = [];
+        try {
+          for (const stack of repoStacks) {
+            removeStackSecretsDir(stack.id);
+          }
+        } catch (e) {
+          warnings.push(
+            `Stack secrets were left on disk: ${e instanceof Error ? e.message : "unknown error"}`
+          );
+        }
+        try {
+          const live = await db.select({ id: stacks.id }).from(stacks);
+          pruneOrphanStackSecretDirs(new Set(live.map((row) => row.id)));
+        } catch (e) {
+          warnings.push(
+            `Orphaned stack secrets were left on disk: ${e instanceof Error ? e.message : "unknown error"}`
+          );
+        }
         try {
           rmSync(getRepoDir(id), { recursive: true, force: true });
         } catch (e) {

@@ -7,6 +7,7 @@ import { runLoggedDeploy } from "./deploy";
 import { type getStackAndRepo, withLockedStack } from "./stack-context";
 import { ValidationError } from "./errors";
 import { getRepoDir } from "./config";
+import { getManagedSecretPath } from "./stack-secret-files";
 
 type StackRow = Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
 
@@ -38,7 +39,8 @@ export async function resolveStackDeployInputsFor(
   });
   const networkName = extractNetworkName(doc);
   const referencedDefs = defs.filter((d) => d.services.length > 0);
-  let secretFiles: { filePath: string; value: string }[] = [];
+  let secretFiles: { name: string; filePath: string; value: string }[] =
+    [];
   if (referencedDefs.length > 0) {
     const dbSecrets = await db
       .select()
@@ -54,7 +56,8 @@ export async function resolveStackDeployInputsFor(
       );
     }
     secretFiles = referencedDefs.map((d) => ({
-      filePath: d.filePath,
+      name: d.name,
+      filePath: getManagedSecretPath(stack.id, d.name),
       value: secretMap.get(d.name)!,
     }));
   }

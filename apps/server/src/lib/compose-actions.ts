@@ -1,15 +1,19 @@
+import { nanoid } from "nanoid";
+import { rmSync, writeFileSync } from "fs";
 import { runComposeCommand } from "./compose-cli";
 import { downProject } from "./compose-cli";
-import {
-  runLoggedAction,
-  type ActionIdentity,
-} from "./logged-action";
+import { runLoggedAction, type ActionIdentity } from "./logged-action";
 import {
   getStackAndRepo,
   assertStackName,
   withLockedStack,
 } from "./stack-context";
 import { CORE_PROJECT, getCoreComposePath } from "./core-identity";
+import { loadCompose } from "./compose-parse";
+import {
+  getManagedSecretPath,
+  rewriteComposeSecretFiles,
+} from "./stack-secret-files";
 
 type LifecycleOp = "stop" | "restart" | "pull";
 
@@ -24,7 +28,10 @@ type OpDef = {
   holdsRepoLock: boolean;
   title: (label: string) => string;
   failureMessage: (label: string) => string;
-  run: (ctx: OpCtx, onOutput: (chunk: string) => void) => Promise<{
+  run: (
+    ctx: OpCtx,
+    onOutput: (chunk: string) => void
+  ) => Promise<{
     output: string;
   }>;
 };
@@ -54,7 +61,12 @@ const OPS: Record<LifecycleOp, OpDef> = {
     title: (label) => `Restarting ${label}`,
     failureMessage: (label) => `Restarting ${label} failed`,
     run: (ctx, onOutput) =>
-      runComposeCommand(ctx.composePath, ["restart"], ctx.projectName, onOutput),
+      runComposeCommand(
+        ctx.composePath,
+        ["restart"],
+        ctx.projectName,
+        onOutput
+      ),
   },
   pull: {
     action: "pull",
@@ -63,7 +75,12 @@ const OPS: Record<LifecycleOp, OpDef> = {
     title: (label) => `Pulling images for ${label}`,
     failureMessage: (label) => `Pulling images for ${label} failed`,
     run: (ctx, onOutput) =>
-      runComposeCommand(ctx.composePath, ["pull"], ctx.projectName, onOutput),
+      runComposeCommand(
+        ctx.composePath,
+        ["pull"],
+        ctx.projectName,
+        onOutput
+      ),
   },
 };
 
@@ -86,6 +103,42 @@ function runLifecycleOp(
   });
 }
 
+function createSecretAwareSnapshot(
+  stackId: string,
+  composePath: string,
+  repoDir: string
+): { composePath: string; cleanup: () => void } {
+  const { raw, secrets } = loadCompose(composePath, {
+    missing: "error",
+    rootDir: repoDir,
+  });
+  const referenced = secrets.filter(
+    (secret) => secret.services.length > 0
+  );
+  if (referenced.length === 0) {
+    return { composePath, cleanup: () => {} };
+  }
+  const rewritten = rewriteComposeSecretFiles(
+    raw,
+    referenced.map((secret) => ({
+      name: secret.name,
+      filePath: getManagedSecretPath(stackId, secret.name),
+    }))
+  );
+  const snapshotPath = `${composePath}.run-${nanoid(8)}.tmp`;
+  writeFileSync(snapshotPath, rewritten, "utf-8");
+  return {
+    composePath: snapshotPath,
+    cleanup: () => {
+      try {
+        rmSync(snapshotPath, { force: true });
+      } catch {
+        // Cleanup must not mask the compose error.
+      }
+    },
+  };
+}
+
 // Stop holds the repo lock (it removes containers the sync probe reads); restart/pull run unlocked and never write status.
 export async function runStackOp(
   name: string,
@@ -94,28 +147,41 @@ export async function runStackOp(
   assertStackName(name);
   const def = OPS[op];
   if (!def.holdsRepoLock) {
-    const { stack, composePath } = await getStackAndRepo(name);
-    return runLifecycleOp(
-      op,
-      def.stackIdentity(stack.id),
-      { projectName: stack.name, composePath, label: stack.name }
+    const { stack, composePath, repoDir } = await getStackAndRepo(name);
+    const snapshot = createSecretAwareSnapshot(
+      stack.id,
+      composePath,
+      repoDir
     );
+    try {
+      return await runLifecycleOp(op, def.stackIdentity(stack.id), {
+        projectName: stack.name,
+        composePath: snapshot.composePath,
+        label: stack.name,
+      });
+    } finally {
+      snapshot.cleanup();
+    }
   }
   return withLockedStack(name, async ({ stack, composePath }) =>
-    runLifecycleOp(
-      op,
-      def.stackIdentity(stack.id),
-      { projectName: stack.name, composePath, label: stack.name }
-    )
+    runLifecycleOp(op, def.stackIdentity(stack.id), {
+      projectName: stack.name,
+      composePath,
+      label: stack.name,
+    })
   );
 }
 
 type CoreOp = "stop" | "restart";
 
 export function runCoreOp(op: CoreOp): Promise<{ output: string }> {
-  return runLifecycleOp(op, { kind: "core" }, {
-    projectName: CORE_PROJECT,
-    composePath: getCoreComposePath(),
-    label: "core services",
-  });
+  return runLifecycleOp(
+    op,
+    { kind: "core" },
+    {
+      projectName: CORE_PROJECT,
+      composePath: getCoreComposePath(),
+      label: "core services",
+    }
+  );
 }

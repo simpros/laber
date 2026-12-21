@@ -1,14 +1,33 @@
 import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
 import { execFileSync } from "child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  statSync,
+  rmSync,
+} from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { db, repositories, stacks } from "@laber/db";
+import {
+  db,
+  repositories,
+  stacks,
+  stackEnvVars,
+  stackSecrets,
+  stackConfigArchive,
+} from "@laber/db";
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { getRepoDir } from "../src/lib/config";
+import {
+  getManagedSecretPath,
+  getStackSecretsDir,
+} from "../src/lib/stack-secret-files";
 import { subscribe } from "../src/lib/activity";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
@@ -159,6 +178,398 @@ describe("repositories", () => {
       .where(eq(repositories.id, repo.id));
     expect(remaining).toHaveLength(0);
 
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  it("keeps stack id and config when docker-compose.yaml is renamed to compose.yaml", async () => {
+    const fixtureDir = initFixtureRepo(["rename-me"]);
+    const addRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "rename-fixture",
+          url: fixtureDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(addRes.status).toBe(201);
+
+    const list = (await (
+      await app.handle(req("/api/repositories", { headers: { cookie } }))
+    ).json()) as {
+      repositories: Array<{ id: string; name: string }>;
+    };
+    const repo = list.repositories.find(
+      (r) => r.name === "rename-fixture"
+    )!;
+    const [stack] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    await db.insert(stackEnvVars).values({
+      stackId: stack.id,
+      key: "KEEP",
+      value: "kept",
+      isSecret: false,
+    });
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+
+    const stackDir = join(fixtureDir, "stacks", "rename-me");
+    rmSync(join(stackDir, "docker-compose.yaml"));
+    writeFileSync(
+      join(stackDir, "compose.yaml"),
+      "services:\n  web:\n    image: nginx:latest\n"
+    );
+    execFileSync("git", ["add", "-A"], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "rename compose",
+      ],
+      { cwd: fixtureDir }
+    );
+    dockerStub.listContainers = async () => [];
+
+    const syncRes = await app.handle(
+      jsonReq(`/api/repositories/${repo.id}/sync`, "POST", {}, cookie)
+    );
+    expect(syncRes.status).toBe(200);
+    const body = (await syncRes.json()) as {
+      newStacks: number;
+      updatedStacks: number;
+      removedStacks: string[];
+      preservedEnvVars: number;
+      preservedSecrets: number;
+    };
+    expect(body.newStacks).toBe(0);
+    expect(body.updatedStacks).toBe(1);
+    expect(body.removedStacks).toEqual([]);
+    expect(body.preservedEnvVars).toBe(0);
+    expect(body.preservedSecrets).toBe(0);
+
+    const rows = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(stack.id);
+    expect(rows[0].composeFile).toBe("compose.yaml");
+    const envRows = await db
+      .select()
+      .from(stackEnvVars)
+      .where(eq(stackEnvVars.stackId, stack.id));
+    expect(envRows).toHaveLength(1);
+    expect(envRows[0].value).toBe("kept");
+    const secretRows = await db
+      .select()
+      .from(stackSecrets)
+      .where(eq(stackSecrets.stackId, stack.id));
+    expect(secretRows).toHaveLength(1);
+    expect(secretRows[0].value).toBe("s3cr3t");
+
+    const delRes = await app.handle(
+      req(`/api/repositories/${repo.id}`, {
+        method: "DELETE",
+        headers: { cookie },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  it("archives removed stack config, reports counts, deletes managed secrets, and restores on return", async () => {
+    const fixtureDir = initFixtureRepo(["keep-config"]);
+    const addRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "archive-fixture",
+          url: fixtureDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(addRes.status).toBe(201);
+    const list = (await (
+      await app.handle(req("/api/repositories", { headers: { cookie } }))
+    ).json()) as {
+      repositories: Array<{ id: string; name: string }>;
+    };
+    const repo = list.repositories.find(
+      (r) => r.name === "archive-fixture"
+    )!;
+    const [stack] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    await db.insert(stackEnvVars).values({
+      stackId: stack.id,
+      key: "KEEP",
+      value: "kept",
+      isSecret: false,
+    });
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+    const managedDir = getStackSecretsDir(stack.id);
+    mkdirSync(managedDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(managedDir, "mysecret"), "s3cr3t", {
+      mode: 0o600,
+    });
+    const orphanManagedDir = getStackSecretsDir("orphan-managed-stack");
+    mkdirSync(orphanManagedDir, { recursive: true, mode: 0o700 });
+
+    const stackDir = join(fixtureDir, "stacks", "keep-config");
+    rmSync(stackDir, { recursive: true, force: true });
+    execFileSync("git", ["add", "-A"], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "remove keep-config",
+      ],
+      { cwd: fixtureDir }
+    );
+    dockerStub.listContainers = async () => [];
+
+    const chunks: string[] = [];
+    let activityId: string | null = null;
+    const unsubscribe = subscribe((event) => {
+      if (
+        event.type === "start" &&
+        event.activity.title === "Syncing archive-fixture"
+      ) {
+        activityId = event.activity.id;
+      }
+      if (event.type === "output" && event.id === activityId) {
+        chunks.push(event.chunk);
+      }
+    });
+    let syncBody: {
+      removedStacks: string[];
+      preservedEnvVars: number;
+      preservedSecrets: number;
+    };
+    try {
+      const syncRes = await app.handle(
+        jsonReq(`/api/repositories/${repo.id}/sync`, "POST", {}, cookie)
+      );
+      expect(syncRes.status).toBe(200);
+      syncBody = (await syncRes.json()) as typeof syncBody;
+    } finally {
+      unsubscribe();
+    }
+    expect(syncBody.removedStacks).toEqual(["keep-config"]);
+    expect(syncBody.preservedEnvVars).toBe(1);
+    expect(syncBody.preservedSecrets).toBe(1);
+    const transcript = chunks.join("");
+    expect(transcript).toContain("1 removed");
+    expect(transcript).toContain("preserved 1 env var(s) / 1 secret(s)");
+
+    expect(
+      await db
+        .select()
+        .from(stacks)
+        .where(eq(stacks.repositoryId, repo.id))
+    ).toHaveLength(0);
+    const archives = await db
+      .select()
+      .from(stackConfigArchive)
+      .where(eq(stackConfigArchive.repositoryId, repo.id));
+    expect(archives).toHaveLength(1);
+    expect(archives[0].relativePath).toBe(join("stacks", "keep-config"));
+    expect(archives[0].name).toBe("keep-config");
+    expect(existsSync(managedDir)).toBe(false);
+    expect(existsSync(orphanManagedDir)).toBe(false);
+
+    mkdirSync(stackDir, { recursive: true });
+    writeFileSync(
+      join(stackDir, "docker-compose.yaml"),
+      "services:\n  web:\n    image: nginx:latest\n"
+    );
+    execFileSync("git", ["add", "-A"], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "restore keep-config",
+      ],
+      { cwd: fixtureDir }
+    );
+
+    const readdRes = await app.handle(
+      jsonReq(`/api/repositories/${repo.id}/sync`, "POST", {}, cookie)
+    );
+    expect(readdRes.status).toBe(200);
+    const readdBody = (await readdRes.json()) as {
+      newStacks: number;
+      restoredEnvVars: number;
+      restoredSecrets: number;
+    };
+    expect(readdBody.newStacks).toBe(1);
+    expect(readdBody.restoredEnvVars).toBe(1);
+    expect(readdBody.restoredSecrets).toBe(1);
+
+    const restoredStacks = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    expect(restoredStacks).toHaveLength(1);
+    const restoredEnv = await db
+      .select()
+      .from(stackEnvVars)
+      .where(eq(stackEnvVars.stackId, restoredStacks[0].id));
+    expect(restoredEnv.map((r) => [r.key, r.value])).toEqual([
+      ["KEEP", "kept"],
+    ]);
+    const restoredSecrets = await db
+      .select()
+      .from(stackSecrets)
+      .where(eq(stackSecrets.stackId, restoredStacks[0].id));
+    expect(restoredSecrets.map((r) => [r.name, r.value])).toEqual([
+      ["mysecret", "s3cr3t"],
+    ]);
+    expect(
+      await db
+        .select()
+        .from(stackConfigArchive)
+        .where(eq(stackConfigArchive.repositoryId, repo.id))
+    ).toHaveLength(0);
+
+    dockerStub.listContainers = async () => [];
+    const delRes = await app.handle(
+      req(`/api/repositories/${repo.id}`, {
+        method: "DELETE",
+        headers: { cookie },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  it("deploys secrets outside the clone, keeps git clean, and removes them with the repository", async () => {
+    const SECRET_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - mysecret",
+      "secrets:",
+      "  mysecret:",
+      "    file: ./mysecret.txt",
+      "",
+    ].join("\n");
+    const fixtureDir = initFixtureRepo(["clean-clone"]);
+    writeFileSync(
+      join(fixtureDir, "stacks", "clean-clone", "docker-compose.yaml"),
+      SECRET_COMPOSE
+    );
+    execFileSync("git", ["add", "."], { cwd: fixtureDir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "add secret",
+      ],
+      { cwd: fixtureDir }
+    );
+
+    const addRes = await app.handle(
+      jsonReq(
+        "/api/repositories",
+        "POST",
+        {
+          name: "clean-clone-fixture",
+          url: fixtureDir,
+          branch: "main",
+          stacksPath: "stacks",
+        },
+        cookie
+      )
+    );
+    expect(addRes.status).toBe(201);
+    const list = (await (
+      await app.handle(req("/api/repositories", { headers: { cookie } }))
+    ).json()) as {
+      repositories: Array<{ id: string; name: string }>;
+    };
+    const repo = list.repositories.find(
+      (r) => r.name === "clean-clone-fixture"
+    )!;
+    const [stack] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.repositoryId, repo.id));
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+
+    const deployRes = await app.handle(
+      jsonReq("/api/stacks/clean-clone/deploy", "POST", {}, cookie)
+    );
+    expect(deployRes.status).toBe(200);
+    const managedPath = getManagedSecretPath(stack.id, "mysecret");
+    expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
+    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(statSync(getStackSecretsDir(stack.id)).mode & 0o777).toBe(
+      0o700
+    );
+    expect(managedPath.startsWith(getRepoDir(repo.id))).toBe(false);
+    const cloneDir = getRepoDir(repo.id);
+    expect(
+      existsSync(join(cloneDir, "stacks", "clean-clone", "mysecret.txt"))
+    ).toBe(false);
+    expect(
+      execFileSync("git", ["status", "--porcelain"], {
+        cwd: cloneDir,
+        encoding: "utf-8",
+      })
+    ).toBe("");
+
+    const delRes = await app.handle(
+      req(`/api/repositories/${repo.id}`, {
+        method: "DELETE",
+        headers: { cookie },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    expect(existsSync(getStackSecretsDir(stack.id))).toBe(false);
     rmSync(fixtureDir, { recursive: true, force: true });
   });
 

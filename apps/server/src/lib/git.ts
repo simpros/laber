@@ -118,6 +118,8 @@ export async function discoverStacks(
     const dirPath = join(fullPath, entry.name);
 
     for (const candidate of [
+      "compose.yaml",
+      "compose.yml",
       "docker-compose.yaml",
       "docker-compose.yml",
     ]) {

@@ -79,6 +79,61 @@ describe("discoverStacks", () => {
     expect(result[0].composeFile).toBe("docker-compose.yaml");
   });
 
+  it("discovers stack with compose.yaml", async () => {
+    const stackDir = join(tempDir, "stacks", "myapp");
+    mkdirSync(stackDir, { recursive: true });
+    writeFileSync(
+      join(stackDir, "compose.yaml"),
+      "services:\n  web:\n    image: nginx:latest\n"
+    );
+
+    const result = await discoverStacks(tempDir, "stacks");
+    expect(result).toHaveLength(1);
+    expect(result[0].name).toBe("myapp");
+    expect(result[0].composeFile).toBe("compose.yaml");
+  });
+
+  it("discovers stack with compose.yml", async () => {
+    const stackDir = join(tempDir, "stacks", "myapp");
+    mkdirSync(stackDir, { recursive: true });
+    writeFileSync(
+      join(stackDir, "compose.yml"),
+      "services:\n  web:\n    image: nginx:latest\n"
+    );
+
+    const result = await discoverStacks(tempDir, "stacks");
+    expect(result).toHaveLength(1);
+    expect(result[0].composeFile).toBe("compose.yml");
+  });
+
+  it("honors Compose filename precedence when several exist", async () => {
+    const stackDir = join(tempDir, "stacks", "myapp");
+    mkdirSync(stackDir, { recursive: true });
+    for (const file of [
+      "docker-compose.yml",
+      "docker-compose.yaml",
+      "compose.yml",
+      "compose.yaml",
+    ]) {
+      writeFileSync(
+        join(stackDir, file),
+        "services:\n  web:\n    image: nginx:latest\n"
+      );
+    }
+
+    let result = await discoverStacks(tempDir, "stacks");
+    expect(result).toHaveLength(1);
+    expect(result[0].composeFile).toBe("compose.yaml");
+
+    rmSync(join(stackDir, "compose.yaml"));
+    result = await discoverStacks(tempDir, "stacks");
+    expect(result[0].composeFile).toBe("compose.yml");
+
+    rmSync(join(stackDir, "compose.yml"));
+    result = await discoverStacks(tempDir, "stacks");
+    expect(result[0].composeFile).toBe("docker-compose.yaml");
+  });
+
   it("ignores non-directory entries in the stacks path", async () => {
     mkdirSync(join(tempDir, "stacks"), { recursive: true });
     writeFileSync(join(tempDir, "stacks", "README.md"), "# Stacks");
@@ -116,7 +171,7 @@ describe("discoverStacks", () => {
         target,
         "services:\n  web:\n    image: nginx:latest\n"
       );
-      symlinkSync(target, join(stackDir, "docker-compose.yaml"));
+      symlinkSync(target, join(stackDir, "compose.yaml"));
 
       const result = await discoverStacks(tempDir, "stacks");
       expect(result).toEqual([]);
