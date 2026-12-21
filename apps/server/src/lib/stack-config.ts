@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "fs";
 import { db, stackEnvVars, stackSecrets } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { parseComposeDocument } from "./compose-parse";
+import { assertValidEnvKey } from "./deploy";
 import {
   getStackAndRepo,
   assertStackName,
@@ -72,6 +73,7 @@ async function replaceStackKeyedBag(options: {
 }
 
 export async function replaceStackEnv(name: string, entries: EnvEntry[]) {
+  for (const entry of entries) assertValidEnvKey(entry.key);
   const isSecretByKey = new Map(entries.map((e) => [e.key, e.isSecret]));
   return replaceStackKeyedBag({
     name,
