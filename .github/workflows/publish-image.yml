@@ -13,6 +13,8 @@ on:
         required: true
         type: string
 
+permissions: {}
+
 env:
   REGISTRY: ghcr.io
 
@@ -20,6 +22,9 @@ jobs:
   publish:
     name: Build & Push ${{ inputs.app }}
     runs-on: ubuntu-latest
+    # Host-side approval/reviewer protection can be configured on this
+    # environment; provenance and version checks below remain mandatory.
+    environment: publish
     permissions:
       contents: read
       packages: write
@@ -28,30 +33,66 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tag commit is reachable from main
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "::error::origin/main is unavailable; cannot verify tag provenance"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Tagged commit ${GITHUB_SHA} is not reachable from main; refusing to publish"
+            exit 1
+          fi
 
       - name: Extract version from tag
         id: version
+        env:
+          APP: ${{ inputs.app }}
+          TAG_REF: ${{ github.ref }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/${{ inputs.app }}@}"
-          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [[ ! "$APP" =~ ^[a-z][a-z0-9-]*$ ]]; then
+            echo "::error::Invalid app name: $APP"
+            exit 1
+          fi
+          prefix="refs/tags/${APP}@"
+          if [[ "$TAG_REF" != "$prefix"* ]]; then
+            echo "::error::Ref $TAG_REF is not a ${APP}@ tag"
+            exit 1
+          fi
+          version="${TAG_REF#"$prefix"}"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Tag version is not valid semver: $version"
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Check if this is the highest version
         id: latest
+        env:
+          APP: ${{ inputs.app }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          CURRENT="${{ steps.version.outputs.version }}"
-          HIGHEST=$(git tag -l '${{ inputs.app }}@*' | sed 's/^${{ inputs.app }}@//' | sort -V | tail -1)
-          if [ "$CURRENT" = "$HIGHEST" ]; then
-            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          highest="$(git tag -l "${APP}@*" | while IFS= read -r tag; do printf '%s\n' "${tag#"${APP}@"}"; done | sort -V | tail -n 1)"
+          if [[ "$VERSION" = "$highest" ]]; then
+            printf 'is_latest=true\n' >> "$GITHUB_OUTPUT"
           else
-            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            printf 'is_latest=false\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Verify version matches package.json
+        env:
+          PACKAGE_PATH: ${{ inputs.package-path }}
+          TAG_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          PKG_VERSION=$(jq -r '.version' ${{ inputs.package-path }})
-          TAG_VERSION="${{ steps.version.outputs.version }}"
-          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Tag version ($TAG_VERSION) does not match ${{ inputs.package-path }} version ($PKG_VERSION)"
+          set -euo pipefail
+          PKG_VERSION="$(jq -r '.version' "$PACKAGE_PATH")"
+          if [[ "$PKG_VERSION" != "$TAG_VERSION" ]]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match $PACKAGE_PATH version ($PKG_VERSION)"
             exit 1
           fi
 

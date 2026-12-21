@@ -1,5 +1,7 @@
 name: Publish Docker Images
 
+permissions: {}
+
 on:
   push:
     tags:
