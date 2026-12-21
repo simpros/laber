@@ -25,7 +25,20 @@ export default function ActivityPanel() {
       panelRef.current?.focus();
     } else if (!open && wasOpen.current) {
       const target = previousFocus.current;
-      if (target?.isConnected) target.focus();
+      if (target?.isConnected && !target.closest("[inert]"))
+        target.focus();
+      if (document.activeElement === document.body) {
+        // The mobile launcher may have disappeared with the navigation drawer.
+        Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[aria-controls="activity-panel"]'
+          )
+        )
+          .find(
+            (button) => button.offsetWidth && !button.closest("[inert]")
+          )
+          ?.focus();
+      }
       previousFocus.current = null;
     }
     wasOpen.current = open;
@@ -58,6 +71,7 @@ export default function ActivityPanel() {
         }`}
         onClick={() => setOpen(false)}
         aria-label="Close activity panel"
+        inert={!open}
         tabIndex={-1}
       ></button>
 
@@ -109,7 +123,10 @@ export default function ActivityPanel() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto overscroll-contain" ref={panelBody}>
+        <div
+          className="flex-1 overflow-y-auto overscroll-contain"
+          ref={panelBody}
+        >
           {activities.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-2">
               <Icon

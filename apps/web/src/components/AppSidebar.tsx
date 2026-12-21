@@ -116,6 +116,7 @@ export function ActivityLauncher({
             : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
         }`}
         aria-label="Open activity panel"
+        title="Open activity panel"
         aria-expanded={open}
         aria-controls="activity-panel"
       >

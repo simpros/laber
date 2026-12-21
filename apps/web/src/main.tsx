@@ -22,7 +22,7 @@ document.addEventListener("pointerdown", (event) => {
   const control =
     event.target instanceof Element
       ? event.target.closest(
-          "button:enabled:not([tabindex='-1']), a[href]"
+          "button:enabled:not(.drawer-backdrop), a[href]"
         )
       : null;
   if (!control) return;

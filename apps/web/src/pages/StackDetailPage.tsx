@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   stackIsRunning,
@@ -26,6 +26,18 @@ const tabs = [
 ] as const;
 
 export type StackTab = (typeof tabs)[number]["id"];
+
+function focusTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  const next = {
+    ArrowRight: (index + 1) % tabs.length,
+    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    Home: 0,
+    End: tabs.length - 1,
+  }[event.key];
+  if (typeof next !== "number") return;
+  event.preventDefault();
+  event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+}
 
 // Editors stay mounted so drafts survive tab switches.
 function TabPanel({
@@ -63,6 +75,11 @@ export default function StackDetailPage({
   onTabChange: (tab: StackTab) => void;
 }) {
   const query = useStackDetail(name);
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  const loaded = !!query.data;
+  useLayoutEffect(() => {
+    selectedTab.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [tab, loaded]);
 
   const actionMutation = useStackAction(name);
 
@@ -84,7 +101,7 @@ export default function StackDetailPage({
           <div className="flex items-center gap-3">
             <Link
               to="/stacks"
-              className="text-text-muted hover:text-text-secondary inline-flex items-center text-sm"
+              className="text-text-secondary hover:text-text-primary inline-flex items-center text-sm"
             >
               Stacks
             </Link>
@@ -120,9 +137,12 @@ export default function StackDetailPage({
         aria-label="Stack sections"
         className="border-border flex gap-0 overflow-x-auto overscroll-x-contain border-b"
       >
-        {tabs.map((t) => (
+        {tabs.map((t, index) => (
           <button
             key={t.id}
+            ref={tab === t.id ? selectedTab : null}
+            tabIndex={tab === t.id ? 0 : -1}
+            onKeyDown={(event) => focusTab(event, index)}
             type="button"
             role="tab"
             id={`stack-tab-${t.id}`}
@@ -132,7 +152,7 @@ export default function StackDetailPage({
             className={`inline-flex min-h-11 shrink-0 items-center justify-center border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap active:scale-[0.98] sm:min-h-0 sm:px-4 sm:py-2 ${
               tab === t.id
                 ? "border-accent text-text-primary"
-                : "text-text-muted hover:text-text-secondary border-transparent"
+                : "text-text-secondary hover:text-text-primary border-transparent"
             }`}
           >
             {t.label}

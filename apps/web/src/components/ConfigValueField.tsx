@@ -8,6 +8,7 @@ import {
 export function ConfigValueField({
   id,
   name,
+  label,
   entry,
   multiline = false,
   placeholder,
@@ -15,11 +16,11 @@ export function ConfigValueField({
   onInput,
   onUndo,
   onClear,
-  keepPlaceholder = "Leave empty to keep the current value…",
-  editPlaceholder = "Enter secret value…",
+  editPlaceholder = "Enter secret",
 }: {
   id?: string;
   name?: string;
+  label?: string;
   entry: SecrecyEntry;
   multiline?: boolean;
   placeholder?: string;
@@ -27,7 +28,6 @@ export function ConfigValueField({
   onInput: (value: string) => void;
   onUndo?: () => void;
   onClear?: () => void;
-  keepPlaceholder?: string;
   editPlaceholder?: string;
 }) {
   const isSecret = chromeIsSecret(entry);
@@ -37,6 +37,7 @@ export function ConfigValueField({
     <div className="flex items-center gap-2">
       {multiline && !isSecret ? (
         <textarea
+          aria-label={label}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -49,6 +50,7 @@ export function ConfigValueField({
         />
       ) : (
         <input
+          aria-label={label}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -59,7 +61,7 @@ export function ConfigValueField({
           onChange={(e) => onInput(e.target.value)}
           placeholder={
             keep
-              ? keepPlaceholder
+              ? "Blank keeps value"
               : isSecret
                 ? editPlaceholder
                 : placeholder

@@ -62,7 +62,7 @@ export default function RepositoryPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Repository</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Repository</h1>
           <p className="text-text-secondary mt-1 text-sm">
             Link your homelab git repository to discover stacks
           </p>
@@ -219,13 +219,14 @@ export default function RepositoryPage() {
                 {repo.url}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-text-muted min-w-[15ch] text-xs tabular-nums">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <span className="text-text-muted mr-auto text-xs tabular-nums sm:min-w-[15ch]">
                 Synced {timeAgo(repo.lastSyncedAt)}
               </span>
               <Button
                 variant="secondary"
                 size="sm"
+                className="shrink-0"
                 disabled={syncMutation.isPending}
                 onClick={() => handleSync(repo.id)}
               >

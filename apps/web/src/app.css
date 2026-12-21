@@ -35,7 +35,7 @@ label:has(input[type="checkbox"]) {
 }
 
 @layer base {
-  :where(button:not(:disabled, [tabindex="-1"]), a[href]) {
+  :where(button:not(:disabled, .drawer-backdrop), a[href]) {
     transition: scale 100ms var(--ease-out);
 
     &:is(:active, [data-pressed]) {
@@ -184,6 +184,16 @@ body {
   outline-offset: 2px;
 }
 
+[role="tab"]:focus-visible {
+  outline-offset: -3px;
+}
+
+button:enabled,
+label:has(input[type="checkbox"]),
+input[type="checkbox"] {
+  cursor: pointer;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-surface-3) transparent;
@@ -195,7 +205,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(button:not([tabindex="-1"]), a[href]) {
+  :is(button:not(.drawer-backdrop), a[href]) {
     scale: none;
     transition: opacity 100ms var(--ease-out);
 

@@ -145,6 +145,7 @@ export default function StackEnvEditor({
                   update(i, { key: e.target.value, dirty: true })
                 }
                 placeholder="KEY"
+                aria-label={`Variable ${i + 1} key`}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -153,10 +154,10 @@ export default function StackEnvEditor({
               <div className="min-w-0 basis-full lg:flex-[1_1_14rem]">
                 <ConfigValueField
                   entry={entry}
+                  label={`Value for ${entry.key || `variable ${i + 1}`}`}
                   multiline
                   inputClassName="w-full font-mono text-xs"
                   placeholder="value"
-                  keepPlaceholder="Hidden — leave empty to keep"
                   editPlaceholder="value"
                   onInput={(value) => touch(i, value)}
                   onUndo={() => undoRow(i)}
@@ -191,7 +192,8 @@ export default function StackEnvEditor({
                 type="button"
                 onClick={() => removeEnvVar(i)}
                 className="text-text-muted hover:text-danger ml-auto p-1"
-                aria-label="Remove variable"
+                aria-label={`Remove variable ${entry.key || i + 1}`}
+                title="Remove variable"
               >
                 <Icon>
                   <path d="M4 4l8 8M12 4l-8 8" />

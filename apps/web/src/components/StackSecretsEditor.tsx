@@ -110,6 +110,7 @@ export default function StackSecretsEditor({
 
             <ConfigValueField
               entry={entry}
+              label={`Value for ${entry.name}`}
               onInput={(value) => touch(i, value)}
               onUndo={() => update(i, undoSecretEntry(entry))}
               onClear={() => update(i, clearSecretEntry(entry))}
