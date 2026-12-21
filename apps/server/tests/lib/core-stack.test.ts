@@ -1,8 +1,20 @@
 import "../setup";
-import { describe, it, expect } from "bun:test";
+import { afterEach, describe, it, expect } from "bun:test";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
+import { db, coreConfig } from "@laber/db";
 import { buildCoreCompose } from "../../src/lib/core-compose";
-import { CORE_NETWORK } from "../../src/lib/core-identity";
-import type { CoreConfig } from "../../src/lib/core-stack";
+import {
+  CORE_NETWORK,
+  getCoreDynamicDir,
+} from "../../src/lib/core-identity";
+import {
+  deployCore,
+  saveCoreConfig,
+  type CoreConfig,
+} from "../../src/lib/core-stack";
+import { dockerStub, resetDockerStub } from "../docker-stub";
+import { TEST_DATA_DIR } from "../setup";
 import { parse, stringify } from "yaml";
 
 const minimalConfig: CoreConfig = {
@@ -10,8 +22,10 @@ const minimalConfig: CoreConfig = {
   cfDnsApiToken: "test-token-123",
 };
 
+const DYNAMIC_DIR = "/test-data/core/dynamic";
+
 const getCoreComposeContent = (config: CoreConfig) =>
-  stringify(buildCoreCompose(config));
+  stringify(buildCoreCompose(config, DYNAMIC_DIR));
 
 describe("getCoreComposeContent", () => {
   describe("base config with minimal required fields", () => {
@@ -28,10 +42,12 @@ describe("getCoreComposeContent", () => {
       expect(parsed.services["reverse-proxy"]).toBeDefined();
     });
 
-    it("uses traefik:v3 image", () => {
+    it("uses traefik:v3.8.2 image", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"].image).toBe("traefik:v3");
+      expect(parsed.services["reverse-proxy"].image).toBe(
+        "traefik:v3.8.2"
+      );
     });
 
     it("sets container name to laber-reverse-proxy", () => {
@@ -106,7 +122,7 @@ describe("getCoreComposeContent", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"].volumes).toContain(
-        "acme:/acme"
+        "acme:/etc/traefik/acme"
       );
     });
 
@@ -114,8 +130,22 @@ describe("getCoreComposeContent", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"].volumes).toContain(
-        "traefik:/etc/traefik"
+        "traefik:/config"
       );
+    });
+
+    it("mounts the dynamic config host directory", () => {
+      const result = getCoreComposeContent(minimalConfig);
+      const parsed = parse(result);
+      expect(parsed.services["reverse-proxy"].volumes).toContain(
+        `${DYNAMIC_DIR}:/etc/traefik/dynamic`
+      );
+    });
+
+    it("creates the dynamic config directory under DATA_DIR/core", () => {
+      const dir = getCoreDynamicDir();
+      expect(dir).toBe(join(TEST_DATA_DIR, "core", "dynamic"));
+      expect(existsSync(dir)).toBe(true);
     });
 
     it("defines acme and traefik named volumes", () => {
@@ -145,36 +175,64 @@ describe("getCoreComposeContent", () => {
       expect(result).not.toContain("test-token-123");
       expect(result).not.toContain("super-secret-tunnel");
     });
-  });
 
-  describe("injection resistance", () => {
-    it("round-trips a hostile rootDomain without breaking YAML structure", () => {
-      const hostile = 'example.com"\n  evil: injected';
+    it("omits CLOUDFLARE timeout env vars when config keys are unset", () => {
+      const result = getCoreComposeContent(minimalConfig);
+      const parsed = parse(result);
+      const env = parsed.services["reverse-proxy"].environment;
+      expect(env.CLOUDFLARE_HTTP_TIMEOUT).toBeUndefined();
+      expect(env.CLOUDFLARE_POLLING_INTERVAL).toBeUndefined();
+      expect(env.CLOUDFLARE_PROPAGATION_TIMEOUT).toBeUndefined();
+    });
+
+    it("emits CLOUDFLARE timeout env interpolation when config keys are set", () => {
       const result = getCoreComposeContent({
         ...minimalConfig,
-        rootDomain: hostile,
+        httpTimeout: "60",
+        pollingInterval: "10",
+        propagationTimeout: "600",
       });
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"]).toBeDefined();
-      expect(parsed.evil).toBeUndefined();
-      const command = parsed.services["reverse-proxy"].command as string[];
-      expect(
-        command.find((c) =>
-          c.startsWith("--entrypoints.websecure.http.tls.domains[0].main=")
-        )
-      ).toBe(
-        `--entrypoints.websecure.http.tls.domains[0].main=${hostile}`
+      const env = parsed.services["reverse-proxy"].environment;
+      expect(env.CLOUDFLARE_HTTP_TIMEOUT).toBe("${HTTP_TIMEOUT}");
+      expect(env.CLOUDFLARE_POLLING_INTERVAL).toBe("${POLLING_INTERVAL}");
+      expect(env.CLOUDFLARE_PROPAGATION_TIMEOUT).toBe(
+        "${PROPAGATION_TIMEOUT}"
       );
     });
   });
 
+  describe("injection resistance", () => {
+    it("keeps the dashboard Host label interpolated for a hostile rootDomain", () => {
+      const hostile = 'example.com"\n  evil: injected';
+      const result = getCoreComposeContent({
+        ...minimalConfig,
+        rootDomain: hostile,
+        acmeEmail: "ops@example.com",
+      });
+      const parsed = parse(result);
+      expect(parsed.services["reverse-proxy"]).toBeDefined();
+      expect(parsed.evil).toBeUndefined();
+      const labels = parsed.services["reverse-proxy"].labels as string[];
+      expect(labels).toContain(
+        "traefik.http.routers.api.rule=Host(`traefik.${ROOT_DOMAIN}`)"
+      );
+      expect(result).not.toContain(hostile);
+    });
+  });
+
   describe("labels", () => {
-    it("enables traefik", () => {
+    it("enables traefik and exposes the dashboard route", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"].labels).toContain(
-        "traefik.enable=true"
-      );
+      expect(parsed.services["reverse-proxy"].labels).toEqual([
+        "traefik.enable=true",
+        "traefik.http.routers.api.rule=Host(`traefik.${ROOT_DOMAIN}`)",
+        "traefik.http.routers.api.service=api@internal",
+        "traefik.http.routers.api.entrypoints=websecure",
+        "traefik.http.routers.api.tls.certresolver=letsencrypt",
+        "traefik.http.services.api.loadbalancer.server.port=8080",
+      ]);
     });
   });
 
@@ -194,11 +252,19 @@ describe("getCoreComposeContent", () => {
   });
 
   describe("command defaults", () => {
-    it("defaults log level to ERROR", () => {
+    it("defaults log level to INFO", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"].command).toContain(
-        "--log.level=ERROR"
+        "--log.level=INFO"
+      );
+    });
+
+    it("sets log format to json", () => {
+      const result = getCoreComposeContent(minimalConfig);
+      const parsed = parse(result);
+      expect(parsed.services["reverse-proxy"].command).toContain(
+        "--log.format=json"
       );
     });
 
@@ -214,19 +280,29 @@ describe("getCoreComposeContent", () => {
       );
     });
 
-    it("sets rootDomain in TLS main domain", () => {
+    it("does not emit wildcard TLS domain args", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"].command).toContain(
-        "--entrypoints.websecure.http.tls.domains[0].main=example.com"
-      );
+      const command = parsed.services["reverse-proxy"].command as string[];
+      expect(
+        command.some((c) =>
+          c.startsWith("--entrypoints.websecure.http.tls.domains")
+        )
+      ).toBe(false);
     });
 
-    it("sets wildcard SAN for rootDomain", () => {
+    it("uses the homelab acme storage, resolver and delay", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"].command).toContain(
-        "--entrypoints.websecure.http.tls.domains[0].sans=*.example.com"
+      const command = parsed.services["reverse-proxy"].command as string[];
+      expect(command).toContain(
+        "--certificatesresolvers.letsencrypt.acme.storage=/etc/traefik/acme/letsencrypt.json"
+      );
+      expect(command).toContain(
+        "--certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=8.8.8.8:53"
+      );
+      expect(command).toContain(
+        "--certificatesresolvers.letsencrypt.acme.dnschallenge.delaybeforecheck=300"
       );
     });
 
@@ -251,6 +327,17 @@ describe("getCoreComposeContent", () => {
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"].command).toContain(
         "--providers.docker.network=main"
+      );
+    });
+
+    it("watches the dynamic file provider directory", () => {
+      const result = getCoreComposeContent(minimalConfig);
+      const parsed = parse(result);
+      expect(parsed.services["reverse-proxy"].command).toContain(
+        "--providers.file.directory=/etc/traefik/dynamic"
+      );
+      expect(parsed.services["reverse-proxy"].command).toContain(
+        "--providers.file.watch=true"
       );
     });
 
@@ -302,15 +389,15 @@ describe("getCoreComposeContent", () => {
       );
     });
 
-    it("does not contain default ERROR level when custom is set", () => {
+    it("does not contain default INFO level when custom is set", () => {
       const config: CoreConfig = {
         ...minimalConfig,
-        logLevel: "INFO",
+        logLevel: "DEBUG",
       };
       const result = getCoreComposeContent(config);
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"].command).not.toContain(
-        "--log.level=ERROR"
+        "--log.level=INFO"
       );
     });
   });
@@ -688,6 +775,54 @@ describe("getCoreComposeContent", () => {
         "auth",
         "monitor",
       ]);
+    });
+  });
+
+  describe("deployCore env file", () => {
+    afterEach(async () => {
+      resetDockerStub();
+      await db.delete(coreConfig);
+    });
+
+    const captureEnv = async (): Promise<string> => {
+      let envContent = "";
+      dockerStub.runComposeCommand = async (_composePath, command) => {
+        const flag = command.indexOf("--env-file");
+        if (flag >= 0) {
+          envContent = readFileSync(command[flag + 1]!, "utf-8");
+        }
+        return { output: "core up" };
+      };
+      await deployCore();
+      return envContent;
+    };
+
+    it("includes ROOT_DOMAIN and secrets, omitting unset timeouts", async () => {
+      await saveCoreConfig({
+        ROOT_DOMAIN: "example.com",
+        CF_DNS_API_TOKEN: "tok",
+      });
+      const envContent = await captureEnv();
+      expect(envContent).toContain("ROOT_DOMAIN=example.com");
+      expect(envContent).toContain("CF_DNS_API_TOKEN=tok");
+      expect(envContent).not.toContain("HTTP_TIMEOUT=");
+      expect(envContent).not.toContain("POLLING_INTERVAL=");
+      expect(envContent).not.toContain("PROPAGATION_TIMEOUT=");
+    });
+
+    it("includes the optional timeout values when set", async () => {
+      await saveCoreConfig({
+        ROOT_DOMAIN: "example.com",
+        CF_DNS_API_TOKEN: "tok",
+        HTTP_TIMEOUT: "60",
+        POLLING_INTERVAL: "10",
+        PROPAGATION_TIMEOUT: "600",
+      });
+      const envContent = await captureEnv();
+      expect(envContent).toContain("ROOT_DOMAIN=example.com");
+      expect(envContent).toContain("HTTP_TIMEOUT=60");
+      expect(envContent).toContain("POLLING_INTERVAL=10");
+      expect(envContent).toContain("PROPAGATION_TIMEOUT=600");
     });
   });
 });

@@ -152,10 +152,20 @@ export async function deployCore() {
   const compose = buildCoreCompose(config);
 
   const envVars: Record<string, string> = {
+    ROOT_DOMAIN: config.rootDomain,
     CF_DNS_API_TOKEN: config.cfDnsApiToken,
   };
   if (config.tunnelToken) {
     envVars.TUNNEL_TOKEN = config.tunnelToken;
+  }
+  if (config.httpTimeout) {
+    envVars.HTTP_TIMEOUT = config.httpTimeout;
+  }
+  if (config.pollingInterval) {
+    envVars.POLLING_INTERVAL = config.pollingInterval;
+  }
+  if (config.propagationTimeout) {
+    envVars.PROPAGATION_TIMEOUT = config.propagationTimeout;
   }
 
   return runLoggedDeploy({

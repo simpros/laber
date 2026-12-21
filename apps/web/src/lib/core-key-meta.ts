@@ -87,15 +87,12 @@ export const CORE_KEY_SECTIONS: CoreKeySection[] = [
     "ACME_EMAIL",
     "LOG_LEVEL",
     "EXTRA_NETWORKS",
-  ]),
-  section("tunnel", "Cloudflare Tunnel", true, ["TUNNEL_TOKEN"]),
-  section("companion", "Cloudflare Companion", true, [
-    "ZONE_ID",
     "HTTP_TIMEOUT",
     "POLLING_INTERVAL",
     "PROPAGATION_TIMEOUT",
-    "TTL",
   ]),
+  section("tunnel", "Cloudflare Tunnel", true, ["TUNNEL_TOKEN"]),
+  section("companion", "Cloudflare Companion", true, ["ZONE_ID", "TTL"]),
 ];
 
 export const CORE_KEY_ENTRIES: CoreKeyEntry[] = CORE_KEY_SECTIONS.flatMap(

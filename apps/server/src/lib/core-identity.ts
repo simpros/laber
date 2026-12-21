@@ -13,3 +13,9 @@ export function getCoreComposePath(): string {
   mkdirSync(dir, { recursive: true });
   return join(dir, "docker-compose.yaml");
 }
+
+export function getCoreDynamicDir(): string {
+  const dir = join(resolveDataDir(), "core", "dynamic");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
