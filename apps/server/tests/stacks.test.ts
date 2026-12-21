@@ -18,7 +18,7 @@ import {
 } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
-import { signUp, req, jsonReq } from "./helpers";
+import { ownerSession, req, jsonReq } from "./helpers";
 import { getRepoDir } from "../src/lib/config";
 import { ActionFailedError } from "../src/lib/errors";
 import { dockerStub, resetDockerStub } from "./docker-stub";
@@ -26,7 +26,7 @@ import { dockerStub, resetDockerStub } from "./docker-stub";
 let cookie = "";
 
 beforeAll(async () => {
-  ({ cookie } = await signUp());
+  ({ cookie } = await ownerSession());
 });
 
 afterEach(() => {

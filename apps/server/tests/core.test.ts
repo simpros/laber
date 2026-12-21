@@ -5,7 +5,7 @@ import { db, coreConfig, deploymentLogs } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import type { CoreConfigEntry, CoreKey } from "../src/lib/core-keys";
-import { signUp, req, jsonReq } from "./helpers";
+import { ownerSession, req, jsonReq } from "./helpers";
 import { ActionFailedError } from "../src/lib/errors";
 import { getCoreComposePath } from "../src/lib/core-identity";
 import { dockerStub, resetDockerStub } from "./docker-stub";
@@ -14,7 +14,7 @@ import { parse } from "yaml";
 let cookie = "";
 
 beforeAll(async () => {
-  ({ cookie } = await signUp());
+  ({ cookie } = await ownerSession());
 });
 
 afterEach(async () => {

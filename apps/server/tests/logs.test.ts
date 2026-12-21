@@ -2,13 +2,13 @@ import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
 import type { ContainerInfo } from "../src/lib/types";
 import { app } from "../src/app";
-import { signUp, req } from "./helpers";
+import { ownerSession, req } from "./helpers";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
 let cookie = "";
 
 beforeAll(async () => {
-  ({ cookie } = await signUp());
+  ({ cookie } = await ownerSession());
 });
 
 afterEach(() => {
