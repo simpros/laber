@@ -264,6 +264,38 @@ describe("extractAllEnvVarNames", () => {
     expect(result.filter((v) => v === "ROOT_DOMAIN")).toHaveLength(1);
   });
 
+  it("ignores Compose $$ escapes in command and healthcheck", () => {
+    const compose = {
+      services: {
+        db: {
+          image: "postgres:15",
+          environment: { X: "${FOO:-bar}" },
+          command: 'sh -c "echo $$HOME"',
+          healthcheck: {
+            test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"],
+          },
+        },
+      },
+    };
+    const result = extractAllEnvVarNames(compose);
+    expect(result).toContain("FOO");
+    expect(result).not.toContain("HOME");
+    expect(result).not.toContain("POSTGRES_USER");
+  });
+
+  it("detects the variable after an escaped dollar in $$$VAR", () => {
+    const compose = {
+      services: {
+        app: {
+          image: "nginx:latest",
+          command: ["sh", "-c", "echo $$$VAR"],
+        },
+      },
+    };
+    const result = extractAllEnvVarNames(compose);
+    expect(result).toEqual(["VAR"]);
+  });
+
   it("walks nested maps and arrays and skips non-strings", () => {
     const compose = {
       services: {

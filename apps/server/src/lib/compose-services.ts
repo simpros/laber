@@ -14,7 +14,9 @@ export type ServiceInfo = {
   };
 };
 
-const envVarPattern = /\$\{?([A-Z_][A-Z0-9_]*)}?/g;
+// Compose treats `$$` as an escaped literal `$`, so consume `$$` pairs before
+// matching an interpolation like `$VAR`, `${VAR}`, or `$$$VAR`.
+const envVarPattern = /(?<!\$)(?:\$\$)*\$\{?([A-Z_][A-Z0-9_]*)}?/g;
 
 function collectEnvVarNames(value: unknown, names: Set<string>): void {
   if (typeof value === "string") {
@@ -28,6 +30,7 @@ function collectEnvVarNames(value: unknown, names: Set<string>): void {
     return;
   }
   if (typeof value === "object" && value !== null) {
+    // Compose only interpolates values, never mapping keys.
     for (const item of Object.values(value)) {
       collectEnvVarNames(item, names);
     }
