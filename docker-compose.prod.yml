@@ -14,6 +14,8 @@ services:
       PORT: 3001
       DATABASE_PATH: /data/laber.db
       DATA_DIR: /data
+      # Host path bind source for Traefik dynamic config (<HOST_DATA_DIR>/core/dynamic).
+      HOST_DATA_DIR: ${HOST_DATA_DIR:-/data}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in your .env file}
       BETTER_AUTH_BASE_URL: ${BETTER_AUTH_BASE_URL:-http://localhost:3000}
     volumes:

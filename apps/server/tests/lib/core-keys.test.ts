@@ -36,3 +36,38 @@ describe("CORE_KEYS", () => {
     expect(extra?.required).toBe(false);
   });
 });
+
+describe("ROOT_DOMAIN normalization", () => {
+  const rootDomain = CORE_KEYS.find((k) => k.key === "ROOT_DOMAIN");
+  const normalize = (raw: string) => {
+    if (!rootDomain || !("normalize" in rootDomain)) {
+      throw new Error("ROOT_DOMAIN normalizer missing");
+    }
+    return rootDomain.normalize(raw);
+  };
+
+  it("trims, lowercases and strips a trailing root dot", () => {
+    expect(normalize("  Example.COM.  ")).toBe("example.com");
+    expect(normalize("sub.example.com")).toBe("sub.example.com");
+  });
+
+  it("keeps empty input as clearing", () => {
+    expect(normalize("")).toBe("");
+    expect(normalize("   ")).toBe("");
+  });
+
+  it("rejects values that break Traefik Host rules or hostnames", () => {
+    for (const raw of [
+      "example.com`) || Host(`evil.com",
+      "example.com\nfoo",
+      "bad domain.com",
+      "-bad.example.com",
+      "bad-.example.com",
+      "a..example.com",
+      `${"a".repeat(64)}.example.com`,
+      Array.from({ length: 128 }, () => "a").join("."),
+    ]) {
+      expect(() => normalize(raw)).toThrow(/valid hostname/);
+    }
+  });
+});

@@ -40,6 +40,7 @@ the default in code applies (`packages/db/src/paths.ts`,
 `apps/server/src/index.ts`, `apps/web/vite.config.ts`):
 
 - `DATABASE_PATH` / `DATA_DIR` — SQLite file and data dir.
+- `HOST_DATA_DIR` — host Docker path whose `core/dynamic` directory is bind-mounted into Traefik at `/etc/traefik/dynamic` (defaults to `/data`).
 - `BETTER_AUTH_SECRET` (required), `BETTER_AUTH_BASE_URL`.
 - `PORT` (api), `LABER_API_URL` (web dev/preview `/api` proxy).
 
@@ -67,3 +68,7 @@ docker compose -f docker-compose.prod.yml up --build
 - SQLite lives in the `laber_data` volume (`/data/laber.db`); the API runs
   migrations automatically, so an empty volume is the normal first boot.
 - The API needs `/var/run/docker.sock` to manage stacks.
+- Set `HOST_DATA_DIR` to the host path holding your Traefik dynamic config
+  (`<HOST_DATA_DIR>/core/dynamic` is mounted into the core proxy); the default
+  is `/data`, which must exist on the Docker host rather than only inside the
+  API container.

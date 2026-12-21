@@ -101,6 +101,35 @@ describe("PUT /api/core/config", () => {
       )
     );
   });
+
+  it("rejects invalid ROOT_DOMAIN values and stores canonical hostnames", async () => {
+    const bad = await app.handle(
+      jsonReq(
+        "/api/core/config",
+        "PUT",
+        { ROOT_DOMAIN: "evil`example.com", CF_DNS_API_TOKEN: "tok" },
+        cookie
+      )
+    );
+    expect(bad.status).toBe(400);
+
+    const good = await app.handle(
+      jsonReq(
+        "/api/core/config",
+        "PUT",
+        { ROOT_DOMAIN: " Example.COM. ", CF_DNS_API_TOKEN: "tok" },
+        cookie
+      )
+    );
+    expect(good.status).toBe(200);
+
+    const get = (await (
+      await app.handle(req("/api/core", { headers: { cookie } }))
+    ).json()) as {
+      config: Record<CoreKey, CoreConfigEntry>;
+    };
+    expect(get.config.ROOT_DOMAIN.value).toBe("example.com");
+  });
 });
 
 describe("PUT /api/core/config with EXTRA_NETWORKS", () => {

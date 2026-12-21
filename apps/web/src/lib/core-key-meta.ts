@@ -44,14 +44,23 @@ export const CORE_KEY_META: Record<CoreKey, CoreKeyMeta> = {
   HTTP_TIMEOUT: {
     label: "HTTP Timeout",
     placeholder: "60",
+    hint:
+      "Traefik's Cloudflare ACME timeout; also sets the companion " +
+      "HTTP_TIMEOUT when ZONE_ID is set.",
   },
   POLLING_INTERVAL: {
     label: "Polling Interval",
     placeholder: "10",
+    hint:
+      "Traefik's Cloudflare ACME polling interval; also sets the companion " +
+      "POLLING_INTERVAL when ZONE_ID is set.",
   },
   PROPAGATION_TIMEOUT: {
     label: "Propagation Timeout",
     placeholder: "3600",
+    hint:
+      "Traefik's Cloudflare ACME propagation timeout; also sets the " +
+      "companion PROPAGATION_TIMEOUT when ZONE_ID is set.",
   },
   TTL: {
     label: "TTL",
@@ -87,15 +96,12 @@ export const CORE_KEY_SECTIONS: CoreKeySection[] = [
     "ACME_EMAIL",
     "LOG_LEVEL",
     "EXTRA_NETWORKS",
-  ]),
-  section("tunnel", "Cloudflare Tunnel", true, ["TUNNEL_TOKEN"]),
-  section("companion", "Cloudflare Companion", true, [
-    "ZONE_ID",
     "HTTP_TIMEOUT",
     "POLLING_INTERVAL",
     "PROPAGATION_TIMEOUT",
-    "TTL",
   ]),
+  section("tunnel", "Cloudflare Tunnel", true, ["TUNNEL_TOKEN"]),
+  section("companion", "Cloudflare Companion", true, ["ZONE_ID", "TTL"]),
 ];
 
 export const CORE_KEY_ENTRIES: CoreKeyEntry[] = CORE_KEY_SECTIONS.flatMap(

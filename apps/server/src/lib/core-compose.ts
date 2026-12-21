@@ -1,6 +1,7 @@
 import type { CoreConfigShape } from "./core-keys";
 import {
   CORE_NETWORK,
+  getCoreDynamicDir,
   TRAEFIK_CONTAINER,
   TRAEFIK_SERVICE,
 } from "./core-identity";
@@ -12,9 +13,12 @@ export type CoreCompose = {
   volumes: Record<string, null>;
 };
 
-export function buildCoreCompose(config: CoreConfigShape): CoreCompose {
+export function buildCoreCompose(
+  config: CoreConfigShape,
+  dynamicDir: string = getCoreDynamicDir()
+): CoreCompose {
   const acmeEmail = config.acmeEmail ?? `admin@${config.rootDomain}`;
-  const logLevel = config.logLevel ?? "ERROR";
+  const logLevel = config.logLevel ?? "INFO";
   const httpTimeout = config.httpTimeout ?? "180";
   const pollingInterval = config.pollingInterval ?? "30";
   const propagationTimeout = config.propagationTimeout ?? "300";
@@ -25,46 +29,66 @@ export function buildCoreCompose(config: CoreConfigShape): CoreCompose {
     ...parseExtraNetworks(config.extraNetworks),
   ];
 
+  const proxyEnvironment: Record<string, string> = {
+    CF_DNS_API_TOKEN: "${CF_DNS_API_TOKEN}",
+  };
+  if (config.httpTimeout) {
+    proxyEnvironment.CLOUDFLARE_HTTP_TIMEOUT = "${HTTP_TIMEOUT}";
+  }
+  if (config.pollingInterval) {
+    proxyEnvironment.CLOUDFLARE_POLLING_INTERVAL = "${POLLING_INTERVAL}";
+  }
+  if (config.propagationTimeout) {
+    proxyEnvironment.CLOUDFLARE_PROPAGATION_TIMEOUT =
+      "${PROPAGATION_TIMEOUT}";
+  }
+
   const services: Record<string, Record<string, unknown>> = {
     [TRAEFIK_SERVICE]: {
-      image: "traefik:v3",
+      image: "traefik:v3.8.2",
       container_name: TRAEFIK_CONTAINER,
       restart: "unless-stopped",
       security_opt: ["no-new-privileges:true"],
       ports: ["80:80", "443:443", "8080:8080"],
-      environment: {
-        CF_DNS_API_TOKEN: "${CF_DNS_API_TOKEN}",
-      },
+      environment: proxyEnvironment,
       volumes: [
         "/var/run/docker.sock:/var/run/docker.sock:ro",
-        "acme:/acme",
-        "traefik:/etc/traefik",
+        `${dynamicDir}:/etc/traefik/dynamic`,
+        "acme:/etc/traefik/acme",
+        "traefik:/config",
       ],
       command: [
         `--log.level=${logLevel}`,
+        "--log.format=json",
         "--api.insecure=true",
         "--api.dashboard=true",
         "--providers.docker=true",
         "--providers.docker.exposedbydefault=false",
         `--providers.docker.network=${CORE_NETWORK}`,
         "--providers.file.directory=/etc/traefik/dynamic",
+        "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--entrypoints.web.http.redirections.entryPoint.to=websecure",
         "--entrypoints.web.http.redirections.entryPoint.scheme=https",
         "--entrypoints.websecure.address=:443",
         "--entrypoints.websecure.http.tls=true",
         "--entrypoints.websecure.http.tls.certresolver=letsencrypt",
-        `--entrypoints.websecure.http.tls.domains[0].main=${config.rootDomain}`,
-        `--entrypoints.websecure.http.tls.domains[0].sans=*.${config.rootDomain}`,
         "--certificatesresolvers.letsencrypt.acme.dnschallenge=true",
         "--certificatesresolvers.letsencrypt.acme.dnschallenge.provider=cloudflare",
-        "--certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=1.1.1.1:53,8.8.8.8:53",
+        "--certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=8.8.8.8:53",
         `--certificatesresolvers.letsencrypt.acme.email=${acmeEmail}`,
-        "--certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json",
-        "--certificatesresolvers.letsencrypt.acme.dnschallenge.delaybeforecheck=0",
+        "--certificatesresolvers.letsencrypt.acme.storage=/etc/traefik/acme/letsencrypt.json",
+        "--certificatesresolvers.letsencrypt.acme.dnschallenge.delaybeforecheck=300",
         "--serversTransport.insecureSkipVerify=true",
       ],
-      labels: ["traefik.enable=true"],
+      labels: [
+        "traefik.enable=true",
+        "traefik.http.routers.api.rule=Host(`traefik.${ROOT_DOMAIN}`)",
+        "traefik.http.routers.api.service=api@internal",
+        "traefik.http.routers.api.entrypoints=websecure",
+        "traefik.http.routers.api.tls.certresolver=letsencrypt",
+        "traefik.http.services.api.loadbalancer.server.port=8080",
+      ],
       networks,
     },
   };

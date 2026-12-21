@@ -36,4 +36,26 @@ describe("CORE_KEY_SECTIONS", () => {
       Object.keys(CORE_KEY_META).sort()
     );
   });
+
+  it("places the Cloudflare ACME timeouts in the Reverse Proxy section", () => {
+    const proxy = CORE_KEY_SECTIONS.find((s) => s.id === "proxy")!;
+    const companion = CORE_KEY_SECTIONS.find((s) => s.id === "companion")!;
+    const tunnel = CORE_KEY_SECTIONS.find((s) => s.id === "tunnel")!;
+    const proxyKeys = proxy.keys.map((k) => k.key);
+    expect(proxyKeys).toContain("HTTP_TIMEOUT");
+    expect(proxyKeys).toContain("POLLING_INTERVAL");
+    expect(proxyKeys).toContain("PROPAGATION_TIMEOUT");
+    expect(companion.keys.map((k) => k.key)).toEqual(["ZONE_ID", "TTL"]);
+    expect(tunnel.keys.map((k) => k.key)).toEqual(["TUNNEL_TOKEN"]);
+  });
+
+  it("notes that the proxy timeouts also configure the companion", () => {
+    for (const key of [
+      "HTTP_TIMEOUT",
+      "POLLING_INTERVAL",
+      "PROPAGATION_TIMEOUT",
+    ] as const) {
+      expect(CORE_KEY_META[key].hint).toContain("companion");
+    }
+  });
 });
