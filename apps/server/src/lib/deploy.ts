@@ -1,4 +1,11 @@
-import { writeFileSync, unlinkSync, mkdirSync, rmSync } from "fs";
+import {
+  writeFileSync,
+  unlinkSync,
+  mkdirSync,
+  rmSync,
+  openSync,
+  closeSync,
+} from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
 import { nanoid } from "nanoid";
@@ -46,17 +53,32 @@ function writeEnvFile(envVars: Record<string, string>): string {
   return envPath;
 }
 
-function writeSecretFiles(files: SecretFile[]): void {
+function writeSecretFiles(files: SecretFile[], created: string[]): void {
   for (const { filePath, value } of files) {
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-    writeFileSync(filePath, value, { encoding: "utf-8", mode: 0o600 });
+    let fd: number | undefined;
+    try {
+      fd = openSync(filePath, "wx", 0o600);
+      created.push(filePath);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    if (fd !== undefined) {
+      try {
+        writeFileSync(fd, value, "utf-8");
+      } finally {
+        closeSync(fd);
+      }
+    } else {
+      writeFileSync(filePath, value, { encoding: "utf-8", mode: 0o600 });
+    }
   }
 }
 
-function removeSecretFiles(files: SecretFile[]): void {
-  for (const { filePath } of files) {
+function removeSecretFiles(filePaths: string[]): void {
+  for (const filePath of filePaths) {
     try {
-      rmSync(filePath, { force: true });
+      unlinkSync(filePath);
     } catch {
       // Cleanup must not mask the deploy error.
     }
@@ -67,7 +89,7 @@ export async function deployStack(
   options: DeployOptions
 ): Promise<{ output: string }> {
   let envFilePath: string | undefined;
-  let secretsWritten = false;
+  const createdSecretFiles: string[] = [];
   let composeUp = false;
   let snapshotPath: string | undefined;
   let composePath = options.composePath;
@@ -78,8 +100,7 @@ export async function deployStack(
     composePath = snapshotPath;
 
     if (secretFiles.length > 0) {
-      writeSecretFiles(secretFiles);
-      secretsWritten = true;
+      writeSecretFiles(secretFiles, createdSecretFiles);
     }
 
     const envArgs: string[] = [];
@@ -125,11 +146,10 @@ export async function deployStack(
     if (options.commitLive) {
       writeFileSync(options.composePath, options.composeBytes, "utf-8");
     }
-    secretsWritten = false;
     return { output };
   } catch (e) {
-    if (secretsWritten && secretFiles.length > 0) {
-      removeSecretFiles(secretFiles);
+    if (createdSecretFiles.length > 0) {
+      removeSecretFiles(createdSecretFiles);
     }
     if (composeUp) {
       try {

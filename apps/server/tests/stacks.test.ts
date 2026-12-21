@@ -2,12 +2,15 @@ import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
 import {
   mkdirSync,
+  mkdtempSync,
   writeFileSync,
   readFileSync,
   existsSync,
   rmSync,
+  symlinkSync,
 } from "fs";
 import { join } from "path";
+import { tmpdir } from "os";
 import {
   db,
   repositories,
@@ -538,6 +541,234 @@ describe("POST /api/stacks/:name/deploy", () => {
     expect(existsSync(secretPath)).toBe(false);
   });
 
+  it("rejects absolute secret paths outside allowed roots", async () => {
+    const outsideDir = mkdtempSync(
+      join(tmpdir(), "laber-outside-secret-")
+    );
+    try {
+      const sentinel = join(outsideDir, "sentinel.txt");
+      writeFileSync(sentinel, "ORIGINAL", "utf-8");
+      const compose = [
+        "services:",
+        "  web:",
+        "    image: nginx:latest",
+        "    secrets:",
+        "      - mysecret",
+        "secrets:",
+        "  mysecret:",
+        `    file: ${sentinel}`,
+        "",
+      ].join("\n");
+      const { stack } = await seedStack("absolute-escape-secret", compose);
+      await db.insert(stackSecrets).values({
+        stackId: stack.id,
+        name: "mysecret",
+        value: "OVERWRITE",
+      });
+
+      const res = await app.handle(
+        jsonReq(
+          "/api/stacks/absolute-escape-secret/deploy",
+          "POST",
+          {},
+          cookie
+        )
+      );
+      expect(res.status).toBe(400);
+      expect(readFileSync(sentinel, "utf-8")).toBe("ORIGINAL");
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects relative secret paths that escape the stack directory", async () => {
+    const compose = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - mysecret",
+      "secrets:",
+      "  mysecret:",
+      "    file: ../../escaped.txt",
+      "",
+    ].join("\n");
+    const { stack } = await seedStack("relative-escape-secret", compose);
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "mysecret",
+      value: "s3cr3t",
+    });
+
+    const res = await app.handle(
+      jsonReq(
+        "/api/stacks/relative-escape-secret/deploy",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects secret paths that escape via symlink", async () => {
+    const outsideDir = mkdtempSync(
+      join(tmpdir(), "laber-symlink-secret-")
+    );
+    try {
+      const sentinel = join(outsideDir, "sentinel.txt");
+      writeFileSync(sentinel, "ORIGINAL", "utf-8");
+      const compose = [
+        "services:",
+        "  web:",
+        "    image: nginx:latest",
+        "    secrets:",
+        "      - mysecret",
+        "secrets:",
+        "  mysecret:",
+        "    file: ./leak.txt",
+        "",
+      ].join("\n");
+      const { stack, composePath } = await seedStack(
+        "symlink-escape-secret",
+        compose
+      );
+      symlinkSync(sentinel, join(composePath, "..", "leak.txt"));
+      await db.insert(stackSecrets).values({
+        stackId: stack.id,
+        name: "mysecret",
+        value: "OVERWRITE",
+      });
+
+      const res = await app.handle(
+        jsonReq(
+          "/api/stacks/symlink-escape-secret/deploy",
+          "POST",
+          {},
+          cookie
+        )
+      );
+      expect(res.status).toBe(400);
+      expect(readFileSync(sentinel, "utf-8")).toBe("ORIGINAL");
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts secret paths inside a configured allowed root", async () => {
+    const allowedRoot = mkdtempSync(join(tmpdir(), "laber-homelab-"));
+    const previous = process.env.SECRET_FILE_ROOTS;
+    try {
+      process.env.SECRET_FILE_ROOTS = allowedRoot;
+      const secretPath = join(
+        allowedRoot,
+        "grafana",
+        "admin-password.txt"
+      );
+      const compose = [
+        "services:",
+        "  web:",
+        "    image: nginx:latest",
+        "    secrets:",
+        "      - admin_password",
+        "secrets:",
+        "  admin_password:",
+        `    file: ${secretPath}`,
+        "",
+      ].join("\n");
+      const { stack } = await seedStack("homelab-secret-root", compose);
+      await db.insert(stackSecrets).values({
+        stackId: stack.id,
+        name: "admin_password",
+        value: "homelab-secret",
+      });
+
+      const res = await app.handle(
+        jsonReq(
+          "/api/stacks/homelab-secret-root/deploy",
+          "POST",
+          {},
+          cookie
+        )
+      );
+      expect(res.status).toBe(200);
+      expect(readFileSync(secretPath, "utf-8")).toBe("homelab-secret");
+    } finally {
+      if (previous === undefined) delete process.env.SECRET_FILE_ROOTS;
+      else process.env.SECRET_FILE_ROOTS = previous;
+      rmSync(allowedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("removes only newly created secret files when the deploy fails", async () => {
+    const TWO_SECRET_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "    secrets:",
+      "      - existing_secret",
+      "      - new_secret",
+      "secrets:",
+      "  existing_secret:",
+      "    file: ./existing.txt",
+      "  new_secret:",
+      "    file: ./new.txt",
+      "",
+    ].join("\n");
+    const { stack, composePath } = await seedStack(
+      "partial-secret-cleanup",
+      TWO_SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values([
+      { stackId: stack.id, name: "existing_secret", value: "updated" },
+      { stackId: stack.id, name: "new_secret", value: "fresh" },
+    ]);
+    const existingPath = join(composePath, "..", "existing.txt");
+    writeFileSync(existingPath, "PRE-EXISTING", "utf-8");
+    dockerStub.runComposeCommand = async () => {
+      throw new ActionFailedError("Compose up -d failed");
+    };
+
+    const res = await app.handle(
+      jsonReq(
+        "/api/stacks/partial-secret-cleanup/deploy",
+        "POST",
+        {},
+        cookie
+      )
+    );
+    expect(res.status).toBe(500);
+    expect(existsSync(existingPath)).toBe(true);
+    expect(existsSync(join(composePath, "..", "new.txt"))).toBe(false);
+  });
+
+  it("does not write secrets that no service references", async () => {
+    const UNUSED_SECRET_COMPOSE = [
+      "services:",
+      "  web:",
+      "    image: nginx:latest",
+      "secrets:",
+      "  unused_secret:",
+      "    file: ./unused.txt",
+      "",
+    ].join("\n");
+    const { stack, composePath } = await seedStack(
+      "unused-secret-skip",
+      UNUSED_SECRET_COMPOSE
+    );
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "unused_secret",
+      value: "unused",
+    });
+
+    const res = await app.handle(
+      jsonReq("/api/stacks/unused-secret-skip/deploy", "POST", {}, cookie)
+    );
+    expect(res.status).toBe(200);
+    expect(existsSync(join(composePath, "..", "unused.txt"))).toBe(false);
+  });
+
   it("wipes secrets and brings the project down when Traefik attach fails", async () => {
     const NETWORK_SECRET_COMPOSE = [
       "services:",
@@ -901,6 +1132,62 @@ describe("PUT /api/stacks/:name/compose", () => {
       )
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("rejects writing through a symlinked compose file escaping the repo", async () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), "laber-compose-link-"));
+    try {
+      const target = join(outsideDir, "target.yaml");
+      writeFileSync(
+        target,
+        "services:\n  web:\n    image: original\n",
+        "utf-8"
+      );
+      const { composePath } = await seedStack(
+        "symlinked-compose-save",
+        BASIC_COMPOSE
+      );
+      rmSync(composePath);
+      symlinkSync(target, composePath);
+
+      const ok = await app.handle(
+        jsonReq(
+          "/api/stacks/symlinked-compose-save/compose",
+          "PUT",
+          { content: BASIC_COMPOSE.replace("nginx:latest", "nginx:evil") },
+          cookie
+        )
+      );
+      expect(ok.status).toBe(400);
+      expect(readFileSync(target, "utf-8")).toContain("original");
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns 400 when compose detail is a symlink escaping the repo", async () => {
+    const outsideDir = mkdtempSync(
+      join(tmpdir(), "laber-compose-detail-")
+    );
+    try {
+      const target = join(outsideDir, "target.yaml");
+      writeFileSync(target, BASIC_COMPOSE, "utf-8");
+      const { composePath } = await seedStack(
+        "symlinked-compose-detail",
+        BASIC_COMPOSE
+      );
+      rmSync(composePath);
+      symlinkSync(target, composePath);
+
+      const res = await app.handle(
+        req("/api/stacks/symlinked-compose-detail", {
+          headers: { cookie },
+        })
+      );
+      expect(res.status).toBe(400);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 
   it("rejects compose content whose secrets envelope deploy cannot parse", async () => {

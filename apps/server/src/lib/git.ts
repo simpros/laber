@@ -8,6 +8,7 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { confineComposePath } from "./path-confinement";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
 const SIMPLE_GIT_UNSAFE_ENV =
@@ -121,14 +122,18 @@ export async function discoverStacks(
       "docker-compose.yml",
     ]) {
       const composePath = join(dirPath, candidate);
-      if (existsSync(composePath)) {
-        stacks.push({
-          name: entry.name,
-          relativePath: join(stacksPath, entry.name),
-          composeFile: candidate,
-        });
-        break;
+      if (!existsSync(composePath)) continue;
+      try {
+        confineComposePath(composePath, repoDir);
+      } catch {
+        continue;
       }
+      stacks.push({
+        name: entry.name,
+        relativePath: join(stacksPath, entry.name),
+        composeFile: candidate,
+      });
+      break;
     }
   }
 

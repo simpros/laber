@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "fs";
-import { isAbsolute, resolve, dirname } from "path";
+import { dirname, resolve } from "path";
 import * as v from "valibot";
 import { parse } from "yaml";
 import { ValidationError } from "./errors";
+import { confineComposePath, confineSecretFile } from "./path-confinement";
 
 const portLongSchema = v.object({
   target: v.union([v.string(), v.number()]),
@@ -61,7 +62,8 @@ export type SecretDefinition = {
 
 function extractSecrets(
   doc: ComposeDocument,
-  composePath: string
+  composePath: string,
+  options?: { allowedSecretRoots?: readonly string[] }
 ): SecretDefinition[] {
   const serviceMap = new Map<string, string[]>();
   for (const [svcName, svc] of Object.entries(doc.services)) {
@@ -105,11 +107,22 @@ function extractSecrets(
       }
       continue;
     }
+    let filePath: string;
+    try {
+      filePath = confineSecretFile(file, composePath, {
+        allowedRoots: options?.allowedSecretRoots,
+      });
+    } catch (e) {
+      if (e instanceof ValidationError) {
+        throw new ValidationError(
+          `Invalid compose file: secret "${name}" ${e.message}`
+        );
+      }
+      throw e;
+    }
     out.push({
       name,
-      filePath: isAbsolute(file)
-        ? file
-        : resolve(dirname(composePath), file),
+      filePath,
       services: serviceMap.get(name) ?? [],
     });
   }
@@ -118,7 +131,8 @@ function extractSecrets(
 
 export function parseComposeDocument(
   content: string,
-  composePathHint = "."
+  composePathHint = ".",
+  options?: { allowedSecretRoots?: readonly string[] }
 ): { doc: ComposeDocument; secrets: SecretDefinition[] } {
   let parsed: unknown;
   try {
@@ -156,34 +170,56 @@ export function parseComposeDocument(
       .join("; ");
     throw new ValidationError(`Invalid compose file: ${detail}`);
   }
-  const secrets = extractSecrets(result.output, composePathHint);
+  const secrets = extractSecrets(result.output, composePathHint, {
+    allowedSecretRoots: options?.allowedSecretRoots,
+  });
   return { doc: result.output, secrets };
 }
 
-export function loadComposeDocument(composePath: string): {
+export function loadComposeDocument(
+  composePath: string,
+  options?: { rootDir?: string }
+): {
   raw: string;
   doc: ComposeDocument;
   secrets: SecretDefinition[];
 } {
-  const raw = readFileSync(composePath, "utf-8");
-  const { doc, secrets } = parseComposeDocument(raw, composePath);
+  const rootDir = options?.rootDir ?? dirname(resolve(composePath));
+  const confinedPath = confineComposePath(composePath, rootDir);
+  const raw = readFileSync(confinedPath, "utf-8");
+  const { doc, secrets } = parseComposeDocument(raw, confinedPath);
   return { raw, doc, secrets };
 }
 
 export function loadCompose(
   composePath: string,
-  opts: { missing: "error"; errorPrefix?: string }
+  opts: { missing: "error"; errorPrefix?: string; rootDir?: string }
 ): { raw: string; doc: ComposeDocument; secrets: SecretDefinition[] };
 export function loadCompose(
   composePath: string,
-  opts: { missing: "empty" }
-): { raw: string; doc: ComposeDocument | null; secrets: SecretDefinition[] };
+  opts: { missing: "empty"; rootDir?: string }
+): {
+  raw: string;
+  doc: ComposeDocument | null;
+  secrets: SecretDefinition[];
+};
 export function loadCompose(
   composePath: string,
-  opts: { missing: "empty" | "error"; errorPrefix?: string }
-): { raw: string; doc: ComposeDocument | null; secrets: SecretDefinition[] } {
-  if (!existsSync(composePath)) {
-    if (opts.missing === "empty") return { raw: "", doc: null, secrets: [] };
+  opts: {
+    missing: "empty" | "error";
+    errorPrefix?: string;
+    rootDir?: string;
+  }
+): {
+  raw: string;
+  doc: ComposeDocument | null;
+  secrets: SecretDefinition[];
+} {
+  const rootDir = opts.rootDir ?? dirname(resolve(composePath));
+  const confinedPath = confineComposePath(composePath, rootDir);
+  if (!existsSync(confinedPath)) {
+    if (opts.missing === "empty")
+      return { raw: "", doc: null, secrets: [] };
     throw new ValidationError(
       opts.errorPrefix
         ? `${opts.errorPrefix}: compose file is missing`
@@ -191,7 +227,9 @@ export function loadCompose(
     );
   }
   try {
-    const { raw, doc, secrets } = loadComposeDocument(composePath);
+    const { raw, doc, secrets } = loadComposeDocument(confinedPath, {
+      rootDir,
+    });
     return { raw, doc, secrets };
   } catch (e) {
     if (e instanceof ValidationError && opts.errorPrefix) {

@@ -1,6 +1,12 @@
 import "../setup";
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  symlinkSync,
+} from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { discoverStacks } from "../../src/lib/git";
@@ -98,6 +104,25 @@ describe("discoverStacks", () => {
     const result = await discoverStacks(tempDir, "stacks");
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("valid-app");
+  });
+
+  it("skips stacks whose compose file symlink escapes the repository", async () => {
+    const stackDir = join(tempDir, "stacks", "evil");
+    mkdirSync(stackDir, { recursive: true });
+    const outsideDir = mkdtempSync(join(tmpdir(), "laber-git-outside-"));
+    try {
+      const target = join(outsideDir, "compose.yaml");
+      writeFileSync(
+        target,
+        "services:\n  web:\n    image: nginx:latest\n"
+      );
+      symlinkSync(target, join(stackDir, "docker-compose.yaml"));
+
+      const result = await discoverStacks(tempDir, "stacks");
+      expect(result).toEqual([]);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 
   it("discovers multiple stacks", async () => {

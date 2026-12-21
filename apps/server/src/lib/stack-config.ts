@@ -3,20 +3,26 @@ import { mkdirSync, writeFileSync } from "fs";
 import { db, stackEnvVars, stackSecrets } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { parseComposeDocument } from "./compose-parse";
-import { getStackAndRepo, assertStackName, withLockedStack } from "./stack-context";
+import {
+  getStackAndRepo,
+  assertStackName,
+  withLockedStack,
+} from "./stack-context";
 import type { ConfigValue } from "./config";
 import { ValidationError } from "./errors";
+import { confineComposePath } from "./path-confinement";
 import type { StackTx } from "./db-tx";
 
 export async function saveComposeContent(name: string, content: string) {
   if (!content) {
     throw new ValidationError("Compose content must not be empty");
   }
-  return withLockedStack(name, async ({ composePath }) => {
-    parseComposeDocument(content, composePath);
+  return withLockedStack(name, async ({ composePath, repoDir }) => {
+    const confinedPath = confineComposePath(composePath, repoDir);
+    parseComposeDocument(content, confinedPath);
 
-    mkdirSync(dirname(composePath), { recursive: true });
-    writeFileSync(composePath, content, "utf-8");
+    mkdirSync(dirname(confinedPath), { recursive: true });
+    writeFileSync(confinedPath, content, "utf-8");
 
     return { success: true };
   });
