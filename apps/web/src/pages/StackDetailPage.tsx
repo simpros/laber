@@ -12,6 +12,7 @@ import StackEnvEditor from "@/components/StackEnvEditor";
 import StackSecretsEditor from "@/components/StackSecretsEditor";
 import StackComposeView from "@/components/StackComposeView";
 import StackDeploymentLogs from "@/components/StackDeploymentLogs";
+import LiveStackLogs from "@/components/LiveStackLogs";
 import MutationNotice from "@/components/MutationNotice";
 import LifecycleToolbar from "@/components/LifecycleToolbar";
 import QueryStatus from "@/components/QueryStatus";
@@ -176,7 +177,14 @@ export default function StackDetailPage({
           role="tabpanel"
           aria-labelledby="stack-tab-logs"
         >
-          <StackDeploymentLogs logs={data.logs} />
+          <div className="space-y-4">
+            <LiveStackLogs
+              name={name}
+              enabled={actionMutation.isPending}
+              action={pendingAction}
+            />
+            <StackDeploymentLogs logs={data.logs} />
+          </div>
         </div>
       )}
         </div>
