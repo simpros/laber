@@ -199,6 +199,45 @@ describe("GET /api/stacks/:name", () => {
     expect(typeof data.logs[0].createdAt).toBe("string");
   });
 
+  it("detects variables referenced outside environment in stack detail", async () => {
+    const compose = [
+      "services:",
+      "  prowlarr:",
+      "    image: lscr.io/linuxserver/prowlarr:latest",
+      "    environment:",
+      "      - PUID=${PUID}",
+      "    labels:",
+      '      - "traefik.http.routers.prowlarr.rule=Host(`prowlarr.${ROOT_DOMAIN}`)"',
+      "  sabnzbd:",
+      "    image: lscr.io/linuxserver/sabnzbd:latest",
+      "    hostname: sabnzbd.${ROOT_DOMAIN}",
+      "    command:",
+      "      - sh",
+      "      - -c",
+      "      - echo $STARTUP_FLAG",
+      "",
+    ].join("\n");
+    await seedStack("doc-wide-env-vars", compose);
+
+    const res = await app.handle(
+      req("/api/stacks/doc-wide-env-vars", { headers: { cookie } })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      detectedEnvVars: string[];
+      services: Array<{ name: string; envVars: string[] }>;
+    };
+    expect(data.detectedEnvVars).toContain("PUID");
+    expect(data.detectedEnvVars).toContain("ROOT_DOMAIN");
+    expect(data.detectedEnvVars).toContain("STARTUP_FLAG");
+    const prowlarr = data.services.find((s) => s.name === "prowlarr")!;
+    expect(prowlarr.envVars).toContain("PUID");
+    expect(prowlarr.envVars).toContain("ROOT_DOMAIN");
+    const sabnzbd = data.services.find((s) => s.name === "sabnzbd")!;
+    expect(sabnzbd.envVars).toContain("ROOT_DOMAIN");
+    expect(sabnzbd.envVars).toContain("STARTUP_FLAG");
+  });
+
   it("returns 400 when the compose file is present but invalid", async () => {
     const { composePath } = await seedStack(
       "invalid-compose-detail",

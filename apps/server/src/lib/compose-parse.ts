@@ -22,7 +22,7 @@ const serviceLabelsSchema = v.union([
 
 const serviceSecretsSchema = v.array(v.string());
 
-const composeServiceSchema = v.object({
+const composeServiceSchema = v.looseObject({
   image: v.optional(v.string()),
   container_name: v.optional(v.string()),
   ports: v.optional(v.array(portEntrySchema)),
@@ -43,7 +43,7 @@ const secretEntrySchema = v.object({
   external: v.optional(v.unknown()),
 });
 
-const composeDocumentSchema = v.object({
+const composeDocumentSchema = v.looseObject({
   services: v.record(v.string(), composeServiceSchema),
   networks: v.optional(v.record(v.string(), networkEntrySchema)),
   secrets: v.optional(v.record(v.string(), secretEntrySchema)),
