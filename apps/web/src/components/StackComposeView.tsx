@@ -9,10 +9,12 @@ export function StackComposeView({
   content,
   fileName,
   stackName,
+  readOnly = false,
 }: {
   content: string;
   fileName: string;
   stackName: string;
+  readOnly?: boolean;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
     "idle"
@@ -25,6 +27,10 @@ export function StackComposeView({
     if (!editing) setDraft(content);
   }, [content, editing]);
 
+  useEffect(() => {
+    if (readOnly) setEditing(false);
+  }, [readOnly]);
+
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
   const saveMutation = useApiMutation({
@@ -33,6 +39,7 @@ export function StackComposeView({
   });
 
   function toggleEditing() {
+    if (readOnly) return;
     setCopyState("idle");
     setDraft(content);
     saveMutation.reset();
@@ -67,7 +74,13 @@ export function StackComposeView({
           <button
             type="button"
             onClick={toggleEditing}
-            className="text-text-secondary hover:text-text-primary flex items-center gap-1 text-xs"
+            disabled={readOnly}
+            title={
+              readOnly
+                ? "Fixierte Stacks können nicht bearbeitet werden."
+                : undefined
+            }
+            className="text-text-secondary hover:text-text-primary flex items-center gap-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
           >
             <StableLabel active={editing} idle="Edit" alternate="Cancel" />
           </button>
@@ -100,7 +113,7 @@ export function StackComposeView({
           </button>
         </div>
       </div>
-      {editing ? (
+      {editing && !readOnly ? (
         <div className="p-4">
           <textarea
             aria-label={`Edit ${fileName}`}

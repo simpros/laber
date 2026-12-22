@@ -448,4 +448,269 @@ describe("per-stack commit pins", () => {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
   });
+
+  it("rejects pinning to a commit where the stack does not exist", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laber-pin-missing-"));
+    try {
+      git(dir, ["init", "-b", "main"]);
+      writeCompose(dir, "pin-other", "nginx:other");
+      const before = commitAll(dir, "before stack exists");
+      writeCompose(dir, "pin-later", "nginx:later");
+      commitAll(dir, "add stack");
+
+      const { repo } = await addFixtureRepo(
+        "pin-test-repo-missing-stack",
+        dir
+      );
+      const [stack] = await db
+        .select()
+        .from(stacks)
+        .where(eq(stacks.name, "pin-later"));
+      expect(stack).toBeDefined();
+
+      const res = await setPin("pin-later", before);
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string };
+      expect(body.error).toContain("pin-later");
+      const [row] = await db
+        .select()
+        .from(stacks)
+        .where(eq(stacks.id, stack.id));
+      expect(row.pinnedCommit).toBeNull();
+      expect(row.composeFile).toBe("docker-compose.yaml");
+      expect(existsSync(getPinTreeDir(repo.id, before))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("re-resolves the compose file when pinning to an older filename and unpinning to main", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laber-pin-rename-"));
+    try {
+      git(dir, ["init", "-b", "main"]);
+      const stackDir = join(dir, "stacks", "pin-rename");
+      mkdirSync(stackDir, { recursive: true });
+      writeFileSync(
+        join(stackDir, "docker-compose.yaml"),
+        "services:\n  web:\n    image: nginx:old\n"
+      );
+      const old = commitAll(dir, "old filename");
+      rmSync(join(stackDir, "docker-compose.yaml"));
+      writeFileSync(
+        join(stackDir, "compose.yaml"),
+        "services:\n  web:\n    image: nginx:new\n"
+      );
+      commitAll(dir, "rename compose file");
+
+      const { repo } = await addFixtureRepo(
+        "pin-test-repo-rename-compose",
+        dir
+      );
+      const [initial] = await db
+        .select()
+        .from(stacks)
+        .where(eq(stacks.name, "pin-rename"));
+      expect(initial.composeFile).toBe("compose.yaml");
+
+      const pinRes = await setPin("pin-rename", old);
+      expect(pinRes.status).toBe(200);
+      const pinned = (await pinRes.json()) as {
+        pinnedCommit: string;
+        composeFile: string;
+      };
+      expect(pinned.pinnedCommit).toBe(old);
+      expect(pinned.composeFile).toBe("docker-compose.yaml");
+
+      let deployedContent = "";
+      dockerStub.runComposeCommand = async (composePathArg) => {
+        deployedContent = readFileSync(composePathArg, "utf-8");
+        return { output: "deployed\n" };
+      };
+      const deployPinned = await app.handle(
+        jsonReq("/api/stacks/pin-rename/deploy", "POST", {}, cookie)
+      );
+      expect(deployPinned.status).toBe(200);
+      expect(deployedContent).toContain("nginx:old");
+
+      const syncRes = await app.handle(
+        jsonReq(`/api/repositories/${repo.id}/sync`, "POST", {}, cookie)
+      );
+      expect(syncRes.status).toBe(200);
+      const [afterSync] = await db
+        .select()
+        .from(stacks)
+        .where(eq(stacks.name, "pin-rename"));
+      expect(afterSync.composeFile).toBe("docker-compose.yaml");
+
+      const unpinRes = await setPin("pin-rename", null);
+      expect(unpinRes.status).toBe(200);
+      const unpinned = (await unpinRes.json()) as {
+        pinnedCommit: string | null;
+        composeFile: string;
+      };
+      expect(unpinned.pinnedCommit).toBeNull();
+      expect(unpinned.composeFile).toBe("compose.yaml");
+
+      const deployUnpinned = await app.handle(
+        jsonReq("/api/stacks/pin-rename/deploy", "POST", {}, cookie)
+      );
+      expect(deployUnpinned.status).toBe(200);
+      expect(deployedContent).toContain("nginx:new");
+      expect(existsSync(getPinTreeDir(repo.id, old))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the last-deployed pin tree through re-pin and unpin until a successful redeploy or stop", async () => {
+    const fixture = initPinFixture();
+    try {
+      const { repo } = await addFixtureRepo(
+        "pin-test-repo-keep-deployed-tree",
+        fixture.dir
+      );
+      const c2Tree = getPinTreeDir(repo.id, fixture.c2);
+      const c3Tree = getPinTreeDir(repo.id, fixture.c3);
+
+      expect((await setPin("pin-monitoring", fixture.c2)).status).toBe(
+        200
+      );
+      const deployPinned = await app.handle(
+        jsonReq("/api/stacks/pin-monitoring/deploy", "POST", {}, cookie)
+      );
+      expect(deployPinned.status).toBe(200);
+      expect(existsSync(c2Tree)).toBe(true);
+
+      expect((await setPin("pin-monitoring", fixture.c3)).status).toBe(
+        200
+      );
+      expect(existsSync(c2Tree)).toBe(true);
+      expect(existsSync(c3Tree)).toBe(true);
+
+      expect((await setPin("pin-monitoring", null)).status).toBe(200);
+      expect(existsSync(c2Tree)).toBe(true);
+      expect(existsSync(c3Tree)).toBe(false);
+
+      const deployUnpinned = await app.handle(
+        jsonReq("/api/stacks/pin-monitoring/deploy", "POST", {}, cookie)
+      );
+      expect(deployUnpinned.status).toBe(200);
+      expect(existsSync(c2Tree)).toBe(false);
+
+      expect((await setPin("pin-monitoring", fixture.c2)).status).toBe(
+        200
+      );
+      expect(
+        (
+          await app.handle(
+            jsonReq(
+              "/api/stacks/pin-monitoring/deploy",
+              "POST",
+              {},
+              cookie
+            )
+          )
+        ).status
+      ).toBe(200);
+      expect((await setPin("pin-monitoring", null)).status).toBe(200);
+      expect(existsSync(c2Tree)).toBe(true);
+      const stopRes = await app.handle(
+        jsonReq("/api/stacks/pin-monitoring/stop", "POST", {}, cookie)
+      );
+      expect(stopRes.status).toBe(200);
+      expect(existsSync(c2Tree)).toBe(false);
+    } finally {
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves unreferenced pin trees that contain untracked files", async () => {
+    const fixture = initPinFixture();
+    try {
+      const { repo } = await addFixtureRepo(
+        "pin-test-repo-untracked-data",
+        fixture.dir
+      );
+      const tree = getPinTreeDir(repo.id, fixture.c2);
+      expect((await setPin("pin-monitoring", fixture.c2)).status).toBe(
+        200
+      );
+      expect(
+        (
+          await app.handle(
+            jsonReq(
+              "/api/stacks/pin-monitoring/deploy",
+              "POST",
+              {},
+              cookie
+            )
+          )
+        ).status
+      ).toBe(200);
+      const dataDir = join(tree, "stacks", "pin-monitoring", "data");
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "db"), "runtime data");
+
+      expect((await setPin("pin-monitoring", null)).status).toBe(200);
+      expect(existsSync(tree)).toBe(true);
+      expect(
+        (
+          await app.handle(
+            jsonReq(
+              "/api/stacks/pin-monitoring/deploy",
+              "POST",
+              {},
+              cookie
+            )
+          )
+        ).status
+      ).toBe(200);
+      expect(existsSync(join(dataDir, "db"))).toBe(true);
+    } finally {
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects compose edits while pinned and accepts them after unpinning", async () => {
+    const fixture = initPinFixture();
+    try {
+      const { repo } = await addFixtureRepo(
+        "pin-test-repo-compose-save",
+        fixture.dir
+      );
+      const tree = getPinTreeDir(repo.id, fixture.c2);
+      expect((await setPin("pin-monitoring", fixture.c2)).status).toBe(
+        200
+      );
+      const edited = "services:\n  web:\n    image: nginx:edited\n";
+      const rejected = await app.handle(
+        jsonReq(
+          "/api/stacks/pin-monitoring/compose",
+          "PUT",
+          { content: edited },
+          cookie
+        )
+      );
+      expect(rejected.status).toBe(409);
+      expect(
+        readFileSync(
+          join(tree, "stacks", "pin-monitoring", "docker-compose.yaml"),
+          "utf-8"
+        )
+      ).toContain("nginx:pinned");
+
+      expect((await setPin("pin-monitoring", null)).status).toBe(200);
+      const allowed = await app.handle(
+        jsonReq(
+          "/api/stacks/pin-monitoring/compose",
+          "PUT",
+          { content: edited },
+          cookie
+        )
+      );
+      expect(allowed.status).toBe(200);
+    } finally {
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
 });

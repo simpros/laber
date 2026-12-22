@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, rmSync } from "fs";
 import { join } from "path";
 import { eq } from "drizzle-orm";
-import { errorMessage } from "@laber/logging";
+import { errorMessage, getLogger } from "@laber/logging";
 import { db, repositories, stacks } from "@laber/db";
 import {
+  findComposeFileInDir,
   getPinTreeDir,
   getPinsRoot,
   getRepoDir,
@@ -16,13 +17,16 @@ import {
   fetchPinnedCommit,
   fetchRecentHistoryBestEffort,
   getCommitInfo,
+  listCommitFiles,
   listCommitsTouchingPath,
   materializeCommitTree,
   type CommitInfo,
 } from "./git";
-import { NotFoundError } from "./errors";
+import { NotFoundError, ValidationError } from "./errors";
 import { withRepoLock } from "./repo-lock";
 import { toWireStack, type StackWire } from "./wire";
+
+const logger = getLogger("server", "pins");
 
 type StackRow = typeof stacks.$inferSelect;
 type RepoRow = typeof repositories.$inferSelect;
@@ -85,26 +89,78 @@ export async function ensurePinnedTreeForStack(
   return materializeCommitTree(repoDir, sha, target);
 }
 
+function listTreeFiles(rootDir: string, relative = ""): string[] {
+  const dir = relative ? join(rootDir, relative) : rootDir;
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = relative ? join(relative, entry.name) : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...listTreeFiles(rootDir, rel));
+    } else {
+      files.push(rel);
+    }
+  }
+  return files;
+}
+
 export async function pruneUnreferencedPinTrees(
-  repoId: string
+  repoId: string,
+  onWarning?: (message: string) => void
 ): Promise<string[]> {
   const repoPinsDir = getRepoPinsDir(repoId);
   if (!existsSync(repoPinsDir)) return [];
   const rows = await db
-    .select({ pinnedCommit: stacks.pinnedCommit })
+    .select({
+      pinnedCommit: stacks.pinnedCommit,
+      deployedPinCommit: stacks.deployedPinCommit,
+    })
     .from(stacks)
     .where(eq(stacks.repositoryId, repoId));
-  const referenced = new Set(
-    rows
-      .map((row) => row.pinnedCommit?.toLowerCase() ?? null)
-      .filter((sha): sha is string => sha !== null)
-  );
+  const referenced = new Set<string>();
+  for (const row of rows) {
+    if (row.pinnedCommit) referenced.add(row.pinnedCommit.toLowerCase());
+    if (row.deployedPinCommit) {
+      referenced.add(row.deployedPinCommit.toLowerCase());
+    }
+  }
+  const repoDir = getRepoDir(repoId);
   const removed: string[] = [];
   for (const entry of readdirSync(repoPinsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
     if (referenced.has(entry.name.toLowerCase())) continue;
-    rmSync(join(repoPinsDir, entry.name), {
+    const treeDir = join(repoPinsDir, entry.name);
+    let untrackedFiles: string[];
+    try {
+      const tracked = await listCommitFiles(
+        repoDir,
+        entry.name.toLowerCase()
+      );
+      if (tracked === null) {
+        onWarning?.(
+          `Preserved pin tree ${entry.name}: commit tree could not be read`
+        );
+        continue;
+      }
+      untrackedFiles = listTreeFiles(treeDir).filter(
+        (file) => !tracked.has(file)
+      );
+    } catch (e) {
+      onWarning?.(`Preserved pin tree ${entry.name}: ${errorMessage(e)}`);
+      continue;
+    }
+    if (untrackedFiles.length > 0) {
+      const sample = untrackedFiles.slice(0, 3).join(", ");
+      const extra =
+        untrackedFiles.length > 3
+          ? ` and ${untrackedFiles.length - 3} more`
+          : "";
+      onWarning?.(
+        `Preserved pin tree ${entry.name}: contains untracked files (${sample}${extra})`
+      );
+      continue;
+    }
+    rmSync(treeDir, {
       recursive: true,
       force: true,
     });
@@ -118,9 +174,10 @@ export async function removeRepoPinTrees(repoId: string): Promise<void> {
 }
 
 export async function pruneOrphanPinTrees(): Promise<string[]> {
+  const warnings: string[] = [];
   try {
     const root = getPinsRoot();
-    if (!existsSync(root)) return [];
+    if (!existsSync(root)) return warnings;
     const repos = await db
       .select({ id: repositories.id })
       .from(repositories);
@@ -134,11 +191,16 @@ export async function pruneOrphanPinTrees(): Promise<string[]> {
         });
         continue;
       }
-      await pruneUnreferencedPinTrees(entry.name);
+      await pruneUnreferencedPinTrees(entry.name, (warning) =>
+        warnings.push(warning)
+      );
     }
-    return [];
+    return warnings;
   } catch (e) {
-    return [`Orphaned pin trees were left on disk: ${errorMessage(e)}`];
+    return [
+      ...warnings,
+      `Orphaned pin trees were left on disk: ${errorMessage(e)}`,
+    ];
   }
 }
 
@@ -181,17 +243,29 @@ export async function setStackPin(
   const pre = await findStackAndRepo(name);
   return withRepoLock(pre.repo.id, async () => {
     const { stack, repo } = await findStackAndRepo(name);
+    const repoDir = getRepoDir(repo.id);
+    const warn = (warning: string) =>
+      logger.warn("{warning}", { warning });
     if (commit === null) {
+      const composeFile = findComposeFileInDir(
+        repoDir,
+        stack.relativePath
+      );
+      // A pinned stack may outlive its path in main; keep the last known
+      // compose file so unpinning stays possible and the next sync removes it.
       db.update(stacks)
-        .set({ pinnedCommit: null, updatedAt: new Date() })
+        .set({
+          pinnedCommit: null,
+          ...(composeFile === null ? {} : { composeFile }),
+          updatedAt: new Date(),
+        })
         .where(eq(stacks.id, stack.id))
         .run();
-      await pruneUnreferencedPinTrees(repo.id);
+      await pruneUnreferencedPinTrees(repo.id, warn);
       return toWireStack(await getStackRow(stack.id));
     }
 
     const sha = assertCommitSha(commit);
-    const repoDir = getRepoDir(repo.id);
     try {
       await fetchPinnedCommit(
         repoDir,
@@ -199,24 +273,37 @@ export async function setStackPin(
         repo.branch,
         repo.sshPrivateKey ?? undefined
       );
-      await materializeCommitTree(
+      const pinRoot = await materializeCommitTree(
         repoDir,
         sha,
         getPinTreeDir(repo.id, sha)
       );
+      const composeFile = findComposeFileInDir(
+        pinRoot,
+        stack.relativePath
+      );
+      if (composeFile === null) {
+        throw new ValidationError(
+          `Cannot pin stack ${stack.name}: no compose file at ${stack.relativePath} in commit ${sha}`
+        );
+      }
       db.update(stacks)
-        .set({ pinnedCommit: sha, updatedAt: new Date() })
+        .set({
+          pinnedCommit: sha,
+          composeFile,
+          updatedAt: new Date(),
+        })
         .where(eq(stacks.id, stack.id))
         .run();
     } catch (e) {
       try {
-        await pruneUnreferencedPinTrees(repo.id);
+        await pruneUnreferencedPinTrees(repo.id, warn);
       } catch {
         // Cleanup must not mask the pin failure.
       }
       throw e;
     }
-    await pruneUnreferencedPinTrees(repo.id);
+    await pruneUnreferencedPinTrees(repo.id, warn);
     return toWireStack(await getStackRow(stack.id));
   });
 }

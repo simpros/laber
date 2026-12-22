@@ -79,8 +79,12 @@ test.describe("Stack commit pins", () => {
         .getByRole("button", { name: "Diesen Commit fixieren" })
         .click();
 
-      await expect(page.getByText("Fixiert auf")).toBeVisible();
-      await expect(page.getByText(oldSha.slice(0, 7))).toBeVisible();
+      await expect(
+        page.getByText("Fixiert auf", { exact: true })
+      ).toBeVisible();
+      await expect(
+        page.getByText(oldSha.slice(0, 7), { exact: true })
+      ).toBeVisible();
       await expect(
         page.getByText("1 Commit hinter main (Stack-Pfad)")
       ).toBeVisible();

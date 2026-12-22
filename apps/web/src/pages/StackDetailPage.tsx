@@ -194,6 +194,7 @@ export default function StackDetailPage({
           content={data.composeRaw}
           fileName={data.stack.composeFile}
           stackName={name}
+          readOnly={data.stack.pinnedCommit !== null}
         />
       </TabPanel>
       <TabPanel id="logs" active={tab === "logs"}>

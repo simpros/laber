@@ -75,13 +75,28 @@ export function getStackRootDir(
     : getRepoDir(repoId);
 }
 
+export function findComposeFileInDir(
+  rootDir: string,
+  relativePath: string
+): string | null {
+  const root = resolve(rootDir);
+  for (const candidate of COMPOSE_FILE_CANDIDATES) {
+    const composePath = resolve(root, relativePath, candidate);
+    try {
+      confineComposePath(composePath, root);
+    } catch {
+      continue;
+    }
+    if (existsSync(composePath)) return candidate;
+  }
+  return null;
+}
+
 export function isStackPresentInRoot(
   rootDir: string,
   relativePath: string
 ): boolean {
-  return COMPOSE_FILE_CANDIDATES.some((candidate) =>
-    existsSync(resolve(rootDir, relativePath, candidate))
-  );
+  return findComposeFileInDir(rootDir, relativePath) !== null;
 }
 
 // Three-state: null (or omitted) keeps, "" clears, string sets.

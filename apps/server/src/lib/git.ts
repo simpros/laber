@@ -294,6 +294,21 @@ export type CommitInfo = {
   date: string | null;
 };
 
+export async function listCommitFiles(
+  repoDir: string,
+  sha: string
+): Promise<Set<string> | null> {
+  const res = await runGit(repoDir, [
+    "ls-tree",
+    "-r",
+    "-z",
+    "--name-only",
+    sha,
+  ]);
+  if (!res.ok) return null;
+  return new Set(res.stdout.split("\0").filter((path) => path !== ""));
+}
+
 export async function getCommitInfo(
   repoDir: string,
   sha: string

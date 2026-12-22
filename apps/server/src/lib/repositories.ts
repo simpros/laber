@@ -232,7 +232,9 @@ async function applyDiscoveredRepo(opts: {
       }
     );
     try {
-      await pruneUnreferencedPinTrees(opts.repoId);
+      await pruneUnreferencedPinTrees(opts.repoId, (warning) =>
+        opts.onOutput(`Warning: ${warning}\n`)
+      );
     } catch (e) {
       opts.onOutput(
         `Warning: could not prune pin trees: ${errorMessage(e)}\n`

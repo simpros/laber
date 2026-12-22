@@ -30,6 +30,7 @@ export async function listStacks() {
         composeFile: stacks.composeFile,
         networkName: stacks.networkName,
         pinnedCommit: stacks.pinnedCommit,
+        deployedPinCommit: stacks.deployedPinCommit,
         repositoryId: stacks.repositoryId,
         createdAt: stacks.createdAt,
         updatedAt: stacks.updatedAt,

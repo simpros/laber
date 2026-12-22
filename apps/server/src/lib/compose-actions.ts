@@ -1,4 +1,4 @@
-import { getLogger } from "@laber/logging";
+import { errorMessage, getLogger } from "@laber/logging";
 import { runComposeCommand } from "./compose-cli";
 import { downProject } from "./compose-cli";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
@@ -10,6 +10,7 @@ import {
 import { CORE_PROJECT, getCoreComposePath } from "./core-identity";
 import { loadCompose } from "./compose-parse";
 import { withStackComposeSnapshot } from "./stack-secret-files";
+import { pruneUnreferencedPinTrees } from "./stack-pins";
 import {
   migrateStackSecretsForStackSafe,
   secretValuesFor,
@@ -154,16 +155,28 @@ export async function runStackOp(
       "error"
     );
   }
-  return withLockedStack(name, async ({ stack, composePath, repoDir }) =>
-    runActionWithSecretSnapshot(
+  return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
+    const result = await runActionWithSecretSnapshot(
       op,
       def,
       stack,
       composePath,
       repoDir,
       "empty"
-    )
-  );
+    );
+    if (op === "stop") {
+      try {
+        await pruneUnreferencedPinTrees(stack.repositoryId, (warning) =>
+          logger.warn("{warning}", { warning })
+        );
+      } catch (e) {
+        logger.warn("Could not prune pin trees after stop: {error}", {
+          error: errorMessage(e),
+        });
+      }
+    }
+    return result;
+  });
 }
 
 type CoreOp = "stop" | "restart";
