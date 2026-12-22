@@ -44,6 +44,8 @@ export const stacks = sqliteTable("stacks", {
     .notNull()
     .default("discovered"),
   networkName: text("network_name"),
+  pinnedCommit: text("pinned_commit"),
+  deployedPinCommit: text("deployed_pin_commit"),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),

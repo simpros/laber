@@ -1,11 +1,57 @@
 import { resolveDataDir } from "@laber/db/paths";
+import { existsSync } from "fs";
 import { resolve } from "path";
-import { confineComposePath } from "./path-confinement";
+import { confineComposePath, isWithin } from "./path-confinement";
+import { ValidationError } from "./errors";
 
 export const DATA_DIR = resolveDataDir();
 
+export const COMPOSE_FILE_CANDIDATES = [
+  "compose.yaml",
+  "compose.yml",
+  "docker-compose.yaml",
+  "docker-compose.yml",
+] as const;
+
 export function getRepoDir(repoId: string) {
   return resolve(DATA_DIR, "repos", repoId);
+}
+
+export function getPinsRoot() {
+  return resolve(DATA_DIR, "pins");
+}
+
+export function getRepoPinsDir(repoId: string) {
+  const root = getPinsRoot();
+  const dir = resolve(root, repoId);
+  if (!isWithin(root, dir)) {
+    throw new ValidationError(
+      `Invalid repository id: ${JSON.stringify(repoId)}`
+    );
+  }
+  return dir;
+}
+
+export function getPinTreeDir(repoId: string, commit: string) {
+  const repoPinsDir = getRepoPinsDir(repoId);
+  if (!/^[0-9a-f]{40}$/i.test(commit)) {
+    throw new ValidationError(
+      `Invalid commit SHA: ${JSON.stringify(commit)}`
+    );
+  }
+  return resolve(repoPinsDir, commit.toLowerCase());
+}
+
+export function getComposePathInDir(
+  rootDir: string,
+  relativePath: string,
+  composeFile: string
+) {
+  const root = resolve(rootDir);
+  return confineComposePath(
+    resolve(root, relativePath, composeFile),
+    root
+  );
 }
 
 export function getComposePath(
@@ -13,11 +59,44 @@ export function getComposePath(
   relativePath: string,
   composeFile: string
 ) {
-  const repoDir = getRepoDir(repoId);
-  return confineComposePath(
-    resolve(repoDir, relativePath, composeFile),
-    repoDir
+  return getComposePathInDir(
+    getRepoDir(repoId),
+    relativePath,
+    composeFile
   );
+}
+
+export function getStackRootDir(
+  repoId: string,
+  pinnedCommit: string | null | undefined
+) {
+  return pinnedCommit
+    ? getPinTreeDir(repoId, pinnedCommit)
+    : getRepoDir(repoId);
+}
+
+export function findComposeFileInDir(
+  rootDir: string,
+  relativePath: string
+): string | null {
+  const root = resolve(rootDir);
+  for (const candidate of COMPOSE_FILE_CANDIDATES) {
+    const composePath = resolve(root, relativePath, candidate);
+    try {
+      confineComposePath(composePath, root);
+    } catch {
+      continue;
+    }
+    if (existsSync(composePath)) return candidate;
+  }
+  return null;
+}
+
+export function isStackPresentInRoot(
+  rootDir: string,
+  relativePath: string
+): boolean {
+  return findComposeFileInDir(rootDir, relativePath) !== null;
 }
 
 // Three-state: null (or omitted) keeps, "" clears, string sets.

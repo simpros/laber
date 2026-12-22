@@ -1,13 +1,15 @@
 import { db, stackEnvVars } from "@laber/db";
 import { eq } from "drizzle-orm";
-import { getLogger } from "@laber/logging";
+import { errorMessage, getLogger } from "@laber/logging";
 import { loadCompose } from "./compose-parse";
 import type { ComposeDocument, SecretDefinition } from "./compose-parse";
 import { extractNetworkName } from "./compose-services";
 import { resolveStackInterpolationEnv } from "./compose-interpolation";
 import type { DeployOptions } from "./deploy";
 import { runLoggedDeploy } from "./deploy";
+import { getHeadSha } from "./git";
 import { type getStackAndRepo, withLockedStack } from "./stack-context";
+import { pruneUnreferencedPinTrees } from "./stack-pins";
 import { ValidationError } from "./errors";
 import { managedSecretPathsFor } from "./stack-secret-files";
 import {
@@ -94,11 +96,19 @@ export async function deployStackByName(name: string) {
   return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
     const { stackId, deploy, composeRaw, loaded, secretValues } =
       await resolveStackDeployInputsFor(stack, composePath, repoDir);
+    const deployedCommit =
+      stack.pinnedCommit ?? (await getHeadSha(repoDir));
     const result = await runLoggedDeploy({
       title: `Deploying ${name}`,
       action: "deploy",
-      identity: { kind: "stack", stackId, onSuccess: "deployed" },
+      identity: {
+        kind: "stack",
+        stackId,
+        onSuccess: "deployed",
+        deployedPinCommit: stack.pinnedCommit,
+      },
       failureMessage: `Deploying ${name} failed`,
+      commit: deployedCommit,
       deploy: { ...deploy, composeBytes: composeRaw },
     });
     await migrateStackSecretsForStackSafe(
@@ -107,6 +117,15 @@ export async function deployStackByName(name: string) {
       (message) => logger.warn("{warning}", { warning: message }),
       { composePath, loaded, secretValues }
     );
+    try {
+      await pruneUnreferencedPinTrees(stack.repositoryId, (warning) =>
+        logger.warn("{warning}", { warning })
+      );
+    } catch (e) {
+      logger.warn("Could not prune pin trees after deploy: {error}", {
+        error: errorMessage(e),
+      });
+    }
     return result;
   });
 }

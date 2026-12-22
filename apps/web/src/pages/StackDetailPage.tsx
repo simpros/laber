@@ -13,6 +13,7 @@ import StackSecretsEditor from "@/components/StackSecretsEditor";
 import StackComposeView from "@/components/StackComposeView";
 import StackDeploymentLogs from "@/components/StackDeploymentLogs";
 import LiveStackLogs from "@/components/LiveStackLogs";
+import StackPinControl from "@/components/StackPinControl";
 import MutationNotice from "@/components/MutationNotice";
 import LifecycleToolbar from "@/components/LifecycleToolbar";
 import QueryStatus from "@/components/QueryStatus";
@@ -132,6 +133,12 @@ export default function StackDetailPage({
         linkActivity
       />
 
+      <StackPinControl
+        stackName={name}
+        pin={data.pin}
+        presentInMain={data.stack.presentInMain}
+      />
+
       <div
         role="tablist"
         aria-label="Stack sections"
@@ -187,6 +194,7 @@ export default function StackDetailPage({
           content={data.composeRaw}
           fileName={data.stack.composeFile}
           stackName={name}
+          readOnly={data.stack.pinnedCommit !== null}
         />
       </TabPanel>
       <TabPanel id="logs" active={tab === "logs"}>

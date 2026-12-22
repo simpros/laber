@@ -10,14 +10,19 @@ import {
   withLockedStack,
 } from "./stack-context";
 import type { ConfigValue } from "./config";
-import { ValidationError } from "./errors";
+import { ConflictError, ValidationError } from "./errors";
 import type { StackTx } from "./db-tx";
 
 export async function saveComposeContent(name: string, content: string) {
   if (!content) {
     throw new ValidationError("Compose content must not be empty");
   }
-  return withLockedStack(name, async ({ composePath }) => {
+  return withLockedStack(name, async ({ stack, composePath }) => {
+    if (stack.pinnedCommit) {
+      throw new ConflictError(
+        `Cannot edit compose file: stack ${name} is pinned to commit ${stack.pinnedCommit}`
+      );
+    }
     parseComposeDocument(content, composePath);
 
     mkdirSync(dirname(composePath), { recursive: true });

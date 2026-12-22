@@ -238,6 +238,7 @@ export function runLoggedDeploy(options: {
   action: string;
   identity: ActionIdentity;
   failureMessage?: string;
+  commit?: string | null;
   deploy: Omit<DeployOptions, "onOutput">;
 }): Promise<{ output: string }> {
   return runLoggedAction({
@@ -246,8 +247,12 @@ export function runLoggedDeploy(options: {
     identity: options.identity,
     failureMessage: options.failureMessage,
     run: async (onOutput) => {
+      const commitLine = options.commit
+        ? `Deploying commit ${options.commit}\n`
+        : "";
+      if (commitLine) onOutput(commitLine);
       const result = await deployStack({ ...options.deploy, onOutput });
-      return { output: result.output };
+      return { output: commitLine + result.output };
     },
   });
 }

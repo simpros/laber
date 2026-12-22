@@ -2,7 +2,11 @@ import { existsSync, unlinkSync } from "fs";
 import { relative, resolve } from "path";
 import { db, stacks, stackSecrets } from "@laber/db";
 import { eq, inArray } from "drizzle-orm";
-import { getComposePath, getRepoDir } from "./config";
+import {
+  getComposePathInDir,
+  getRepoDir,
+  getStackRootDir,
+} from "./config";
 import { errorDetails, errorMessage } from "@laber/logging";
 import { loadCompose } from "./compose-parse";
 import type { ComposeDocument, SecretDefinition } from "./compose-parse";
@@ -160,11 +164,7 @@ export async function migrateStackSecretsForStack(
 ): Promise<void> {
   const composePath =
     options?.composePath ??
-    getComposePath(
-      stack.repositoryId,
-      stack.relativePath,
-      stack.composeFile
-    );
+    getComposePathInDir(repoDir, stack.relativePath, stack.composeFile);
   const loaded =
     options?.loaded ??
     loadCompose(composePath, { missing: "empty", rootDir: repoDir });
@@ -206,10 +206,18 @@ export async function migrateStackSecretsForRepo(
   const secretValuesByStack = await secretValuesForStacks(
     repoStacks.map((stack) => stack.id)
   );
-  const getTrackedFiles = createTrackedFilesLoader(repoDir);
+  const trackedLoaders = new Map<string, TrackedFilesLoader>();
   for (const stack of repoStacks) {
+    const rootDir = stack.pinnedCommit
+      ? getStackRootDir(stack.repositoryId, stack.pinnedCommit)
+      : repoDir;
+    let getTrackedFiles = trackedLoaders.get(rootDir);
+    if (!getTrackedFiles) {
+      getTrackedFiles = createTrackedFilesLoader(rootDir);
+      trackedLoaders.set(rootDir, getTrackedFiles);
+    }
     try {
-      await migrateStackSecretsForStack(stack, repoDir, onWarning, {
+      await migrateStackSecretsForStack(stack, rootDir, onWarning, {
         secretValues:
           secretValuesByStack.get(stack.id) ?? new Map<string, string>(),
         getTrackedFiles,
@@ -229,14 +237,16 @@ export async function migrateAllStackSecrets(
   );
   const trackedLoaders = new Map<string, TrackedFilesLoader>();
   for (const stack of allStacks) {
-    const repoDir = getRepoDir(stack.repositoryId);
-    let getTrackedFiles = trackedLoaders.get(repoDir);
+    const rootDir = stack.pinnedCommit
+      ? getStackRootDir(stack.repositoryId, stack.pinnedCommit)
+      : getRepoDir(stack.repositoryId);
+    let getTrackedFiles = trackedLoaders.get(rootDir);
     if (!getTrackedFiles) {
-      getTrackedFiles = createTrackedFilesLoader(repoDir);
-      trackedLoaders.set(repoDir, getTrackedFiles);
+      getTrackedFiles = createTrackedFilesLoader(rootDir);
+      trackedLoaders.set(rootDir, getTrackedFiles);
     }
     try {
-      await migrateStackSecretsForStack(stack, repoDir, onWarning, {
+      await migrateStackSecretsForStack(stack, rootDir, onWarning, {
         secretValues:
           secretValuesByStack.get(stack.id) ?? new Map<string, string>(),
         getTrackedFiles,

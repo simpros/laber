@@ -11,6 +11,7 @@ import {
   replaceStackSecrets,
   saveComposeContent,
 } from "../lib/stack-config";
+import { listStackCommits, setStackPin } from "../lib/stack-pins";
 
 const saveEnvBodySchema = v.object({
   entries: v.array(
@@ -38,6 +39,10 @@ const saveComposeBodySchema = v.object({
   ),
 });
 
+const pinBodySchema = v.object({
+  commit: v.nullable(v.string()),
+});
+
 export const stackRoutes = new Elysia()
   .get("/api/stacks", async () => {
     return listStacks();
@@ -57,6 +62,16 @@ export const stackRoutes = new Elysia()
   .post("/api/stacks/:name/pull", async ({ params }) => {
     return runStackOp(params.name, "pull");
   })
+  .get("/api/stacks/:name/commits", async ({ params }) => {
+    return listStackCommits(params.name);
+  })
+  .put(
+    "/api/stacks/:name/pin",
+    async ({ params, body }) => {
+      return setStackPin(params.name, body.commit);
+    },
+    { body: pinBodySchema }
+  )
   .put(
     "/api/stacks/:name/compose",
     async ({ params, body }) => {

@@ -21,6 +21,44 @@ export type StackDeploymentLog = NonNullable<
   ReturnType<typeof useStackDetail>["data"]
 >["logs"][number];
 
+export type StackPinInfo = NonNullable<
+  NonNullable<ReturnType<typeof useStackDetail>["data"]>["pin"]
+>;
+
+export type StackCommit = {
+  sha: string;
+  subject: string;
+  date: string | null;
+};
+
+export function useStackCommits(name: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.stack(name), "commits"],
+    queryFn: async () => {
+      const res = await api.api.stacks({ name }).commits.get();
+      return unwrap(res);
+    },
+    enabled,
+  });
+}
+
+export function stackPinSave(name: string) {
+  return {
+    mutationFn: async (commit: string | null): Promise<string> => {
+      const res = await api.api.stacks({ name }).pin.put({ commit });
+      const stack = unwrap(res);
+      return commit !== null
+        ? `Fixiert auf ${stack.pinnedCommit?.slice(0, 7) ?? commit.slice(0, 7)}.`
+        : "Fixierung gelöst.";
+    },
+    invalidate: [
+      queryKeys.stack(name),
+      queryKeys.stacks,
+      queryKeys.dashboard,
+    ],
+  };
+}
+
 export type StackAction = "deploy" | "stop" | "restart" | "pull";
 
 function stackEndpoints(name: string) {

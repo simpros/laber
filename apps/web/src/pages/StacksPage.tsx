@@ -63,6 +63,14 @@ export default function StacksPage() {
                       {stack.envVarCount.toLocaleString()} env var
                       {stack.envVarCount === 1 ? "" : "s"}
                     </span>
+                    {stack.pinnedCommit && (
+                      <span
+                        className="text-accent shrink-0 font-mono"
+                        title={`Fixiert auf ${stack.pinnedCommit}`}
+                      >
+                        {stack.pinnedCommit.slice(0, 7)} fixiert
+                      </span>
+                    )}
                     {stack.repoName && (
                       <span
                         className="ml-auto truncate"

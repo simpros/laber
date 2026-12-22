@@ -5,12 +5,15 @@ import {
   readdirSync,
   existsSync,
   rmSync,
+  mkdirSync,
+  renameSync,
 } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { tmpdir } from "os";
 import { errorMessage } from "@laber/logging";
 import { buildGitEnv } from "./compose-env";
 import { confineComposePath } from "./path-confinement";
+import { ValidationError } from "./errors";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
 
@@ -78,6 +81,313 @@ export async function pullRepo(
     const git = simpleGit(repoDir, SSH_OPTIONS);
     await git.env(gitEnv).pull();
   });
+}
+
+type GitResult = {
+  ok: boolean;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+};
+
+async function runGit(
+  repoDir: string,
+  args: string[],
+  env: Record<string, string> = {
+    ...buildGitEnv(),
+    GIT_TERMINAL_PROMPT: "0",
+  }
+): Promise<GitResult> {
+  const proc = Bun.spawn(["git", "-C", repoDir, ...args], {
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { ok: exitCode === 0, exitCode, stdout, stderr };
+}
+
+const COMMIT_SHA_PATTERN = /^[0-9a-fA-F]{40}$/;
+
+export function isValidCommitSha(value: unknown): value is string {
+  return typeof value === "string" && COMMIT_SHA_PATTERN.test(value);
+}
+
+export function assertCommitSha(value: string): string {
+  if (!isValidCommitSha(value)) {
+    throw new ValidationError(
+      `Invalid commit SHA: expected a 40-character hexadecimal commit hash`
+    );
+  }
+  return value.toLowerCase();
+}
+
+export async function hasCommit(
+  repoDir: string,
+  sha: string
+): Promise<boolean> {
+  const res = await runGit(repoDir, [
+    "rev-parse",
+    "--verify",
+    `${sha}^{commit}`,
+  ]);
+  // Compare the resolved object id so a 40-hex branch/tag name cannot stand in for a commit.
+  return res.ok && res.stdout.trim().toLowerCase() === sha.toLowerCase();
+}
+
+export async function getHeadSha(repoDir: string): Promise<string | null> {
+  const res = await runGit(repoDir, ["rev-parse", "--verify", "HEAD"]);
+  const sha = res.stdout.trim();
+  return res.ok && isValidCommitSha(sha) ? sha.toLowerCase() : null;
+}
+
+async function isShallowRepository(repoDir: string): Promise<boolean> {
+  const res = await runGit(repoDir, [
+    "rev-parse",
+    "--is-shallow-repository",
+  ]);
+  return res.ok && res.stdout.trim() === "true";
+}
+
+async function isAncestorOfHead(
+  repoDir: string,
+  sha: string
+): Promise<boolean> {
+  const res = await runGit(repoDir, [
+    "merge-base",
+    "--is-ancestor",
+    sha,
+    "HEAD",
+  ]);
+  return res.ok;
+}
+
+async function deepenUntilAncestor(
+  repoDir: string,
+  sha: string,
+  branch: string,
+  env: Record<string, string>
+): Promise<void> {
+  if (!(await isShallowRepository(repoDir))) return;
+  if (await isAncestorOfHead(repoDir, sha)) return;
+  for (const depth of [32, 128, 512, 2048, 8192]) {
+    await runGit(
+      repoDir,
+      ["fetch", `--deepen=${depth}`, "origin", branch],
+      env
+    );
+    if (await isAncestorOfHead(repoDir, sha)) return;
+    if (!(await isShallowRepository(repoDir))) return;
+  }
+  await runGit(repoDir, ["fetch", "--unshallow", "origin", branch], env);
+}
+
+export async function fetchPinnedCommit(
+  repoDir: string,
+  inputSha: string,
+  branch: string,
+  sshKey?: string
+): Promise<string> {
+  const sha = assertCommitSha(inputSha);
+  const present = await hasCommit(repoDir, sha);
+  const connected =
+    present &&
+    (!(await isShallowRepository(repoDir)) ||
+      (await isAncestorOfHead(repoDir, sha)));
+  if (!present || !connected) {
+    await withSshKey(sshKey, async (gitEnv) => {
+      const env = { ...gitEnv, GIT_TERMINAL_PROMPT: "0" };
+      if (!(await hasCommit(repoDir, sha))) {
+        // Servers that allow fetching an arbitrary object answer this directly.
+        await runGit(
+          repoDir,
+          ["fetch", "--depth", "1", "origin", sha],
+          env
+        );
+        if (!(await hasCommit(repoDir, sha))) {
+          await runGit(
+            repoDir,
+            ["fetch", "--depth", "1", "origin", branch],
+            env
+          );
+          for (const depth of [64, 256, 1024, 4096, 16384]) {
+            if (await hasCommit(repoDir, sha)) break;
+            await runGit(
+              repoDir,
+              ["fetch", `--deepen=${depth}`, "origin", branch],
+              env
+            );
+          }
+          if (!(await hasCommit(repoDir, sha))) {
+            await runGit(
+              repoDir,
+              ["fetch", "--unshallow", "origin", branch],
+              env
+            );
+          }
+        }
+      }
+      if (await hasCommit(repoDir, sha)) {
+        await deepenUntilAncestor(repoDir, sha, branch, env);
+      }
+    });
+  }
+  if (!(await hasCommit(repoDir, sha))) {
+    throw new ValidationError(
+      `Commit ${sha} could not be fetched from the repository (unknown commit or fetch failed)`
+    );
+  }
+  return sha;
+}
+
+export async function materializeCommitTree(
+  repoDir: string,
+  sha: string,
+  targetDir: string
+): Promise<string> {
+  if (existsSync(targetDir)) return targetDir;
+  const parent = dirname(targetDir);
+  mkdirSync(parent, { recursive: true });
+  const stagingRoot = mkdtempSync(join(parent, ".stage-"));
+  const treeDir = join(stagingRoot, "tree");
+  mkdirSync(treeDir);
+  const env: Record<string, string> = {
+    ...buildGitEnv(),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_INDEX_FILE: join(stagingRoot, "index"),
+  };
+  try {
+    const read = await runGit(repoDir, ["read-tree", sha], env);
+    if (!read.ok) {
+      throw new ValidationError(
+        `Could not read commit ${sha} tree: ${read.stderr.trim() || read.stdout.trim()}`
+      );
+    }
+    const checkout = await runGit(
+      repoDir,
+      ["checkout-index", "--all", `--prefix=${treeDir}/`],
+      env
+    );
+    if (!checkout.ok) {
+      throw new ValidationError(
+        `Could not materialize commit ${sha}: ${checkout.stderr.trim() || checkout.stdout.trim()}`
+      );
+    }
+    try {
+      renameSync(treeDir, targetDir);
+    } catch (e) {
+      if (!existsSync(targetDir)) throw e;
+    }
+    return targetDir;
+  } finally {
+    rmSync(stagingRoot, { recursive: true, force: true });
+  }
+}
+
+export type CommitInfo = {
+  sha: string;
+  subject: string;
+  date: string | null;
+};
+
+export async function listCommitFiles(
+  repoDir: string,
+  sha: string
+): Promise<Set<string> | null> {
+  const res = await runGit(repoDir, [
+    "ls-tree",
+    "-r",
+    "-z",
+    "--name-only",
+    sha,
+  ]);
+  if (!res.ok) return null;
+  return new Set(res.stdout.split("\0").filter((path) => path !== ""));
+}
+
+export async function getCommitInfo(
+  repoDir: string,
+  sha: string
+): Promise<CommitInfo | null> {
+  const res = await runGit(repoDir, [
+    "show",
+    "-s",
+    "--format=%H%x00%aI%x00%s",
+    sha,
+  ]);
+  if (!res.ok) return null;
+  const [full, date, subject] = res.stdout.replace(/\n$/, "").split("\0");
+  if (!full) return null;
+  return {
+    sha: full,
+    subject: subject ?? "",
+    date: date ?? null,
+  };
+}
+
+export async function countCommitsTouchingPath(
+  repoDir: string,
+  fromSha: string,
+  relativePath: string
+): Promise<number | null> {
+  const res = await runGit(repoDir, [
+    "rev-list",
+    "--count",
+    `${fromSha}..HEAD`,
+    "--",
+    relativePath,
+  ]);
+  if (!res.ok) return null;
+  const parsed = Number.parseInt(res.stdout.trim(), 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export async function listCommitsTouchingPath(
+  repoDir: string,
+  relativePath: string,
+  limit = 20
+): Promise<CommitInfo[]> {
+  const res = await runGit(repoDir, [
+    "log",
+    `-n`,
+    String(limit),
+    "--format=%H%x00%aI%x00%s",
+    "HEAD",
+    "--",
+    relativePath,
+  ]);
+  if (!res.ok) return [];
+  return res.stdout
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => {
+      const [sha, date, subject] = line.split("\0");
+      return { sha, date: date ?? null, subject: subject ?? "" };
+    })
+    .filter((commit) => isValidCommitSha(commit.sha));
+}
+
+export async function fetchRecentHistoryBestEffort(
+  repoDir: string,
+  branch: string,
+  sshKey?: string,
+  depth = 30
+): Promise<void> {
+  try {
+    await withSshKey(sshKey, async (gitEnv) => {
+      await runGit(
+        repoDir,
+        ["fetch", `--deepen=${depth}`, "origin", branch],
+        { ...gitEnv, GIT_TERMINAL_PROMPT: "0" }
+      );
+    });
+  } catch {
+    // A picker still lists whatever history the shallow clone already has.
+  }
 }
 
 export async function discoverStacks(

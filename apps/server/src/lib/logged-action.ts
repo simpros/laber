@@ -6,7 +6,13 @@ import type { Activity } from "./activity";
 import { ActionFailedError } from "./errors";
 
 export type ActionIdentity =
-  | { kind: "stack"; stackId: string; onSuccess: "deployed" | "stopped" }
+  | {
+      kind: "stack";
+      stackId: string;
+      onSuccess: "deployed";
+      deployedPinCommit: string | null;
+    }
+  | { kind: "stack"; stackId: string; onSuccess: "stopped" }
   | { kind: "stack-log"; stackId: string }
   | { kind: "core" };
 
@@ -42,10 +48,17 @@ async function recordActionOutcome(options: {
           ? options.identity.onSuccess
           : "error";
         const stackId = options.identity.stackId;
-        tx.update(stacks)
-          .set({ status: next, updatedAt: new Date() })
-          .where(eq(stacks.id, stackId))
-          .run();
+        const updates: Partial<typeof stacks.$inferInsert> = {
+          status: next,
+          updatedAt: new Date(),
+        };
+        if (options.result.success) {
+          updates.deployedPinCommit =
+            options.identity.onSuccess === "deployed"
+              ? options.identity.deployedPinCommit
+              : null;
+        }
+        tx.update(stacks).set(updates).where(eq(stacks.id, stackId)).run();
       }
     });
   } catch (persistError) {

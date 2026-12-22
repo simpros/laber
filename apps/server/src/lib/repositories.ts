@@ -14,7 +14,11 @@ import {
   type ReconcileCounts,
 } from "./stack-reconcile";
 import type { StackTx } from "./db-tx";
-import { getRepoDir, getComposePath } from "./config";
+import {
+  getRepoDir,
+  getComposePathInDir,
+  getStackRootDir,
+} from "./config";
 import { loadCompose } from "./compose-parse";
 import { errorMessage } from "@laber/logging";
 import { downProject } from "./compose-cli";
@@ -29,6 +33,11 @@ import {
   withStackComposeSnapshot,
 } from "./stack-secret-files";
 import { migrateStackSecretsForRepo } from "./stack-secret-migration";
+import {
+  ensurePinnedTreeForStack,
+  pruneUnreferencedPinTrees,
+  removeRepoPinTrees,
+} from "./stack-pins";
 
 export type AddRepositoryInput = {
   name: string;
@@ -139,10 +148,16 @@ export async function pruneOrphanStackSecrets(): Promise<string[]> {
   }
 }
 
+type PinRemote = Pick<
+  typeof repositories.$inferSelect,
+  "id" | "branch" | "sshPrivateKey"
+>;
+
 async function applyDiscoveredRepo(opts: {
   repoId: string;
   repoDir: string;
   stacksPath: string;
+  remote: PinRemote;
   onOutput: (chunk: string) => void;
   expectRepo: boolean;
   clearanceFor?: (
@@ -157,16 +172,43 @@ async function applyDiscoveredRepo(opts: {
   return withRepoLock(opts.repoId, async () => {
     // Re-check under lock: a concurrent delete may have committed between lookup and lock.
     if (opts.expectRepo) await getRepoRowOrThrow(opts.repoId);
-    const discovered = await discoverStacks(
+    const mainDiscovered = await discoverStacks(
       opts.repoDir,
       opts.stacksPath,
       opts.onOutput
     );
-    const paths = new Set(discovered.map((s) => s.relativePath));
     const existing = await db
       .select()
       .from(stacks)
       .where(eq(stacks.repositoryId, opts.repoId));
+    const effectiveByPath = new Map(
+      mainDiscovered.map((stack) => [stack.relativePath, stack])
+    );
+    const pinnedTrees = new Map<string, DiscoveredStack[]>();
+    for (const stack of existing) {
+      if (!stack.pinnedCommit) continue;
+      const pinRoot = await ensurePinnedTreeForStack(opts.remote, stack, {
+        fetch: true,
+      });
+      let pinnedDiscovered = pinnedTrees.get(pinRoot);
+      if (!pinnedDiscovered) {
+        pinnedDiscovered = await discoverStacks(pinRoot, opts.stacksPath);
+        pinnedTrees.set(pinRoot, pinnedDiscovered);
+      }
+      const pinnedEntry = pinnedDiscovered.find(
+        (entry) => entry.relativePath === stack.relativePath
+      );
+      effectiveByPath.set(
+        stack.relativePath,
+        pinnedEntry ?? {
+          name: stack.name,
+          relativePath: stack.relativePath,
+          composeFile: stack.composeFile,
+        }
+      );
+    }
+    const discovered = [...effectiveByPath.values()];
+    const paths = new Set(discovered.map((s) => s.relativePath));
     const clearance = await opts.clearanceFor?.(
       existing.filter((stack) => !paths.has(stack.relativePath))
     );
@@ -179,7 +221,7 @@ async function applyDiscoveredRepo(opts: {
         clearance,
         opts.onOutput
       );
-      return { summary, reconciled, total: discovered.length };
+      return { summary, reconciled, total: mainDiscovered.length };
     });
     removeStackSecretsDirs(
       applied.reconciled.removedStackIds,
@@ -189,6 +231,15 @@ async function applyDiscoveredRepo(opts: {
         );
       }
     );
+    try {
+      await pruneUnreferencedPinTrees(opts.repoId, (warning) =>
+        opts.onOutput(`Warning: ${warning}\n`)
+      );
+    } catch (e) {
+      opts.onOutput(
+        `Warning: could not prune pin trees: ${errorMessage(e)}\n`
+      );
+    }
     try {
       await migrateStackSecretsForRepo(
         opts.repoId,
@@ -247,6 +298,11 @@ export async function cloneAndRegisterRepo(input: AddRepositoryInput) {
           repoId,
           repoDir,
           stacksPath: input.stacksPath,
+          remote: {
+            id: repoId,
+            branch: input.branch,
+            sshPrivateKey: input.sshPrivateKey,
+          },
           onOutput,
           expectRepo: false,
           commitRepoRow: (tx) => {
@@ -296,6 +352,7 @@ export async function syncRepository(id: string) {
         repoId: repo.id,
         repoDir,
         stacksPath: repo.stacksPath,
+        remote: repo,
         onOutput,
         expectRepo: true,
         clearanceFor: (disappearing) =>
@@ -346,14 +403,24 @@ export async function deleteRepository(id: string) {
         for (const stack of repoStacks) {
           onOutput(`Bringing down ${stack.name}...\n`);
           try {
-            const composePath = getComposePath(
-              stack.repositoryId,
+            const stackRoot = stack.pinnedCommit
+              ? await ensurePinnedTreeForStack(
+                  {
+                    id: repo.id,
+                    branch: repo.branch,
+                    sshPrivateKey: repo.sshPrivateKey,
+                  },
+                  stack
+                )
+              : getStackRootDir(repo.id, null);
+            const composePath = getComposePathInDir(
+              stackRoot,
               stack.relativePath,
               stack.composeFile
             );
             const loaded = loadCompose(composePath, {
               missing: "empty",
-              rootDir: repoDir,
+              rootDir: stackRoot,
             });
             await withStackComposeSnapshot(
               stack.id,
@@ -392,6 +459,11 @@ export async function deleteRepository(id: string) {
           warnings.push(
             `Repository files were left on disk: ${errorMessage(e)}`
           );
+        }
+        try {
+          await removeRepoPinTrees(id);
+        } catch (e) {
+          warnings.push(`Pin trees were left on disk: ${errorMessage(e)}`);
         }
 
         const output =

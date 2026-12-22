@@ -1,0 +1,1 @@
+ALTER TABLE `stacks` ADD `deployed_pin_commit` text;
