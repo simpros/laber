@@ -67,29 +67,29 @@ export const stackRoutes = new Elysia()
   })
   .put(
     "/api/stacks/:name/pin",
+    { body: pinBodySchema },
     async ({ params, body }) => {
       return setStackPin(params.name, body.commit);
-    },
-    { body: pinBodySchema }
+    }
   )
   .put(
     "/api/stacks/:name/compose",
+    { body: saveComposeBodySchema },
     async ({ params, body }) => {
       return saveComposeContent(params.name, body.content);
-    },
-    { body: saveComposeBodySchema }
+    }
   )
   .put(
     "/api/stacks/:name/env",
+    { body: saveEnvBodySchema },
     async ({ params, body }) => {
       return replaceStackEnv(params.name, body.entries);
-    },
-    { body: saveEnvBodySchema }
+    }
   )
   .put(
     "/api/stacks/:name/secrets",
+    { body: saveSecretsBodySchema },
     async ({ params, body }) => {
       return replaceStackSecrets(params.name, body.entries);
-    },
-    { body: saveSecretsBodySchema }
+    }
   );

@@ -1,4 +1,11 @@
-import { Elysia } from "elysia";
+import {
+  Elysia,
+  NotFound as ElysiaNotFound,
+  ParseError as ElysiaParseError,
+  ValidationError as ElysiaValidationError,
+  status,
+} from "elysia";
+import { autoHead } from "elysia/auto-head";
 import { auth } from "@laber/auth";
 import { DomainError, type DomainErrorKind } from "./lib/errors";
 import { getSessionUser } from "./lib/auth";
@@ -11,26 +18,17 @@ import { repositoryRoutes } from "./routes/repositories";
 import { activityRoutes } from "./routes/activity";
 import { logRoutes } from "./routes/logs";
 
-async function requireOwner({
-  request,
-  set,
-}: {
-  request: Request;
-  set: { status?: number | string };
-}) {
+async function requireOwner({ request }: { request: Request }) {
   if (request.method === "OPTIONS") return;
   // Single-operator model: any authenticated session is the owner.
   const user = await getSessionUser(request);
-  if (!user) {
-    set.status = 401;
-    return { error: "Unauthorized" };
-  }
+  if (!user) return status(401, { error: "Unauthorized" });
 }
 
 export function createApp() {
   const app = new Elysia()
     .use(healthRoutes)
-    .onError(({ code, error, set }) => {
+    .onError("global", ({ error, set }): unknown => {
       if (error instanceof DomainError) {
         const statusByKind: Record<DomainErrorKind, number> = {
           not_found: 404,
@@ -41,9 +39,18 @@ export function createApp() {
         set.status = statusByKind[error.kind];
         return { error: error.message };
       }
-      if (code === "VALIDATION") {
+      if (
+        error instanceof ElysiaValidationError ||
+        error instanceof ElysiaParseError
+      ) {
         set.status = 400;
         return { error: "Invalid request" };
+      }
+      if (error instanceof ElysiaNotFound) {
+        return new Response("NOT_FOUND", {
+          status: 404,
+          headers: { "content-type": "text/plain;charset=utf-8" },
+        });
       }
     })
     .all("/api/auth/*", ({ request }) => auth.handler(request))
@@ -56,7 +63,8 @@ export function createApp() {
         .use(repositoryRoutes)
         .use(activityRoutes)
         .use(logRoutes)
-    );
+    )
+    .use(autoHead());
 
   return app;
 }

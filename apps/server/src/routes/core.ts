@@ -19,10 +19,10 @@ export const coreRoutes = new Elysia()
   })
   .put(
     "/api/core/config",
+    { body: saveCoreConfigSchema },
     async ({ body }) => {
       return saveCoreConfig(body);
-    },
-    { body: saveCoreConfigSchema }
+    }
   )
   .post("/api/core/deploy", async () => {
     return deployCore();

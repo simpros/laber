@@ -1,6 +1,7 @@
 import { runMigrations } from "@laber/db";
 import { errorDetails, getLogger } from "@laber/logging";
 import { app } from "./app";
+import { listen } from "./listen";
 import { migrateAllStackSecrets } from "./lib/stack-secret-migration";
 import { pruneOrphanStackSecrets } from "./lib/repositories";
 import { pruneOrphanPinTrees } from "./lib/stack-pins";
@@ -18,7 +19,7 @@ try {
 
 const port = Number(process.env.PORT ?? 3001);
 
-app.listen(port);
+listen(app, port);
 
 logger.info(`laber API listening on http://localhost:${port}`);
 
