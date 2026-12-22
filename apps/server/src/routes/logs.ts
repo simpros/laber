@@ -10,6 +10,7 @@ const logsQuerySchema = v.object({
 
 export const logRoutes = new Elysia().get(
   "/api/stacks/:name/logs",
+  { query: logsQuerySchema },
   async ({ params, query }) => {
     const tail = parseInt(query.tail ?? "100", 10);
     if (query.follow !== "true") {
@@ -39,6 +40,5 @@ export const logRoutes = new Elysia().get(
         reader.releaseLock();
       }
     });
-  },
-  { query: logsQuerySchema }
+  }
 );

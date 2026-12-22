@@ -12,7 +12,7 @@
     "test": "bun test --timeout 60000"
   },
   "dependencies": {
-    "@elysiajs/eden": "^1.4.0",
+    "@elysia/eden": "2.0.0-rc.2",
     "@laber/server": "workspace:*"
   },
   "devDependencies": {

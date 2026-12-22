@@ -25,6 +25,7 @@ export const repositoryRoutes = new Elysia()
   })
   .post(
     "/api/repositories",
+    { body: addRepositoryBodySchema },
     async ({ body, set }) => {
       const result = await cloneAndRegisterRepo({
         name: body.name,
@@ -36,8 +37,7 @@ export const repositoryRoutes = new Elysia()
 
       set.status = 201;
       return result;
-    },
-    { body: addRepositoryBodySchema }
+    }
   )
   .post("/api/repositories/:id/sync", async ({ params }) => {
     return syncRepository(params.id);

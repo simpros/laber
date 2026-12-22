@@ -1,7 +1,7 @@
-import { treaty, type Treaty } from "@elysiajs/eden";
+import { treaty, type Treaty } from "@elysia/eden";
 import type { App } from "@laber/server/api-type";
 
-export type ApiClient = Treaty.Create<App>;
+export type ApiClient = Treaty.Instance<App>;
 
 export type {
   Activity,
