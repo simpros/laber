@@ -1,8 +1,11 @@
 import {
   Elysia,
+  NotFound as ElysiaNotFound,
+  ParseError as ElysiaParseError,
   ValidationError as ElysiaValidationError,
   status,
 } from "elysia";
+import { autoHead } from "elysia/auto-head";
 import { auth } from "@laber/auth";
 import { DomainError, type DomainErrorKind } from "./lib/errors";
 import { getSessionUser } from "./lib/auth";
@@ -36,9 +39,18 @@ export function createApp() {
         set.status = statusByKind[error.kind];
         return { error: error.message };
       }
-      if (error instanceof ElysiaValidationError) {
+      if (
+        error instanceof ElysiaValidationError ||
+        error instanceof ElysiaParseError
+      ) {
         set.status = 400;
         return { error: "Invalid request" };
+      }
+      if (error instanceof ElysiaNotFound) {
+        return new Response("NOT_FOUND", {
+          status: 404,
+          headers: { "content-type": "text/plain;charset=utf-8" },
+        });
       }
     })
     .all("/api/auth/*", ({ request }) => auth.handler(request))
@@ -51,7 +63,8 @@ export function createApp() {
         .use(repositoryRoutes)
         .use(activityRoutes)
         .use(logRoutes)
-    );
+    )
+    .use(autoHead());
 
   return app;
 }
