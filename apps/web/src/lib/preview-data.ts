@@ -42,6 +42,8 @@ export function previewFetcher(mode: string | null) {
       relativePath: `${repo.stacksPath}/${name}`,
       composeFile: "docker-compose.yaml",
       networkName: null,
+      pinnedCommit: null,
+      presentInMain: true,
       status: statuses[i % statuses.length],
     };
     return {
@@ -88,20 +90,24 @@ export function previewFetcher(mode: string | null) {
         recentLogs: logs,
       });
     }
+    if (path.startsWith("/api/stacks/") && path.endsWith("/commits")) {
+      return Response.json({ commits: [] });
+    }
     if (!path.startsWith("/api/stacks/")) return fetch(request);
-    const stack = stacks.find(
+    const target = stacks.find(
       (s) => `/api/stacks/${s.name}` === decodeURI(path)
     );
-    if (!stack)
+    if (!target)
       return Response.json({ error: "Stack not found" }, { status: 404 });
     return Response.json({
-      stack,
+      stack: target,
+      pin: null,
       detectedEnvVars: [key, "NOTIFICATION_SERVICE_ADMINISTRATOR_EMAIL"],
       envVars: [
         {
           ...timestamps,
           id: "redirect",
-          stackId: stack.id,
+          stackId: target.id,
           key,
           value:
             "https://auth.example.org/realms/northwind/notifications/callback\nhttps://backup.example.org/callback",
@@ -117,15 +123,15 @@ export function previewFetcher(mode: string | null) {
           hasValue: true,
         },
       ],
-      logs: logs.filter((log) => log.stackId === stack.id),
+      logs: logs.filter((log) => log.stackId === target.id),
       services: [{ name: service, image, ports: [], envVars: [key] }],
       containers:
-        stack.status === "deployed"
+        target.status === "deployed"
           ? [
               {
                 name: service,
                 image,
-                id: stack.id,
+                id: target.id,
                 state: "running",
                 status: "Up 3 weeks (healthy)",
                 createdAt,

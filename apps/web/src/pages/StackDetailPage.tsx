@@ -13,6 +13,7 @@ import StackSecretsEditor from "@/components/StackSecretsEditor";
 import StackComposeView from "@/components/StackComposeView";
 import StackDeploymentLogs from "@/components/StackDeploymentLogs";
 import LiveStackLogs from "@/components/LiveStackLogs";
+import StackPinControl from "@/components/StackPinControl";
 import MutationNotice from "@/components/MutationNotice";
 import LifecycleToolbar from "@/components/LifecycleToolbar";
 import QueryStatus from "@/components/QueryStatus";
@@ -130,6 +131,12 @@ export default function StackDetailPage({
         pendingLabel="Updating stack..."
         errorFallback="Action failed"
         linkActivity
+      />
+
+      <StackPinControl
+        stackName={name}
+        pin={data.pin}
+        presentInMain={data.stack.presentInMain}
       />
 
       <div

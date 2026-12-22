@@ -3,6 +3,7 @@ import { errorDetails, getLogger } from "@laber/logging";
 import { app } from "./app";
 import { migrateAllStackSecrets } from "./lib/stack-secret-migration";
 import { pruneOrphanStackSecrets } from "./lib/repositories";
+import { pruneOrphanPinTrees } from "./lib/stack-pins";
 
 const logger = getLogger("server");
 
@@ -28,6 +29,15 @@ void (async () => {
     }
   } catch (err) {
     logger.error("Failed to sweep orphaned stack secrets: {error}", {
+      error: errorDetails(err),
+    });
+  }
+  try {
+    for (const warning of await pruneOrphanPinTrees()) {
+      logger.warn("{warning}", { warning });
+    }
+  } catch (err) {
+    logger.error("Failed to sweep orphaned pin trees: {error}", {
       error: errorDetails(err),
     });
   }

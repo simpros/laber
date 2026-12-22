@@ -7,6 +7,7 @@ import type {
   stacks,
   stackEnvVars,
 } from "@laber/db";
+import { getRepoDir, isStackPresentInRoot } from "./config";
 
 type RepositoryRow = typeof repositories.$inferSelect;
 type StackRow = typeof stacks.$inferSelect;
@@ -32,6 +33,8 @@ export type StackWire = {
   composeFile: string;
   status: StackRow["status"];
   networkName: string | null;
+  pinnedCommit: string | null;
+  presentInMain: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -60,6 +63,14 @@ export const toWireStack = (row: StackRow): StackWire => ({
   composeFile: row.composeFile,
   status: row.status,
   networkName: row.networkName,
+  pinnedCommit: row.pinnedCommit,
+  presentInMain:
+    row.pinnedCommit === null
+      ? true
+      : isStackPresentInRoot(
+          getRepoDir(row.repositoryId),
+          row.relativePath
+        ),
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });

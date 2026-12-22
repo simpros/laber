@@ -12,6 +12,7 @@ import { listContainersSoft } from "./docker-engine";
 import { loadCompose } from "./compose-parse";
 import { extractServices, envVarNamesIn } from "./compose-services";
 import { getStackAndRepo } from "./stack-context";
+import { getPinInfo } from "./stack-pins";
 import {
   interpolateComposeString,
   resolveStackInterpolationEnv,
@@ -28,6 +29,7 @@ export async function listStacks() {
         relativePath: stacks.relativePath,
         composeFile: stacks.composeFile,
         networkName: stacks.networkName,
+        pinnedCommit: stacks.pinnedCommit,
         repositoryId: stacks.repositoryId,
         createdAt: stacks.createdAt,
         updatedAt: stacks.updatedAt,
@@ -88,7 +90,9 @@ function resolveRouteHost(
 }
 
 export async function getStackDetail(name: string) {
-  const { stack, composePath, repoDir } = await getStackAndRepo(name);
+  const { stack, repo, composePath, repoDir } =
+    await getStackAndRepo(name);
+  const pin = await getPinInfo(stack, repo);
 
   const [envVars, secrets, logs, containers] = await Promise.all([
     db
@@ -137,6 +141,7 @@ export async function getStackDetail(name: string) {
 
   return {
     stack: toWireStack(stack),
+    pin,
     envVars: envVars.map((ev) =>
       toWireEnvVar(ev, { maskValue: ev.isSecret })
     ),

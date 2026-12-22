@@ -1,8 +1,9 @@
 import { db, stacks, repositories } from "@laber/db";
 import { eq } from "drizzle-orm";
-import { getComposePath, getRepoDir } from "./config";
+import { getComposePathInDir, getRepoDir } from "./config";
 import { NotFoundError, ValidationError } from "./errors";
 import { withRepoLock } from "./repo-lock";
+import { ensurePinnedTreeForStack } from "./stack-pins";
 
 export async function getStackAndRepo(stackName: string) {
   const [stack] = await db
@@ -21,9 +22,11 @@ export async function getStackAndRepo(stackName: string) {
 
   if (!repo) throw new NotFoundError("Repository not found");
 
-  const repoDir = getRepoDir(repo.id);
-  const composePath = getComposePath(
-    repo.id,
+  const repoDir = stack.pinnedCommit
+    ? await ensurePinnedTreeForStack(repo, stack)
+    : getRepoDir(repo.id);
+  const composePath = getComposePathInDir(
+    repoDir,
     stack.relativePath,
     stack.composeFile
   );
