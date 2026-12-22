@@ -1,4 +1,5 @@
 import { createApiClient, type ApiClient } from "@laber/api-client";
+import { previewFetcher } from "./preview-data";
 import { isRecord } from "./utils";
 
 let cached: ApiClient | null = null;
@@ -11,7 +12,12 @@ export function getApiClient(baseUrl?: string): ApiClient {
     // Empty base breaks Eden URL joining, so use an absolute origin.
     const origin =
       typeof window !== "undefined" ? window.location.origin : "";
-    cached = createApiClient(origin);
+    if (import.meta.env.DEV && origin) {
+      const mode = new URLSearchParams(window.location.search).get("data");
+      cached = createApiClient(origin, { fetcher: previewFetcher(mode) });
+    } else {
+      cached = createApiClient(origin);
+    }
   }
   return cached;
 }

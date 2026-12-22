@@ -10,6 +10,7 @@ import {
 import { useApiMutation } from "@/lib/queries/actions";
 import MutationNotice from "@/components/MutationNotice";
 import QueryStatus from "@/components/QueryStatus";
+import StableLabel from "@/components/StableLabel";
 
 export default function RepositoryPage() {
   const query = useRepositories();
@@ -59,9 +60,9 @@ export default function RepositoryPage() {
     <QueryStatus query={query} failedMessage="Failed to load repositories">
       {(data) => (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Repository</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Repository</h1>
           <p className="text-text-secondary mt-1 text-sm">
             Link your homelab git repository to discover stacks
           </p>
@@ -76,10 +77,12 @@ export default function RepositoryPage() {
       {/* One notice per action so a stale failure can't hide behind a sibling's success. */}
       <MutationNotice
         mutation={addMutation}
+        pendingLabel="Discovering stacks..."
         errorFallback="Failed to add repository"
       />
       <MutationNotice
         mutation={syncMutation}
+        pendingLabel="Syncing repository..."
         errorFallback="Failed to sync repository"
       />
       <MutationNotice
@@ -88,7 +91,7 @@ export default function RepositoryPage() {
       />
 
       {(showAddForm || data.repositories.length === 0) && (
-        <form onSubmit={handleAddSubmit}>
+        <form onSubmit={handleAddSubmit} autoCapitalize="none" autoCorrect="off" spellCheck={false}>
           <Card className="p-5">
             <h2 className="mb-4 text-sm font-medium">Add Repository</h2>
             <div className="space-y-3">
@@ -181,15 +184,13 @@ export default function RepositoryPage() {
                 />
               </div>
             </div>
-            <div className="mt-4 flex gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <Button
                 variant="primary"
                 type="submit"
                 disabled={addMutation.isPending}
               >
-                {addMutation.isPending
-                  ? "Adding..."
-                  : "Add & Discover Stacks"}
+                <StableLabel active={addMutation.isPending} idle="Add & Discover Stacks" alternate="Adding..." />
               </Button>
               {data.repositories.length > 0 && (
                 <Button
@@ -205,10 +206,12 @@ export default function RepositoryPage() {
         </form>
       )}
 
-      {data.repositories.map((repo) => (
-        <Card key={repo.id}>
-          <div className="flex items-center justify-between px-5 py-4">
-            <div>
+      {data.repositories.map((repo) => {
+        const count = data.stacks.filter((s) => s.repositoryId === repo.id).length;
+        return (
+        <Card key={repo.id} className="wrap-anywhere">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <div className="flex-[1_1_18rem]">
               <h3 className="font-mono text-sm font-semibold">
                 {repo.name}
               </h3>
@@ -216,21 +219,22 @@ export default function RepositoryPage() {
                 {repo.url}
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-text-muted text-xs">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <span className="text-text-muted mr-auto text-xs tabular-nums sm:min-w-[15ch]">
                 Synced {timeAgo(repo.lastSyncedAt)}
               </span>
               <Button
                 variant="secondary"
                 size="sm"
+                className="shrink-0"
                 disabled={syncMutation.isPending}
                 onClick={() => handleSync(repo.id)}
               >
-                {syncingRepoId === repo.id ? "Syncing..." : "Sync"}
+                <StableLabel active={syncingRepoId === repo.id} idle="Sync" alternate="Syncing..." />
               </Button>
               <button
                 type="button"
-                className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+                className="text-text-muted hover:text-danger hover:bg-danger/10 rounded-md p-1.5 active:scale-[0.96]"
                 title="Remove repository"
                 aria-label="Remove repository"
                 onClick={() => handleRemove(repo.id)}
@@ -242,7 +246,7 @@ export default function RepositoryPage() {
             </div>
           </div>
           <div className="border-border border-t px-5 py-3">
-            <div className="text-text-muted flex gap-4 text-xs">
+            <div className="text-text-muted flex flex-wrap gap-x-4 gap-y-2 text-xs">
               <span>
                 Branch:{" "}
                 <strong className="text-text-secondary">
@@ -256,16 +260,13 @@ export default function RepositoryPage() {
                 </strong>
               </span>
               <span>
-                {
-                  data.stacks.filter((s) => s.repositoryId === repo.id)
-                    .length
-                }{" "}
-                stacks
+                {count.toLocaleString()} stack{count === 1 ? "" : "s"}
               </span>
             </div>
           </div>
         </Card>
-      ))}
+        );
+      })}
       </div>
       )}
     </QueryStatus>

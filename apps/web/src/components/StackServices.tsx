@@ -25,7 +25,7 @@ export default function StackServices({
             key={container.name}
             className={`rounded-xl border p-4 ${containerStatusBg(container.state)}`}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere">
               <div>
                 <p className="font-mono text-sm font-medium">
                   {container.name}
@@ -65,7 +65,7 @@ export default function StackServices({
         </h3>
         {services.map((svc) => (
           <Card key={svc.name} className="p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere">
               <p className="font-mono text-sm font-medium">{svc.name}</p>
               <span className="text-text-muted font-mono text-xs">
                 {svc.image}

@@ -1,9 +1,125 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src";
 
+@custom-variant active (&:is(:active, [data-pressed]));
+
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+.safe-area {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+a[href],
+label:has(input[type="checkbox"]) {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@layer base {
+  :where(button:not(:disabled, .drawer-backdrop), a[href]) {
+    transition: scale 100ms var(--ease-out);
+
+    &:is(:active, [data-pressed]) {
+      scale: 0.97;
+      transition-duration: 150ms;
+    }
+  }
+}
+
+html:not([data-keyboard]) .drawer-backdrop {
+  transition: opacity 200ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-keyboard]) .drawer {
+    transition: translate 240ms var(--ease-drawer);
+  }
+}
+
+html[data-keyboard] :is(button, a[href]) {
+  transition: none;
+  scale: none;
+}
+
+@media (pointer: coarse) {
+  button,
+  a[href],
+  label:has(input[type="checkbox"]),
+  input:not([type="checkbox"]),
+  textarea,
+  select {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  button > svg:only-child {
+    margin-inline: auto;
+  }
+}
+
+/* Match the Google fonts' line metrics and mean advance across the UI labels. */
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 400;
+  size-adjust: 104.45%;
+  ascent-override: 94.98%;
+  descent-override: 29.68%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 500;
+  size-adjust: 106.23%;
+  ascent-override: 93.38%;
+  descent-override: 29.18%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Arial Bold"), local("Liberation Sans Bold");
+  font-weight: 600 700;
+  size-adjust: 101.8%;
+  ascent-override: 97.45%;
+  descent-override: 30.45%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Courier New"), local("Liberation Mono");
+  size-adjust: 99.98%;
+  ascent-override: 102.02%;
+  descent-override: 30.01%;
+  line-gap-override: 0%;
+}
+
 @theme {
-  --font-sans: "DM Sans", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "DM Sans", "DM Sans Fallback", system-ui, sans-serif;
+  --font-mono:
+    "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, monospace;
   --color-surface-0: #09090b;
   --color-surface-1: #111113;
   --color-surface-2: #18181b;
@@ -21,28 +137,6 @@
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --animate-rise: rise 320ms var(--ease-out) both;
-  --animate-fade: fade 200ms var(--ease-out) both;
-  --animate-shimmer: shimmer 1.6s linear infinite;
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes shimmer {
-  to {
-    background-position-x: -200%;
-  }
 }
 
 html {
@@ -90,30 +184,34 @@ body {
   outline-offset: 2px;
 }
 
+[role="tab"]:focus-visible {
+  outline-offset: -3px;
+}
+
+button:enabled,
+label:has(input[type="checkbox"]),
+input[type="checkbox"] {
+  cursor: pointer;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-surface-3) transparent;
 }
 
 .skeleton {
-  background-image: linear-gradient(
-    90deg,
-    var(--color-surface-2) 25%,
-    var(--color-surface-3) 50%,
-    var(--color-surface-2) 75%
-  );
-  background-size: 200% 100%;
-  animation: var(--animate-shimmer);
+  background-color: var(--color-surface-2);
   border-radius: 0.5rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
+  :is(button:not(.drawer-backdrop), a[href]) {
+    scale: none;
+    transition: opacity 100ms var(--ease-out);
+
+    &:is(:active, [data-pressed]) {
+      opacity: 0.8;
+    }
   }
 }
 
@@ -134,13 +232,15 @@ select {
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
+  @media (pointer: coarse) {
+    font-size: max(1rem, 16px);
+  }
   outline: none;
-  transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease;
 
-  &:hover {
-    border-color: var(--color-border-hover);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-border-hover);
+    }
   }
 
   &:focus {

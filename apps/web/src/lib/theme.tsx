@@ -55,7 +55,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme]);
+    const surface = getComputedStyle(document.documentElement)
+      .getPropertyValue("--color-surface-1")
+      .trim();
+    const override =
+      document.querySelector<HTMLMetaElement>("#theme-override");
+    if (override) {
+      override.content = surface;
+      override.media = preference === "system" ? "not all" : "all";
+    }
+  }, [theme, preference]);
 
   useEffect(() => {
     try {

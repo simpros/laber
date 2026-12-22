@@ -27,6 +27,7 @@ import MutationNotice from "@/components/MutationNotice";
 import QueryStatus from "@/components/QueryStatus";
 import LifecycleToolbar from "@/components/LifecycleToolbar";
 import ConfigValueField from "@/components/ConfigValueField";
+import StableLabel from "@/components/StableLabel";
 
 type FieldState = SecrecyEntry & {
   key: CoreKey;
@@ -91,6 +92,7 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
       <div className="mb-6">
         <MutationNotice
           mutation={saveMutation}
+          pendingLabel="Saving configuration..."
           errorFallback="Save failed"
         />
       </div>
@@ -114,16 +116,16 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
                 return (
                   <div
                     key={keyDef.key}
-                    className="grid grid-cols-3 items-center gap-4"
+                    className="grid grid-cols-1 items-center gap-1.5 wrap-anywhere sm:grid-cols-3 sm:gap-4"
                   >
                     <label
                       htmlFor={keyDef.key}
-                      className="text-text-secondary text-sm font-medium"
+                      className="text-text-secondary flex flex-wrap items-center justify-between gap-y-1 text-sm font-medium"
                     >
                       {keyDef.label}
                       <SecretBadge entry={field} />
                     </label>
-                    <div className="col-span-2">
+                    <div className="sm:col-span-2">
                       <ConfigValueField
                         id={keyDef.key}
                         name={keyDef.key}
@@ -164,7 +166,11 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
           type="submit"
           disabled={saveMutation.isPending}
         >
-          {saveMutation.isPending ? "Saving..." : "Save Configuration"}
+          <StableLabel
+            active={saveMutation.isPending}
+            idle="Save Configuration"
+            alternate="Saving..."
+          />
         </Button>
       </div>
     </form>
@@ -187,7 +193,9 @@ export default function CorePage() {
       {(data) => (
         <div className="space-y-8">
           <div>
-            <h1 className="text-2xl font-semibold">Core Services</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">
+              Core Services
+            </h1>
             <p className="text-text-secondary mt-1 text-sm">
               Traefik reverse proxy with optional Cloudflare tunnel and DNS
               companion
@@ -196,6 +204,7 @@ export default function CorePage() {
 
           <MutationNotice
             mutation={actionMutation}
+            pendingLabel="Updating core services..."
             errorFallback="Action failed"
             linkActivity
           />
@@ -217,7 +226,7 @@ export default function CorePage() {
                 {data.coreServices.map((svc) => (
                   <div
                     key={svc.name}
-                    className="flex items-center justify-between px-5 py-3"
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 wrap-anywhere"
                   >
                     <div>
                       <p className="font-mono text-sm">{svc.name}</p>

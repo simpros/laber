@@ -54,12 +54,6 @@ export default function AuthCredentialsForm({
         }}
         className="bg-surface-2 border-border space-y-4 rounded-xl border p-6"
       >
-        {error && (
-          <div className="bg-danger/10 text-danger rounded-lg px-3 py-2 text-sm">
-            {error}
-          </div>
-        )}
-
         {mode === "setup" && (
           <div className="space-y-1.5">
             <label
@@ -72,6 +66,7 @@ export default function AuthCredentialsForm({
               {(field) => (
                 <input
                   id="name"
+                  autoComplete="name"
                   type="text"
                   required
                   placeholder="Admin"
@@ -95,6 +90,9 @@ export default function AuthCredentialsForm({
             {(field) => (
               <input
                 id="email"
+                autoCapitalize="none"
+                autoComplete="username"
+                autoCorrect="off"
                 type="email"
                 required
                 placeholder="admin@homelab.local"
@@ -117,6 +115,10 @@ export default function AuthCredentialsForm({
             {(field) => (
               <input
                 id="password"
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
+                enterKeyHint="done"
                 type="password"
                 required
                 minLength={mode === "setup" ? 8 : undefined}
@@ -146,6 +148,13 @@ export default function AuthCredentialsForm({
           )}
         </form.Subscribe>
       </form>
+      <div role="alert" className="min-h-14 pt-3">
+        {error && (
+          <div className="bg-danger/10 text-danger rounded-lg px-3 py-2 text-sm wrap-anywhere">
+            {error}
+          </div>
+        )}
+      </div>
     </AuthLayout>
   );
 }

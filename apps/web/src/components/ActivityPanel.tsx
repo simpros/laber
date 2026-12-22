@@ -9,6 +9,21 @@ function elapsed(startedAt: number, finishedAt?: number) {
   return `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
+function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
+  if (
+    !el ||
+    el === document.body ||
+    el === document.documentElement ||
+    !el.isConnected ||
+    el.closest("[inert]")
+  )
+    return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden")
+    return false;
+  return el.getClientRects().length > 0;
+}
+
 export default function ActivityPanel() {
   const { activities, open, setOpen, hasRunning, runningCount, clear } =
     useActivity();
@@ -25,7 +40,18 @@ export default function ActivityPanel() {
       panelRef.current?.focus();
     } else if (!open && wasOpen.current) {
       const target = previousFocus.current;
-      if (target?.isConnected) target.focus();
+      if (isUsableFocusTarget(target)) {
+        target.focus();
+      } else {
+        // The mobile launcher may have disappeared with the navigation drawer.
+        Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[aria-controls="activity-panel"]'
+          )
+        )
+          .find(isUsableFocusTarget)
+          ?.focus();
+      }
       previousFocus.current = null;
     }
     wasOpen.current = open;
@@ -53,11 +79,12 @@ export default function ActivityPanel() {
   return (
     <>
       <button
-        className={`fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px] transition-opacity duration-200 ease-out ${
+        className={`drawer-backdrop fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px] ${
           open ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
         onClick={() => setOpen(false)}
         aria-label="Close activity panel"
+        inert={!open}
         tabIndex={-1}
       ></button>
 
@@ -65,7 +92,7 @@ export default function ActivityPanel() {
         ref={panelRef}
         id="activity-panel"
         tabIndex={-1}
-        className={`bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl transition-transform duration-300 ease-(--ease-drawer) outline-none ${
+        className={`drawer safe-area bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-[420px] max-w-[90vw] flex-col border-l shadow-2xl outline-none ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
         inert={!open}
@@ -81,7 +108,7 @@ export default function ActivityPanel() {
             </Icon>
             <span className="text-sm font-semibold">Activity</span>
             {hasRunning && (
-              <span className="bg-accent/15 text-accent rounded px-1.5 py-0.5 text-[10px] font-medium">
+              <span className="bg-accent/15 text-accent rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
                 {runningCount} running
               </span>
             )}
@@ -90,7 +117,7 @@ export default function ActivityPanel() {
             {activities.length > 0 && !hasRunning && (
               <button
                 onClick={clear}
-                className="text-text-muted hover:bg-surface-2 hover:text-text-secondary rounded-md p-1.5 text-xs transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+                className="text-text-muted hover:bg-surface-2 hover:text-text-secondary rounded-md p-1.5 text-xs active:scale-[0.96]"
                 title="Clear completed"
               >
                 Clear
@@ -98,7 +125,7 @@ export default function ActivityPanel() {
             )}
             <button
               onClick={() => setOpen(false)}
-              className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]"
+              className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 active:scale-[0.96]"
               title="Close panel"
               aria-label="Close panel"
             >
@@ -109,7 +136,10 @@ export default function ActivityPanel() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto" ref={panelBody}>
+        <div
+          className="flex-1 overflow-y-auto overscroll-contain"
+          ref={panelBody}
+        >
           {activities.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-2">
               <Icon
@@ -124,13 +154,11 @@ export default function ActivityPanel() {
           ) : (
             <div className="divide-border divide-y">
               {activities.map((activity) => (
-                <div key={activity.id} className="animate-fade px-4 py-3">
+                <div key={activity.id} className="px-4 py-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       {activity.status === "running" ? (
-                        <span className="bg-accent relative mt-0.5 h-2 w-2 shrink-0 rounded-full">
-                          <span className="bg-accent absolute inset-0 animate-ping rounded-full opacity-75"></span>
-                        </span>
+                        <span className="bg-accent mt-0.5 h-2 w-2 shrink-0 rounded-full" />
                       ) : activity.status === "success" ? (
                         <Icon size="sm" className="text-success shrink-0">
                           <path d="M3.5 8.5l3 3 6-7" />
@@ -141,7 +169,7 @@ export default function ActivityPanel() {
                           <path d="M8 5.5v3M8 10.5v.5" />
                         </Icon>
                       )}
-                      <span className="truncate font-mono text-xs font-medium">
+                      <span className="font-mono text-xs font-medium wrap-anywhere">
                         {activity.title}
                       </span>
                     </div>
@@ -154,7 +182,7 @@ export default function ActivityPanel() {
                       data-active-output={
                         activity.status === "running" ? "" : undefined
                       }
-                      className="bg-surface-0 border-border text-text-secondary mt-2 max-h-48 overflow-y-auto rounded-lg border p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap"
+                      className="bg-surface-0 border-border text-text-secondary mt-2 max-h-48 overflow-y-auto overscroll-contain rounded-lg border p-3 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap"
                     >
                       {activity.output.trimEnd()}
                     </pre>

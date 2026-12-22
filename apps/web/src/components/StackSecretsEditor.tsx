@@ -15,6 +15,7 @@ import {
 import SecretBadge from "@/components/SecretBadge";
 import MutationNotice from "@/components/MutationNotice";
 import ConfigValueField from "@/components/ConfigValueField";
+import StableLabel from "@/components/StableLabel";
 
 export type SecretEntry = {
   name: string;
@@ -95,7 +96,7 @@ export default function StackSecretsEditor({
         {entries.map((entry, i) => (
           <div
             key={entry.name}
-            className="bg-surface-2 border-border rounded-lg border p-3"
+            className="bg-surface-2 border-border rounded-lg border p-3 wrap-anywhere"
           >
             <div className="mb-2 flex items-center gap-2">
               <Icon className="text-accent shrink-0">
@@ -109,6 +110,7 @@ export default function StackSecretsEditor({
 
             <ConfigValueField
               entry={entry}
+              label={`Value for ${entry.name}`}
               onInput={(value) => touch(i, value)}
               onUndo={() => update(i, undoSecretEntry(entry))}
               onClear={() => update(i, clearSecretEntry(entry))}
@@ -124,11 +126,6 @@ export default function StackSecretsEditor({
         ))}
       </div>
 
-      <MutationNotice
-        mutation={saveMutation}
-        errorFallback="Save failed"
-      />
-
       <div className="mt-4">
         <Button
           variant="primary"
@@ -136,9 +133,17 @@ export default function StackSecretsEditor({
           type="submit"
           disabled={saveMutation.isPending}
         >
-          {saveMutation.isPending ? "Saving..." : "Save Secrets"}
+          <StableLabel
+            active={saveMutation.isPending}
+            idle="Save Secrets"
+            alternate="Saving..."
+          />
         </Button>
       </div>
+      <MutationNotice
+        mutation={saveMutation}
+        errorFallback="Save failed"
+      />
     </form>
   );
 }

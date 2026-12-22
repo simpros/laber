@@ -8,19 +8,14 @@ import QueryStatus from "@/components/QueryStatus";
 function StatCard({
   label,
   value,
-  delay,
   valueClassName,
 }: {
   label: string;
   value: number;
-  delay: number;
   valueClassName?: string;
 }) {
   return (
-    <Card
-      className="animate-rise min-w-0 p-3 sm:p-5"
-      style={{ animationDelay: `${delay}ms` }}
-    >
+    <Card className="min-w-0 px-1 py-3 min-[375px]:px-3 sm:p-5">
       <p className="text-text-muted text-[10px] leading-tight font-medium tracking-wide uppercase sm:text-xs sm:tracking-wider">
         {label}
       </p>
@@ -29,7 +24,7 @@ function StatCard({
           valueClassName ? ` ${valueClassName}` : ""
         }`}
       >
-        {value}
+        {value.toLocaleString()}
       </p>
     </Card>
   );
@@ -42,7 +37,7 @@ export default function DashboardPage() {
     <QueryStatus query={query} failedMessage="Failed to load dashboard">
       {(data) => (
         <div className="space-y-8">
-          <div className="animate-rise">
+          <div>
             <h1 className="text-2xl font-semibold tracking-tight">
               Dashboard
             </h1>
@@ -55,12 +50,10 @@ export default function DashboardPage() {
             <StatCard
               label="Total Stacks"
               value={data.stats.totalStacks}
-              delay={60}
             />
             <StatCard
               label="Deployed"
               value={data.stats.deployedStacks}
-              delay={110}
               valueClassName={
                 data.stats.deployedStacks > 0 ? "text-success" : ""
               }
@@ -68,15 +61,11 @@ export default function DashboardPage() {
             <StatCard
               label="Repositories"
               value={data.stats.repositories}
-              delay={160}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card
-              className="animate-rise"
-              style={{ animationDelay: "220ms" }}
-            >
+            <Card>
               <CardHeader title="Core Services" />
               <div className="p-5">
                 {!data.coreConfigured ? (
@@ -86,7 +75,7 @@ export default function DashboardPage() {
                     </p>
                     <Link
                       to="/core"
-                      className="text-accent hover:text-accent-hover mt-2 inline-block text-sm"
+                      className="text-accent hover:text-accent-hover mt-2 inline-flex items-center text-sm"
                     >
                       Configure now
                     </Link>
@@ -100,9 +89,9 @@ export default function DashboardPage() {
                     {data.coreServices.map((svc) => (
                       <div
                         key={svc.name}
-                        className="bg-surface-1 hover:bg-surface-3/60 flex items-center justify-between rounded-lg px-3 py-2.5 transition-colors duration-150"
+                        className="bg-surface-1 flex items-center justify-between rounded-lg px-3 py-2.5"
                       >
-                        <span className="font-mono text-sm">
+                        <span className="mr-2 font-mono text-sm wrap-anywhere">
                           {svc.name}
                         </span>
                         <span
@@ -118,10 +107,7 @@ export default function DashboardPage() {
               </div>
             </Card>
 
-            <Card
-              className="animate-rise"
-              style={{ animationDelay: "270ms" }}
-            >
+            <Card>
               <CardHeader title="Recent Activity" />
               <div className="p-5">
                 {data.recentLogs.length === 0 ? (
@@ -133,12 +119,12 @@ export default function DashboardPage() {
                     {data.recentLogs.map((log) => (
                       <div
                         key={log.id}
-                        className="flex items-center gap-3 text-sm"
+                        className="flex flex-wrap items-center gap-3 text-sm"
                       >
                         <StatusBadge tone={logTone(log.status)}>
                           {log.status}
                         </StatusBadge>
-                        <span className="text-text-secondary">
+                        <span className="text-text-secondary wrap-anywhere">
                           {log.isCore
                             ? "core"
                             : (log.stackId ?? "unknown")}
@@ -146,7 +132,7 @@ export default function DashboardPage() {
                         <span className="text-text-muted font-mono text-xs">
                           {log.action}
                         </span>
-                        <span className="text-text-muted ml-auto text-xs">
+                        <span className="text-text-muted ml-auto text-xs tabular-nums">
                           {log.createdAt ? timeAgo(log.createdAt) : ""}
                         </span>
                       </div>

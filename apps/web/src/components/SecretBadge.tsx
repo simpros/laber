@@ -17,7 +17,10 @@ export default function SecretBadge({ entry }: { entry: SecrecyEntry }) {
   if (!chromeIsSecret(entry)) return null;
   const meta = META[secretStatus(entry)];
   return (
-    <StatusBadge tone={meta.tone} className="ml-2 text-[10px]">
+    <StatusBadge
+      tone={meta.tone}
+      className="ml-2 shrink-0 text-[10px] whitespace-nowrap"
+    >
       {meta.label}
     </StatusBadge>
   );

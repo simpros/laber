@@ -36,7 +36,7 @@ export function QueryStatus<T>({
   }
   if (query.data == null) {
     return (
-      <div className="bg-danger/5 border-danger/20 text-danger rounded-xl border p-4 text-sm">
+      <div className="bg-danger/5 border-danger/20 text-danger rounded-xl border p-4 text-sm wrap-anywhere">
         {query.error instanceof Error
           ? query.error.message
           : failedMessage}
@@ -47,7 +47,7 @@ export function QueryStatus<T>({
     <>
       {query.isError && (
         <p
-          className="bg-danger/5 border-danger/20 text-danger mb-4 rounded-xl border p-3 text-sm"
+          className="bg-danger/5 border-danger/20 text-danger mb-4 rounded-xl border p-3 text-sm wrap-anywhere"
           role="alert"
         >
           Refresh failed — showing the last saved snapshot.{" "}

@@ -17,6 +17,7 @@ import { stackEnvSave, type StackEnvPayload } from "@/lib/queries/stacks";
 import SecretBadge from "@/components/SecretBadge";
 import MutationNotice from "@/components/MutationNotice";
 import ConfigValueField from "@/components/ConfigValueField";
+import StableLabel from "@/components/StableLabel";
 
 export type EnvEntry = {
   key: string;
@@ -134,21 +135,29 @@ export default function StackEnvEditor({
         {entries.map((entry, i) => {
           const isDetected = detectedEnvVars.includes(entry.key);
           return (
-            <div key={entry.id} className="flex items-center gap-2">
+            <div
+              key={entry.id}
+              className="flex flex-wrap items-center gap-2"
+            >
               <input
                 value={entry.key}
                 onChange={(e) =>
                   update(i, { key: e.target.value, dirty: true })
                 }
                 placeholder="KEY"
-                className="w-48 font-mono text-xs"
+                aria-label={`Variable ${i + 1} key`}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="w-full min-w-0 font-mono text-xs lg:w-48"
               />
-              <div className="flex-1">
+              <div className="min-w-0 basis-full lg:flex-[1_1_14rem]">
                 <ConfigValueField
                   entry={entry}
+                  label={`Value for ${entry.key || `variable ${i + 1}`}`}
+                  multiline
                   inputClassName="w-full font-mono text-xs"
                   placeholder="value"
-                  keepPlaceholder="Hidden — leave empty to keep"
                   editPlaceholder="value"
                   onInput={(value) => touch(i, value)}
                   onUndo={() => undoRow(i)}
@@ -182,8 +191,9 @@ export default function StackEnvEditor({
               <button
                 type="button"
                 onClick={() => removeEnvVar(i)}
-                className="text-text-muted hover:text-danger p-1 transition-colors"
-                aria-label="Remove variable"
+                className="text-text-muted hover:text-danger ml-auto p-1"
+                aria-label={`Remove variable ${entry.key || i + 1}`}
+                title="Remove variable"
               >
                 <Icon>
                   <path d="M4 4l8 8M12 4l-8 8" />
@@ -192,13 +202,6 @@ export default function StackEnvEditor({
             </div>
           );
         })}
-      </div>
-
-      <div className="mt-2">
-        <MutationNotice
-          mutation={saveMutation}
-          errorFallback="Save failed"
-        />
       </div>
 
       <div className="mt-4 flex gap-2">
@@ -216,17 +219,21 @@ export default function StackEnvEditor({
           type="submit"
           disabled={saveMutation.isPending}
         >
-          {saveMutation.isPending ? "Saving..." : "Save"}
+          <StableLabel
+            active={saveMutation.isPending}
+            idle="Save"
+            alternate="Saving..."
+          />
         </Button>
       </div>
 
       {detectedEnvVars.length > 0 && (
         <div className="bg-surface-1 border-border mt-4 rounded-xl border px-4 py-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-text-secondary shrink-0 text-xs font-medium tracking-wider uppercase">
               Detected
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-[1_1_14rem] flex-wrap items-center gap-1.5 wrap-anywhere">
               {detectedEnvVars.map((name) => {
                 const isMissing = missingVars.includes(name);
                 return isMissing ? (
@@ -234,7 +241,7 @@ export default function StackEnvEditor({
                     key={name}
                     type="button"
                     onClick={() => addDetectedVar(name)}
-                    className="border-warning/40 text-warning hover:bg-warning/10 rounded border px-2 py-0.5 font-mono text-xs transition-colors"
+                    className="border-warning/40 text-warning hover:bg-warning/10 rounded border px-2 py-0.5 font-mono text-xs"
                   >
                     + {name}
                   </button>
@@ -263,6 +270,10 @@ export default function StackEnvEditor({
           </div>
         </div>
       )}
+      <MutationNotice
+        mutation={saveMutation}
+        errorFallback="Save failed"
+      />
     </form>
   );
 }

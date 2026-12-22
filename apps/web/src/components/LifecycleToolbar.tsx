@@ -1,5 +1,6 @@
 import { Button, type ButtonSize } from "@laber/ui";
 import type { LifecycleActionItem } from "@/lib/queries/actions";
+import StableLabel from "./StableLabel";
 
 export function LifecycleToolbar<TAction extends string>({
   actions,
@@ -27,7 +28,11 @@ export function LifecycleToolbar<TAction extends string>({
           disabled={disabled || isPending}
           onClick={() => onAction(item.action)}
         >
-          {pendingAction === item.action ? item.pendingLabel : item.label}
+          <StableLabel
+            active={pendingAction === item.action}
+            idle={item.label}
+            alternate={item.pendingLabel}
+          />
         </Button>
       ))}
     </>

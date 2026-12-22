@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import {
   act,
@@ -112,6 +113,42 @@ describe("ActivityPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
 
     await waitFor(() => expect(document.activeElement).toBe(mobile));
+  });
+
+  it("focuses the visible launcher when the opening launcher unmounted", async () => {
+    function Shell() {
+      const [showOpening, setShowOpening] = useState(true);
+      return (
+        <ActivityProvider>
+          {showOpening && <ActivityLauncher />}
+          <ActivityLauncher iconOnly />
+          <ActivityPanel />
+          <button type="button" onClick={() => setShowOpening(false)}>
+            Dismiss drawer
+          </button>
+        </ActivityProvider>
+      );
+    }
+
+    render(<Shell />);
+    const opening = screen.getByRole("button", { name: "Activity" });
+    const visible = screen.getByRole("button", {
+      name: "Open activity panel",
+    });
+    const dialog = document.getElementById("activity-panel")!;
+
+    opening.focus();
+    fireEvent.click(opening);
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Dismiss drawer" })
+    );
+    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() => expect(document.activeElement).toBe(visible));
   });
 
   it("wraps log output at word boundaries", () => {

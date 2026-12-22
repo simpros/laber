@@ -8,24 +8,26 @@ import {
 export function ConfigValueField({
   id,
   name,
+  label,
   entry,
+  multiline = false,
   placeholder,
   inputClassName = "w-full font-mono text-sm",
   onInput,
   onUndo,
   onClear,
-  keepPlaceholder = "Leave empty to keep the current value…",
-  editPlaceholder = "Enter secret value…",
+  editPlaceholder = "Enter secret",
 }: {
   id?: string;
   name?: string;
+  label?: string;
   entry: SecrecyEntry;
+  multiline?: boolean;
   placeholder?: string;
   inputClassName?: string;
   onInput: (value: string) => void;
   onUndo?: () => void;
   onClear?: () => void;
-  keepPlaceholder?: string;
   editPlaceholder?: string;
 }) {
   const isSecret = chromeIsSecret(entry);
@@ -33,17 +35,40 @@ export function ConfigValueField({
 
   return (
     <div className="flex items-center gap-2">
-      <input
-        id={id}
-        name={name}
-        type={isSecret ? "password" : "text"}
-        value={entry.value}
-        onChange={(e) => onInput(e.target.value)}
-        placeholder={
-          keep ? keepPlaceholder : isSecret ? editPlaceholder : placeholder
-        }
-        className={inputClassName}
-      />
+      {multiline && !isSecret ? (
+        <textarea
+          aria-label={label}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          wrap="off"
+          rows={Math.min(4, entry.value.split("\n").length)}
+          value={entry.value}
+          onChange={(e) => onInput(e.target.value)}
+          placeholder={placeholder}
+          className={`min-w-0 resize-y ${inputClassName}`}
+        />
+      ) : (
+        <input
+          aria-label={label}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          id={id}
+          name={name}
+          type={isSecret ? "password" : "text"}
+          value={entry.value}
+          onChange={(e) => onInput(e.target.value)}
+          placeholder={
+            keep
+              ? "Blank keeps value"
+              : isSecret
+                ? editPlaceholder
+                : placeholder
+          }
+          className={`min-w-0 ${inputClassName}`}
+        />
+      )}
       <FieldActions
         entry={entry}
         onUndo={onUndo}
@@ -67,7 +92,7 @@ function FieldActions({
       <button
         type="button"
         onClick={onUndo}
-        className="text-text-muted hover:text-danger shrink-0 p-1 transition-colors"
+        className="text-text-muted hover:text-danger shrink-0 p-1"
         aria-label="Undo changes"
         title="Undo changes"
       >
@@ -89,7 +114,7 @@ function FieldActions({
       <button
         type="button"
         onClick={onClear}
-        className="text-text-muted hover:text-danger shrink-0 p-1 text-xs transition-colors"
+        className="text-text-muted hover:text-danger shrink-0 p-1 text-xs"
         title="Clear stored value"
       >
         Clear
