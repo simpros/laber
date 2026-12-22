@@ -47,7 +47,10 @@ export default function DashboardPage() {
           </div>
 
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
-            <StatCard label="Total Stacks" value={data.stats.totalStacks} />
+            <StatCard
+              label="Total Stacks"
+              value={data.stats.totalStacks}
+            />
             <StatCard
               label="Deployed"
               value={data.stats.deployedStacks}

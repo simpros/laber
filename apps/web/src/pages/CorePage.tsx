@@ -166,7 +166,11 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
           type="submit"
           disabled={saveMutation.isPending}
         >
-          <StableLabel active={saveMutation.isPending} idle="Save Configuration" alternate="Saving..." />
+          <StableLabel
+            active={saveMutation.isPending}
+            idle="Save Configuration"
+            alternate="Saving..."
+          />
         </Button>
       </div>
     </form>
@@ -189,7 +193,9 @@ export default function CorePage() {
       {(data) => (
         <div className="space-y-8">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Core Services</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">
+              Core Services
+            </h1>
             <p className="text-text-secondary mt-1 text-sm">
               Traefik reverse proxy with optional Cloudflare tunnel and DNS
               companion

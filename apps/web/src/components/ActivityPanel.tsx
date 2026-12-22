@@ -9,6 +9,21 @@ function elapsed(startedAt: number, finishedAt?: number) {
   return `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
+function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
+  if (
+    !el ||
+    el === document.body ||
+    el === document.documentElement ||
+    !el.isConnected ||
+    el.closest("[inert]")
+  )
+    return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden")
+    return false;
+  return el.getClientRects().length > 0;
+}
+
 export default function ActivityPanel() {
   const { activities, open, setOpen, hasRunning, runningCount, clear } =
     useActivity();
@@ -25,18 +40,16 @@ export default function ActivityPanel() {
       panelRef.current?.focus();
     } else if (!open && wasOpen.current) {
       const target = previousFocus.current;
-      if (target?.isConnected && !target.closest("[inert]"))
+      if (isUsableFocusTarget(target)) {
         target.focus();
-      if (document.activeElement === document.body) {
+      } else {
         // The mobile launcher may have disappeared with the navigation drawer.
         Array.from(
           document.querySelectorAll<HTMLElement>(
             '[aria-controls="activity-panel"]'
           )
         )
-          .find(
-            (button) => button.offsetWidth && !button.closest("[inert]")
-          )
+          .find(isUsableFocusTarget)
           ?.focus();
       }
       previousFocus.current = null;
