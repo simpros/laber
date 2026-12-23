@@ -84,7 +84,7 @@ docker compose -f docker-compose.prod.yml up -d
   is `/data`, which must exist on the Docker host rather than only inside the
   container.
 - Build the combined image locally with
-  `bun scripts/build-image.sh -t laber:local` (it derives `BUN_VERSION` from
+  `sh scripts/build-image.sh -t laber:local` (it derives `BUN_VERSION` from
   the `packageManager` pin).
 
 ## Publishing an image
