@@ -12,9 +12,7 @@ const DISTROLESS_DIGEST =
 
 function filesWith(overrides: Record<string, string> = {}): CheckedFile[] {
   const texts = {
-    "apps/server/Dockerfile":
-      "ARG BUN_VERSION\n\nFROM oven/bun:${BUN_VERSION}-alpine AS base\n",
-    "apps/web/Dockerfile":
+    Dockerfile:
       "ARG BUN_VERSION\n\nFROM oven/bun:${BUN_VERSION}-alpine AS base\n",
     ".github/workflows/ci.yml": "uses: oven-sh/setup-bun@v2\n",
     ".github/actions/setup/action.yml": "bun-version-file: package.json\n",
@@ -41,27 +39,27 @@ describe("checkBunVersions", () => {
   test("a hardcoded Dockerfile base image fails", () => {
     const findings = checkBunVersions(
       filesWith({
-        "apps/server/Dockerfile":
+        Dockerfile:
           "ARG BUN_VERSION\n\nFROM oven/bun:1.4.4-alpine AS base\n",
       }),
       PIN,
       PIN
     );
     expect(findings.map((finding) => finding.file)).toEqual([
-      "apps/server/Dockerfile",
+      "Dockerfile",
     ]);
   });
 
   test("a Dockerfile without the build arg fails", () => {
     const findings = checkBunVersions(
       filesWith({
-        "apps/web/Dockerfile": "FROM oven/bun:alpine AS base\n",
+        Dockerfile: "FROM oven/bun:alpine AS base\n",
       }),
       PIN,
       PIN
     );
     expect(findings.map((finding) => finding.file)).toEqual([
-      "apps/web/Dockerfile",
+      "Dockerfile",
     ]);
   });
 
@@ -113,7 +111,7 @@ describe("checkBunVersions", () => {
   test("a matching distroless digest passes", () => {
     const findings = checkBunVersions(
       filesWith({
-        "apps/server/Dockerfile": `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@${DISTROLESS_DIGEST} AS runtime\n`,
+        Dockerfile: `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@${DISTROLESS_DIGEST} AS runtime\n`,
       }),
       DISTROLESS_PIN,
       DISTROLESS_PIN
@@ -124,37 +122,35 @@ describe("checkBunVersions", () => {
   test("a distroless digest for the wrong Bun version fails", () => {
     const findings = checkBunVersions(
       filesWith({
-        "apps/server/Dockerfile": `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@${DISTROLESS_DIGEST} AS runtime\n`,
+        Dockerfile: `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@${DISTROLESS_DIGEST} AS runtime\n`,
       }),
       "1.5.1",
       "1.5.1"
     );
     expect(findings.map((finding) => finding.file)).toEqual([
-      "apps/server/Dockerfile",
+      "Dockerfile",
     ]);
   });
 
   test("a mismatched or missing distroless digest fails", () => {
     const mismatch = checkBunVersions(
       filesWith({
-        "apps/server/Dockerfile": `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@sha256:${"a".repeat(64)} AS runtime\n`,
+        Dockerfile: `ARG BUN_VERSION\n\nFROM oven/bun:\${BUN_VERSION}-distroless@sha256:${"a".repeat(64)} AS runtime\n`,
       }),
       DISTROLESS_PIN,
       DISTROLESS_PIN
     );
     expect(mismatch.map((finding) => finding.file)).toEqual([
-      "apps/server/Dockerfile",
+      "Dockerfile",
     ]);
     const missing = checkBunVersions(
       filesWith({
-        "apps/server/Dockerfile":
+        Dockerfile:
           "ARG BUN_VERSION\n\nFROM oven/bun:${BUN_VERSION}-distroless AS runtime\n",
       }),
       DISTROLESS_PIN,
       DISTROLESS_PIN
     );
-    expect(missing.map((finding) => finding.file)).toEqual([
-      "apps/server/Dockerfile",
-    ]);
+    expect(missing.map((finding) => finding.file)).toEqual(["Dockerfile"]);
   });
 });

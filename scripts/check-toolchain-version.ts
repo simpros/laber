@@ -8,7 +8,7 @@ import {
 
 const ROOT = join(import.meta.dir, "..");
 
-const GLOBS = ["apps/*/Dockerfile", ".github/**/*.yml"];
+const GLOBS = ["Dockerfile", ".github/**/*.yml"];
 
 const manifest = (await Bun.file(
   join(ROOT, "package.json")

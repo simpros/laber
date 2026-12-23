@@ -107,17 +107,8 @@ jobs:
           retention-days: 7
 
   docker:
-    name: Build images (${{ matrix.name }})
+    name: Build image
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - name: api
-            dockerfile: apps/server/Dockerfile
-            tags: laber-api:ci
-          - name: web
-            dockerfile: apps/web/Dockerfile
-            tags: laber-web:ci
     steps:
       - uses: actions/checkout@v4
 
@@ -127,19 +118,21 @@ jobs:
       - uses: ./.github/actions/bun
         id: bun
 
-      - name: Build ${{ matrix.name }} image
+      - name: Build combined image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: Dockerfile
           push: false
-          load: ${{ matrix.name == 'api' }}
-          tags: ${{ matrix.tags }}
+          load: true
+          tags: laber:ci
           build-args: |
             BUN_VERSION=${{ steps.bun.outputs.version }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          cache-from: type=gha,scope=laber
+          cache-to: type=gha,mode=max,scope=laber
 
-      - name: Smoke test API image
-        if: matrix.name == 'api'
-        run: bash scripts/smoke-api-image.sh laber-api:ci
+      - name: Smoke test API runtime in image
+        run: bash scripts/smoke-api-image.sh laber:ci
+
+      - name: Smoke test combined image
+        run: bash scripts/smoke-combined-image.sh laber:ci

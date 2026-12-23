@@ -20,14 +20,16 @@ the first admin, then `/login`.
 ## Layout
 
 - `apps/server` — Bun + Elysia API. `bun run dev` in the package runs
-  `src/index.ts` (migrations + listen on `PORT`, default 3001). One Docker
-  image (`apps/server/Dockerfile`): distroless Bun runtime with `git`,
-  `ssh`, and Docker CLI + Compose, `packages/db/drizzle` baked in, `/data`
-  volume; boots clean from an empty volume.
+  `src/index.ts` (migrations + listen on `PORT`, default 3001). When
+  `WEB_ROOT` points at a built SPA directory it serves the static files and
+  falls back to `index.html` for non-API GET/HEAD routes.
 - `apps/web` — Vite + React 19 SPA (TanStack Router/Query, Tailwind v4).
-  `bun run dev` / `bun run build` / `bun run preview` (`:3000`). One Docker
-  image (`apps/web/Dockerfile` + `nginx.conf`): static `build/` behind
-  nginx, `/api/*` proxied to `http://api:3001`.
+  `bun run dev` / `bun run build` / `bun run preview` (`:3000`); dev and
+  preview proxy `/api` to the API.
+- root `Dockerfile` — one combined image (`ghcr.io/simpros/laber`) with the
+  API, the built `apps/web/build` served via `WEB_ROOT`, and the distroless
+  Bun runtime carrying `git`, `ssh`, and Docker CLI + Compose; `/data`
+  volume, one exposed port (`3001`).
 - `packages/db` — Drizzle + `bun-sqlite`, migrations in `packages/db/drizzle`.
 - `packages/api-client` — typed Eden client over the server's app type.
 - `packages/auth`, `packages/ui`, `packages/logging` — shared auth, React
@@ -43,7 +45,7 @@ the default in code applies (`packages/db/src/paths.ts`,
 - `HOST_DATA_DIR` — host Docker path whose `core/dynamic` directory is bind-mounted into Traefik at `/etc/traefik/dynamic` (defaults to `/data`).
 - `SECRET_FILE_ROOTS` — colon-separated absolute roots allowed for compose `secrets[].file` paths, in addition to each stack's own directory (defaults to `/opt/stacks`). Relative secret paths must stay inside the stack directory; symlink escapes and lexical `..` escapes are rejected.
 - `BETTER_AUTH_SECRET` (required), `BETTER_AUTH_BASE_URL`.
-- `PORT` (api), `LABER_API_URL` (web dev/preview `/api` proxy).
+- `PORT` (server, default 3001), `WEB_ROOT` (built SPA directory served by the server; unset or missing serves API only), `LABER_API_URL` (web dev/preview `/api` proxy).
 
 ## Stack config archive
 
@@ -69,16 +71,40 @@ bun run test:e2e   # temp SQLite DB in apps/web/tests/.data, no external service
 
 ```sh
 export BETTER_AUTH_SECRET=...   # required
-export BUN_VERSION=$(bun scripts/bun-version.ts)   # image builds take no default
-docker compose -f docker-compose.prod.yml up --build
+docker compose -f docker-compose.prod.yml up -d
 ```
 
-- Web on `http://localhost:3000`, API on `http://localhost:3001`
-  (also reachable at `/api/*` through the web origin).
-- SQLite lives in the `laber_data` volume (`/data/laber.db`); the API runs
+- One container (`laber`) serving both the SPA and `/api/*` on
+  `http://localhost:3001`.
+- SQLite lives in the `laber_data` volume (`/data/laber.db`); the server runs
   migrations automatically, so an empty volume is the normal first boot.
-- The API needs `/var/run/docker.sock` to manage stacks.
+- The server needs `/var/run/docker.sock` to manage stacks.
 - Set `HOST_DATA_DIR` to the host path holding your Traefik dynamic config
   (`<HOST_DATA_DIR>/core/dynamic` is mounted into the core proxy); the default
   is `/data`, which must exist on the Docker host rather than only inside the
-  API container.
+  container.
+- Build the combined image locally with
+  `sh scripts/build-image.sh -t laber:local` (it derives `BUN_VERSION` from
+  the `packageManager` pin).
+
+## Publishing an image
+
+Images are published to `ghcr.io/simpros/laber` from tags named
+`laber@<semver>`:
+
+```sh
+# Bump both apps/server/package.json and apps/web/package.json to the same version, commit, then:
+git tag laber@0.1.0
+git push origin laber@0.1.0
+```
+
+The tag version must equal the `version` in both `apps/server/package.json`
+and `apps/web/package.json`, and the tag commit must be reachable from `main`.
+The workflow pushes `ghcr.io/simpros/laber:<version>`, plus `:latest` for the
+highest tag.
+
+One-time manual step: set the published package visibility to public in the
+GitHub package settings
+(`https://github.com/users/simpros/packages/container/laber/settings` → Change
+visibility → Public). CI cannot change package visibility with
+`GITHUB_TOKEN`, and the homelab pulls the image without registry credentials.
