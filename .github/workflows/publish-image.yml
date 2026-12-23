@@ -3,12 +3,6 @@ name: Publish Docker image (reusable)
 on:
   workflow_call:
     inputs:
-      app:
-        required: true
-        type: string
-      package-path:
-        required: true
-        type: string
       dockerfile:
         required: true
         type: string
@@ -20,7 +14,7 @@ env:
 
 jobs:
   publish:
-    name: Build & Push ${{ inputs.app }}
+    name: Build & Push laber
     runs-on: ubuntu-latest
     # Host-side approval/reviewer protection can be configured on this
     # environment; provenance and version checks below remain mandatory.
@@ -50,17 +44,12 @@ jobs:
       - name: Extract version from tag
         id: version
         env:
-          APP: ${{ inputs.app }}
           TAG_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [[ ! "$APP" =~ ^[a-z][a-z0-9-]*$ ]]; then
-            echo "::error::Invalid app name: $APP"
-            exit 1
-          fi
-          prefix="refs/tags/${APP}@"
+          prefix="refs/tags/laber@"
           if [[ "$TAG_REF" != "$prefix"* ]]; then
-            echo "::error::Ref $TAG_REF is not a ${APP}@ tag"
+            echo "::error::Ref $TAG_REF is not a laber@ tag"
             exit 1
           fi
           version="${TAG_REF#"$prefix"}"
@@ -73,11 +62,10 @@ jobs:
       - name: Check if this is the highest version
         id: latest
         env:
-          APP: ${{ inputs.app }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          highest="$(git tag -l "${APP}@*" | while IFS= read -r tag; do printf '%s\n' "${tag#"${APP}@"}"; done | sort -V | tail -n 1)"
+          highest="$(git tag -l 'laber@*' | while IFS= read -r tag; do printf '%s\n' "${tag#laber@}"; done | sort -V | tail -n 1)"
           if [[ "$VERSION" = "$highest" ]]; then
             printf 'is_latest=true\n' >> "$GITHUB_OUTPUT"
           else
@@ -86,15 +74,16 @@ jobs:
 
       - name: Verify version matches package.json
         env:
-          PACKAGE_PATH: ${{ inputs.package-path }}
           TAG_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          PKG_VERSION="$(jq -r '.version' "$PACKAGE_PATH")"
-          if [[ "$PKG_VERSION" != "$TAG_VERSION" ]]; then
-            echo "::error::Tag version ($TAG_VERSION) does not match $PACKAGE_PATH version ($PKG_VERSION)"
-            exit 1
-          fi
+          for package_path in apps/server/package.json apps/web/package.json; do
+            PKG_VERSION="$(jq -r '.version' "$package_path")"
+            if [[ "$PKG_VERSION" != "$TAG_VERSION" ]]; then
+              echo "::error::Tag version ($TAG_VERSION) does not match $package_path version ($PKG_VERSION)"
+              exit 1
+            fi
+          done
 
       - uses: ./.github/actions/bun
         id: bun
@@ -116,7 +105,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}-${{ inputs.app }}
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
             type=raw,value=latest,enable=${{ steps.latest.outputs.is_latest }}
@@ -132,5 +121,5 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ inputs.app }}
-          cache-to: type=gha,mode=max,scope=${{ inputs.app }}
+          cache-from: type=gha,scope=laber
+          cache-to: type=gha,mode=max,scope=laber

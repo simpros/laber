@@ -9,14 +9,20 @@ FROM base AS pruner
 RUN bun add -g turbo@^2
 
 COPY . .
-RUN turbo prune @laber/server --docker
+RUN turbo prune @laber/server @laber/web --docker
 
-FROM base AS installer
+FROM base AS builder
+
+COPY --from=pruner /app/out/json/ .
+RUN bun install --frozen-lockfile
+
+COPY --from=pruner /app/out/full/ .
+RUN bun run build --filter=@laber/web
+
+FROM base AS prod-deps
 
 COPY --from=pruner /app/out/json/ .
 RUN bun install --production --frozen-lockfile
-
-COPY --from=pruner /app/out/full/ .
 
 # Digest must match the BUN_VERSION tag; verify:toolchain enforces it.
 FROM oven/bun:${BUN_VERSION}-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2 AS runtime
@@ -86,14 +92,17 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3001
+ENV WEB_ROOT=/app/apps/web/build
 ENV DATABASE_PATH=/data/laber.db
 ENV DATA_DIR=/data
 
-COPY --from=installer --chown=1001:1001 /app/apps/server ./apps/server
-COPY --from=installer --chown=1001:1001 /app/packages ./packages
-COPY --from=installer --chown=1001:1001 /app/node_modules ./node_modules
-COPY --from=installer --chown=1001:1001 /app/package.json ./package.json
-COPY --from=installer --chown=1001:1001 /app/bunfig.toml ./bunfig.toml
+COPY --from=builder --chown=1001:1001 /app/apps/server ./apps/server
+COPY --from=builder --chown=1001:1001 /app/packages ./packages
+COPY --from=builder --chown=1001:1001 /app/apps/web/build ./apps/web/build
+COPY --from=builder --chown=1001:1001 /app/apps/web/package.json ./apps/web/package.json
+COPY --from=prod-deps --chown=1001:1001 /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=1001:1001 /app/package.json ./package.json
+COPY --from=prod-deps --chown=1001:1001 /app/bunfig.toml ./bunfig.toml
 
 COPY --from=tools /rootfs/ /
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker

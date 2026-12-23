@@ -9,6 +9,7 @@ import { autoHead } from "elysia/auto-head";
 import { auth } from "@laber/auth";
 import { DomainError, type DomainErrorKind } from "./lib/errors";
 import { getSessionUser } from "./lib/auth";
+import { resolveWebRoot, serveSpa } from "./lib/spa";
 import { dashboardRoutes } from "./routes/dashboard";
 import { healthRoutes } from "./routes/health";
 import { setupRoutes } from "./routes/setup";
@@ -25,10 +26,16 @@ async function requireOwner({ request }: { request: Request }) {
   if (!user) return status(401, { error: "Unauthorized" });
 }
 
-export function createApp() {
+function staticRoot(options: { webRoot?: string }): string | undefined {
+  return "webRoot" in options
+    ? resolveWebRoot(options.webRoot)
+    : resolveWebRoot(process.env.WEB_ROOT);
+}
+
+export function createApp(options: { webRoot?: string } = {}) {
   const app = new Elysia()
     .use(healthRoutes)
-    .onError("global", ({ error, set }): unknown => {
+    .onError("global", ({ error, request, set }): unknown => {
       if (error instanceof DomainError) {
         const statusByKind: Record<DomainErrorKind, number> = {
           not_found: 404,
@@ -47,6 +54,8 @@ export function createApp() {
         return { error: "Invalid request" };
       }
       if (error instanceof ElysiaNotFound) {
+        const spa = serveSpa(staticRoot(options), request);
+        if (spa) return spa;
         return new Response("NOT_FOUND", {
           status: 404,
           headers: { "content-type": "text/plain;charset=utf-8" },

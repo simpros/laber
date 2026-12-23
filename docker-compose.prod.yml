@@ -1,12 +1,7 @@
 services:
-  api:
-    build:
-      context: .
-      dockerfile: apps/server/Dockerfile
-      args:
-        BUN_VERSION: ${BUN_VERSION:?Set BUN_VERSION from packageManager - see scripts/bun-version.ts}
-    image: ghcr.io/simpros/laber-api:latest
-    container_name: laber-api
+  laber:
+    image: ghcr.io/simpros/laber:latest
+    container_name: laber
     restart: unless-stopped
     ports:
       - "3001:3001"
@@ -17,25 +12,10 @@ services:
       # Host path bind source for Traefik dynamic config (<HOST_DATA_DIR>/core/dynamic).
       HOST_DATA_DIR: ${HOST_DATA_DIR:-/data}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in your .env file}
-      BETTER_AUTH_BASE_URL: ${BETTER_AUTH_BASE_URL:-http://localhost:3000}
+      BETTER_AUTH_BASE_URL: ${BETTER_AUTH_BASE_URL:-http://localhost:3001}
     volumes:
       - laber_data:/data
       - /var/run/docker.sock:/var/run/docker.sock
-
-  web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args:
-        BUN_VERSION: ${BUN_VERSION:?Set BUN_VERSION from packageManager - see scripts/bun-version.ts}
-    image: ghcr.io/simpros/laber-web:latest
-    container_name: laber-web
-    restart: unless-stopped
-    ports:
-      - "3000:80"
-    depends_on:
-      api:
-        condition: service_healthy
 
 volumes:
   laber_data:

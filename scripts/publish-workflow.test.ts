@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const WORKFLOW_PATH = join(
   import.meta.dir,
   "../.github/workflows/publish-image.yml"
+);
+const PUBLISH_PATH = join(
+  import.meta.dir,
+  "../.github/workflows/publish.yml"
 );
 
 interface WorkflowStep {
@@ -67,7 +71,46 @@ async function withTempDir(body: (dir: string) => Promise<void>) {
   }
 }
 
+async function writePackages(
+  dir: string,
+  server: string,
+  web: string = server
+) {
+  for (const [relative, version] of [
+    ["apps/server/package.json", server],
+    ["apps/web/package.json", web],
+  ] as const) {
+    const path = join(dir, relative);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify({ version }));
+  }
+}
+
 describe("publish workflow", () => {
+  test("pushes the combined ghcr.io/simpros/laber image on laber tags", async () => {
+    const trigger = Bun.YAML.parse(
+      await readFile(PUBLISH_PATH, "utf8")
+    ) as {
+      on?: { push?: { tags?: string[] } };
+      jobs?: {
+        publish?: {
+          uses?: string;
+          with?: { dockerfile?: string };
+        };
+      };
+    };
+    expect(trigger.on?.push?.tags).toEqual(["laber@*"]);
+    expect(trigger.jobs?.publish?.uses).toBe(
+      "./.github/workflows/publish-image.yml"
+    );
+    expect(trigger.jobs?.publish?.with?.dockerfile).toBe("Dockerfile");
+
+    const metadata = steps.find((step) => step.name === "Docker metadata");
+    expect(metadata?.with?.images).toBe(
+      "${{ env.REGISTRY }}/${{ github.repository }}"
+    );
+  });
+
   test("no run script interpolates GitHub expressions", () => {
     const runnerSteps = steps.filter(
       (step) => typeof step.run === "string"
@@ -90,14 +133,13 @@ describe("publish workflow", () => {
     expect(workflow.jobs.publish.environment).toBe("publish");
   });
 
-  test("extract version accepts semver prefixes and writes GITHUB_OUTPUT", async () => {
+  test("extract version accepts semver suffixes and writes GITHUB_OUTPUT", async () => {
     await withTempDir(async (dir) => {
       const output = join(dir, "github-output");
       const result = runShell(
         stepRun("Extract version from tag"),
         {
-          APP: "api",
-          TAG_REF: "refs/tags/api@1.2.3-rc.1+build.4",
+          TAG_REF: "refs/tags/laber@1.2.3-rc.1+build.4",
           GITHUB_OUTPUT: output,
         },
         dir
@@ -109,14 +151,15 @@ describe("publish workflow", () => {
     });
   });
 
-  test("extract version rejects shell metacharacter tags", async () => {
+  test("extract version rejects shell metacharacter and non-laber tags", async () => {
     await withTempDir(async (dir) => {
       const marker = join(dir, "injected");
       const refs = [
-        `refs/tags/api@0.1.0$(touch ${marker})`,
-        `refs/tags/api@0.1.0;touch ${marker}`,
-        `refs/tags/api@0.1.0\`touch ${marker}\``,
-        `refs/tags/api@0.1.0"; touch ${marker} #`,
+        `refs/tags/laber@0.1.0$(touch ${marker})`,
+        `refs/tags/laber@0.1.0;touch ${marker}`,
+        `refs/tags/laber@0.1.0\`touch ${marker}\``,
+        `refs/tags/laber@0.1.0"; touch ${marker} #`,
+        "refs/tags/api@0.1.0",
         "refs/tags/web@0.1.0",
       ];
       for (const ref of refs) {
@@ -124,7 +167,6 @@ describe("publish workflow", () => {
         const result = runShell(
           stepRun("Extract version from tag"),
           {
-            APP: "api",
             TAG_REF: ref,
             GITHUB_OUTPUT: output,
           },
@@ -137,18 +179,16 @@ describe("publish workflow", () => {
     });
   });
 
-  test("verify version treats the tag version as data", async () => {
+  test("verify version treats the tag version as data and checks both packages", async () => {
     await withTempDir(async (dir) => {
       const marker = join(dir, "injected");
       const malicious = `$(touch ${marker})`;
-      const packagePath = join(dir, "package.json");
       const output = join(dir, "github-output");
-      await writeFile(packagePath, JSON.stringify({ version: malicious }));
+      await writePackages(dir, malicious);
 
       const result = runShell(
         stepRun("Verify version matches package.json"),
         {
-          PACKAGE_PATH: packagePath,
           TAG_VERSION: malicious,
           GITHUB_OUTPUT: output,
         },
@@ -157,17 +197,27 @@ describe("publish workflow", () => {
       expect(result.exitCode).toBe(0);
       expect(existsSync(marker)).toBe(false);
 
-      await writeFile(packagePath, JSON.stringify({ version: "1.2.3" }));
+      await writePackages(dir, "1.2.3");
       const mismatch = runShell(
         stepRun("Verify version matches package.json"),
         {
-          PACKAGE_PATH: packagePath,
           TAG_VERSION: "1.2.4",
           GITHUB_OUTPUT: output,
         },
         dir
       );
       expect(mismatch.exitCode).not.toBe(0);
+
+      await writePackages(dir, "1.2.3", "1.2.4");
+      const diverged = runShell(
+        stepRun("Verify version matches package.json"),
+        {
+          TAG_VERSION: "1.2.3",
+          GITHUB_OUTPUT: output,
+        },
+        dir
+      );
+      expect(diverged.exitCode).not.toBe(0);
     });
   });
 
@@ -179,8 +229,8 @@ describe("publish workflow", () => {
       await writeFile(join(dir, "file.txt"), "x");
       git(["add", "file.txt"], dir);
       git(["commit", "-qm", "init"], dir);
-      git(["tag", "api@0.1.0"], dir);
-      git(["tag", "api@0.2.0"], dir);
+      git(["tag", "laber@0.1.0"], dir);
+      git(["tag", "laber@0.2.0"], dir);
 
       const marker = join(dir, "injected");
       const output = join(dir, "github-output");
@@ -188,7 +238,6 @@ describe("publish workflow", () => {
       const result = runShell(
         stepRun("Check if this is the highest version"),
         {
-          APP: "api",
           VERSION: malicious,
           GITHUB_OUTPUT: output,
         },
