@@ -197,8 +197,7 @@ export default function CorePage() {
               Core Services
             </h1>
             <p className="text-text-secondary mt-1 text-sm">
-              Traefik reverse proxy with optional Cloudflare tunnel and DNS
-              companion
+              Traefik reverse proxy with Cloudflare ACME certificates
             </p>
           </div>
 

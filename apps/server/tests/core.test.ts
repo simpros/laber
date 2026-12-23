@@ -35,6 +35,16 @@ describe("GET /api/core", () => {
     };
     expect(data.config.ROOT_DOMAIN).toBeDefined();
     expect(data.config.CF_DNS_API_TOKEN.isSecret).toBe(true);
+    expect(Object.keys(data.config).sort()).toEqual([
+      "ACME_EMAIL",
+      "CF_DNS_API_TOKEN",
+      "EXTRA_NETWORKS",
+      "HTTP_TIMEOUT",
+      "LOG_LEVEL",
+      "POLLING_INTERVAL",
+      "PROPAGATION_TIMEOUT",
+      "ROOT_DOMAIN",
+    ]);
     expect(Array.isArray(data.coreServices)).toBe(true);
     expect(typeof data.isConfigured).toBe("boolean");
   });

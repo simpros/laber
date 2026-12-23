@@ -87,16 +87,10 @@ describe("getCoreComposeContent", () => {
       ]);
     });
 
-    it("does not include tunnel service", () => {
+    it("emits only the reverse-proxy service", () => {
       const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
-      expect(parsed.services.tunnel).toBeUndefined();
-    });
-
-    it("does not include cloudflare-companion service", () => {
-      const result = getCoreComposeContent(minimalConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"]).toBeUndefined();
+      expect(Object.keys(parsed.services)).toEqual(["reverse-proxy"]);
     });
   });
 
@@ -209,13 +203,8 @@ describe("getCoreComposeContent", () => {
     });
 
     it("never embeds secret values in the compose file", () => {
-      const result = getCoreComposeContent({
-        ...minimalConfig,
-        tunnelToken: "super-secret-tunnel",
-        zoneId: "super-secret-zone",
-      });
+      const result = getCoreComposeContent(minimalConfig);
       expect(result).not.toContain("test-token-123");
-      expect(result).not.toContain("super-secret-tunnel");
     });
 
     it("omits CLOUDFLARE timeout env vars when config keys are unset", () => {
@@ -251,15 +240,11 @@ describe("getCoreComposeContent", () => {
         ...minimalConfig,
         rootDomain: hostile,
         acmeEmail: "ops@example.com",
-        zoneId: "zone-abc-123",
       });
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"]).toBeDefined();
       expect(parsed.evil).toBeUndefined();
       expect(parsed.services["reverse-proxy"].labels).toBeUndefined();
-      expect(
-        parsed.services["cloudflare-companion"].environment.TARGET_DOMAIN
-      ).toBe(hostile);
       expect(result).not.toContain(hostile);
     });
   });
@@ -276,11 +261,7 @@ describe("getCoreComposeContent", () => {
 
   describe("image pinning", () => {
     it("pins every service image away from mutable latest tags", () => {
-      const result = getCoreComposeContent({
-        ...minimalConfig,
-        tunnelToken: "tunnel-token",
-        zoneId: "zone-abc-123",
-      });
+      const result = getCoreComposeContent(minimalConfig);
       const parsed = parse(result);
       const services = parsed.services as Record<
         string,
@@ -289,15 +270,12 @@ describe("getCoreComposeContent", () => {
       const images = Object.values(services).map(
         (service) => service.image
       );
-      expect(images).toHaveLength(3);
+      expect(images).toHaveLength(1);
       for (const image of images) {
         expect(image).not.toMatch(/:latest(@|$)/);
       }
-      expect(parsed.services.tunnel.image).toMatch(
-        /^cloudflare\/cloudflared:[^:]+@sha256:[0-9a-f]{64}$/
-      );
-      expect(parsed.services["cloudflare-companion"].image).toMatch(
-        /^ghcr\.io\/tiredofit\/docker-traefik-cloudflare-companion:[^:]+@sha256:[0-9a-f]{64}$/
+      expect(parsed.services["reverse-proxy"].image).toBe(
+        "traefik:v3.8.2"
       );
     });
   });
@@ -480,278 +458,14 @@ describe("getCoreComposeContent", () => {
     });
   });
 
-  describe("config with tunnel token", () => {
-    const tunnelConfig: CoreConfig = {
-      ...minimalConfig,
-      tunnelToken: "my-tunnel-token",
-    };
-
-    it("adds tunnel service", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel).toBeDefined();
-    });
-
-    it("uses a pinned cloudflare/cloudflared image", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.image).toBe(
-        "cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4"
-      );
-    });
-
-    it("sets no-new-privileges security opt", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.security_opt).toEqual([
-        "no-new-privileges:true",
-      ]);
-    });
-
-    it("sets tunnel container name", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.container_name).toBe("laber-tunnel");
-    });
-
-    it("sets tunnel command to 'tunnel run'", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.command).toBe("tunnel run");
-    });
-
-    it("references TUNNEL_TOKEN instead of embedding the secret", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.environment.TUNNEL_TOKEN).toBe(
-        "${TUNNEL_TOKEN}"
-      );
-    });
-
-    it("connects tunnel to main network", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.networks).toContain("main");
-    });
-
-    it("sets restart policy to unless-stopped", () => {
-      const result = getCoreComposeContent(tunnelConfig);
-      const parsed = parse(result);
-      expect(parsed.services.tunnel.restart).toBe("unless-stopped");
-    });
-  });
-
-  describe("config with zone ID", () => {
-    const zoneConfig: CoreConfig = {
-      ...minimalConfig,
-      zoneId: "zone-abc-123",
-    };
-
-    it("adds cloudflare-companion service", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"]).toBeDefined();
-    });
-
-    it("uses pinned companion image", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"].image).toBe(
-        "ghcr.io/tiredofit/docker-traefik-cloudflare-companion:7.4.0@sha256:9aa01b6d0914e6578ea492d1fefa9e86cb33e06fcba69e6f9bf695b38e174b3b"
-      );
-    });
-
-    it("sets no-new-privileges security opt", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"].security_opt).toEqual(
-        ["no-new-privileges:true"]
-      );
-    });
-
-    it("sets companion container name", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"].container_name).toBe(
-        "laber-cloudflare-companion"
-      );
-    });
-
-    it("references the API token for CF_TOKEN instead of embedding it", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.CF_TOKEN
-      ).toBe("${CF_DNS_API_TOKEN}");
-    });
-
-    it("sets TARGET_DOMAIN from rootDomain", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.TARGET_DOMAIN
-      ).toBe("example.com");
-    });
-
-    it("sets DOMAIN1 from rootDomain", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.DOMAIN1
-      ).toBe("example.com");
-    });
-
-    it("sets DOMAIN1_ZONE_ID from zoneId", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.DOMAIN1_ZONE_ID
-      ).toBe("zone-abc-123");
-    });
-
-    it("sets DOMAIN1_PROXIED to true", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.DOMAIN1_PROXIED
-      ).toBe("true");
-    });
-
-    it("references the API token in the companion instead of embedding it", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment
-          .CF_DNS_API_TOKEN
-      ).toBe("${CF_DNS_API_TOKEN}");
-    });
-
-    it("defaults HTTP_TIMEOUT to 180", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.HTTP_TIMEOUT
-      ).toBe("180");
-    });
-
-    it("defaults POLLING_INTERVAL to 30", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment
-          .POLLING_INTERVAL
-      ).toBe("30");
-    });
-
-    it("defaults PROPAGATION_TIMEOUT to 300", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment
-          .PROPAGATION_TIMEOUT
-      ).toBe("300");
-    });
-
-    it("defaults DNS_TTL to 1", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.DNS_TTL
-      ).toBe("1");
-    });
-
-    it("mounts docker socket as read-only", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"].volumes).toContain(
-        "/var/run/docker.sock:/var/run/docker.sock:ro"
-      );
-    });
-
-    it("connects companion to main network", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"].networks).toContain(
-        "main"
-      );
-    });
-
-    it("sets restart policy to unless-stopped", () => {
-      const result = getCoreComposeContent(zoneConfig);
-      const parsed = parse(result);
-      expect(parsed.services["cloudflare-companion"].restart).toBe(
-        "unless-stopped"
-      );
-    });
-  });
-
-  describe("custom httpTimeout and pollingInterval with zone ID", () => {
-    it("uses provided httpTimeout", () => {
-      const config: CoreConfig = {
-        ...minimalConfig,
-        zoneId: "zone-123",
-        httpTimeout: "60",
-      };
-      const result = getCoreComposeContent(config);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.HTTP_TIMEOUT
-      ).toBe("60");
-    });
-
-    it("uses provided pollingInterval", () => {
-      const config: CoreConfig = {
-        ...minimalConfig,
-        zoneId: "zone-123",
-        pollingInterval: "10",
-      };
-      const result = getCoreComposeContent(config);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment
-          .POLLING_INTERVAL
-      ).toBe("10");
-    });
-
-    it("uses provided propagationTimeout", () => {
-      const config: CoreConfig = {
-        ...minimalConfig,
-        zoneId: "zone-123",
-        propagationTimeout: "600",
-      };
-      const result = getCoreComposeContent(config);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment
-          .PROPAGATION_TIMEOUT
-      ).toBe("600");
-    });
-
-    it("uses provided ttl", () => {
-      const config: CoreConfig = {
-        ...minimalConfig,
-        zoneId: "zone-123",
-        ttl: "120",
-      };
-      const result = getCoreComposeContent(config);
-      const parsed = parse(result);
-      expect(
-        parsed.services["cloudflare-companion"].environment.DNS_TTL
-      ).toBe("120");
-    });
-  });
-
   describe("full config with all options", () => {
-    it("includes all three services", () => {
+    it("emits only the reverse-proxy service", () => {
       const config: CoreConfig = {
         rootDomain: "mysite.dev",
         cfDnsApiToken: "full-token",
-        zoneId: "full-zone-id",
-        tunnelToken: "full-tunnel-token",
         httpTimeout: "90",
         pollingInterval: "15",
         propagationTimeout: "120",
-        ttl: "60",
         logLevel: "WARN",
         acmeEmail: "ops@mysite.dev",
       };
@@ -759,8 +473,7 @@ describe("getCoreComposeContent", () => {
       const parsed = parse(result);
 
       expect(parsed.services["reverse-proxy"]).toBeDefined();
-      expect(parsed.services.tunnel).toBeDefined();
-      expect(parsed.services["cloudflare-companion"]).toBeDefined();
+      expect(Object.keys(parsed.services)).toEqual(["reverse-proxy"]);
     });
   });
 
@@ -771,35 +484,33 @@ describe("getCoreComposeContent", () => {
       expect(parsed.services["reverse-proxy"]).toBeDefined();
     });
 
-    it("is present with tunnel token only", () => {
+    it("is present with timeout options only", () => {
       const config: CoreConfig = {
         ...minimalConfig,
-        tunnelToken: "tok",
+        httpTimeout: "60",
+        pollingInterval: "10",
+        propagationTimeout: "600",
       };
       const result = getCoreComposeContent(config);
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"]).toBeDefined();
-    });
-
-    it("is present with zone ID only", () => {
-      const config: CoreConfig = {
-        ...minimalConfig,
-        zoneId: "zone",
-      };
-      const result = getCoreComposeContent(config);
-      const parsed = parse(result);
-      expect(parsed.services["reverse-proxy"]).toBeDefined();
+      expect(Object.keys(parsed.services)).toEqual(["reverse-proxy"]);
     });
 
     it("is present with all options", () => {
       const config: CoreConfig = {
         ...minimalConfig,
-        tunnelToken: "tok",
-        zoneId: "zone",
+        extraNetworks: "auth, monitor",
+        httpTimeout: "60",
+        pollingInterval: "10",
+        propagationTimeout: "600",
+        acmeEmail: "ops@example.com",
+        logLevel: "DEBUG",
       };
       const result = getCoreComposeContent(config);
       const parsed = parse(result);
       expect(parsed.services["reverse-proxy"]).toBeDefined();
+      expect(Object.keys(parsed.services)).toEqual(["reverse-proxy"]);
     });
   });
 
@@ -813,8 +524,7 @@ describe("getCoreComposeContent", () => {
       const parsed = parse(
         getCoreComposeContent({
           ...extraConfig,
-          tunnelToken: "tok",
-          zoneId: "zone",
+          httpTimeout: "60",
         })
       );
       expect(parsed.services["reverse-proxy"].networks).toEqual([
@@ -830,10 +540,7 @@ describe("getCoreComposeContent", () => {
       for (const name of ["main", "auth", "monitor"]) {
         expect(parsed.networks[name]).toEqual({ name, external: true });
       }
-      expect(parsed.services.tunnel.networks).toEqual([CORE_NETWORK]);
-      expect(parsed.services["cloudflare-companion"].networks).toEqual([
-        CORE_NETWORK,
-      ]);
+      expect(Object.keys(parsed.services)).toEqual(["reverse-proxy"]);
     });
 
     it("keeps the docker provider pin on the core network", () => {
@@ -898,6 +605,12 @@ describe("getCoreComposeContent", () => {
       });
       const envContent = await captureEnv();
       expect(envContent).toContain("CF_DNS_API_TOKEN=tok");
+      expect(
+        envContent
+          .trim()
+          .split("\n")
+          .map((line) => line.split("=")[0])
+      ).toEqual(["CF_DNS_API_TOKEN"]);
       expect(envContent).not.toContain("ROOT_DOMAIN=");
       expect(envContent).not.toContain("HTTP_TIMEOUT=");
       expect(envContent).not.toContain("POLLING_INTERVAL=");

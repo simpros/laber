@@ -12,10 +12,6 @@ import { parseExtraNetworks } from "./core-networks";
 
 // Digest pins keep third-party images immutable across core redeploys.
 const TRAEFIK_IMAGE = "traefik:v3.8.2";
-const CLOUDFLARED_IMAGE =
-  "cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4";
-const CLOUDFLARE_COMPANION_IMAGE =
-  "ghcr.io/tiredofit/docker-traefik-cloudflare-companion:7.4.0@sha256:9aa01b6d0914e6578ea492d1fefa9e86cb33e06fcba69e6f9bf695b38e174b3b";
 
 export type CoreCompose = {
   services: Record<string, Record<string, unknown>>;
@@ -34,8 +30,7 @@ export function buildCoreCompose(
 ): CoreComposeResult {
   const acmeEmail = config.acmeEmail ?? `admin@${config.rootDomain}`;
   const logLevel = config.logLevel ?? "INFO";
-  const ttl = config.ttl ?? "1";
-  // Only the proxy joins the extra networks; the tunnel and companion need only the core network.
+  // The proxy joins every configured network.
   const networks = [
     CORE_NETWORK,
     ...parseExtraNetworks(config.extraNetworks),
@@ -47,9 +42,6 @@ export function buildCoreCompose(
   const envVars: Record<string, string> = {
     CF_DNS_API_TOKEN: config.cfDnsApiToken,
   };
-  if (config.tunnelToken) {
-    envVars.TUNNEL_TOKEN = config.tunnelToken;
-  }
   for (const field of CORE_PROXY_TIMEOUT_KEYS) {
     const value = config[field.prop];
     if (!value) continue;
@@ -96,50 +88,6 @@ export function buildCoreCompose(
       networks,
     },
   };
-
-  if (config.tunnelToken) {
-    services.tunnel = {
-      image: CLOUDFLARED_IMAGE,
-      container_name: "laber-tunnel",
-      restart: "unless-stopped",
-      security_opt: ["no-new-privileges:true"],
-      command: "tunnel run",
-      environment: {
-        TUNNEL_TOKEN: "${TUNNEL_TOKEN}",
-      },
-      networks: [CORE_NETWORK],
-    };
-  }
-
-  if (config.zoneId) {
-    const companionEnvironment: Record<string, string> = {
-      CF_TOKEN: "${CF_DNS_API_TOKEN}",
-      TARGET_DOMAIN: config.rootDomain,
-      DOMAIN1: config.rootDomain,
-      DOMAIN1_ZONE_ID: config.zoneId,
-      DOMAIN1_PROXIED: "true",
-      TRAEFIK_FILTER_LABEL: "proxy-public",
-      DOCKER_HOST: "unix:///var/run/docker.sock",
-      REFRESH_ENTRIES: "true",
-      LOG_TYPE: "CONSOLE",
-      CF_DNS_API_TOKEN: "${CF_DNS_API_TOKEN}",
-      DNS_TTL: ttl,
-    };
-    for (const field of CORE_PROXY_TIMEOUT_KEYS) {
-      companionEnvironment[field.key] =
-        config[field.prop] ?? field.defaultValue;
-    }
-    services["cloudflare-companion"] = {
-      image: CLOUDFLARE_COMPANION_IMAGE,
-      container_name: "laber-cloudflare-companion",
-      restart: "unless-stopped",
-      security_opt: ["no-new-privileges:true"],
-      environment: companionEnvironment,
-      // Label watching needs the Docker API; the socket mount grants daemon access despite :ro.
-      volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"],
-      networks: [CORE_NETWORK],
-    };
-  }
 
   return {
     compose: {
