@@ -195,11 +195,19 @@ export function ensureManagedSecretDir(filePath: string): string {
   return target;
 }
 
+// Compose bind-mounts secret files with their host mode, so a non-root
+// service user (e.g. Grafana, uid 472) needs other-read; the 0700 parent
+// directories keep them unreachable from the host by anyone but root.
+export const MANAGED_SECRET_FILE_MODE = 0o644;
+
 export function writeFileAtomic(filePath: string, content: string): void {
   const tempPath = `${filePath}.${nanoid(8)}.tmp`;
   try {
-    writeFileSync(tempPath, content, { encoding: "utf-8", mode: 0o600 });
-    chmodSync(tempPath, 0o600);
+    writeFileSync(tempPath, content, {
+      encoding: "utf-8",
+      mode: MANAGED_SECRET_FILE_MODE,
+    });
+    chmodSync(tempPath, MANAGED_SECRET_FILE_MODE);
     renameSync(tempPath, filePath);
   } catch (e) {
     try {

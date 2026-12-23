@@ -1,6 +1,9 @@
 import Docker from "dockerode";
 import type { ContainerInfo } from "./types";
-import { TRAEFIK_CONTAINER, TRAEFIK_SERVICE } from "./core-identity";
+import {
+  selectTraefikContainer,
+  TRAEFIK_SERVICE_LABEL_FILTER,
+} from "./traefik-container";
 
 export type { ContainerInfo };
 
@@ -143,17 +146,10 @@ export async function connectTraefikToNetwork(
   networkName: string
 ): Promise<void> {
   const containers = await getDocker().listContainers({
-    all: true,
-    filters: {
-      name: [TRAEFIK_CONTAINER],
-    },
+    filters: { label: [TRAEFIK_SERVICE_LABEL_FILTER] },
   });
 
-  const traefik = containers.find(
-    (c) =>
-      c.Names.some((n) => n === `/${TRAEFIK_CONTAINER}`) ||
-      c.Labels["com.docker.compose.service"] === TRAEFIK_SERVICE
-  );
+  const traefik = selectTraefikContainer(containers);
 
   if (!traefik) {
     throw new Error(

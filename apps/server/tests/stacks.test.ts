@@ -468,7 +468,7 @@ describe("POST /api/stacks/:name/deploy", () => {
     const cloneSecretPath = join(composePath, "..", "mysecret.txt");
     expect(existsSync(cloneSecretPath)).toBe(false);
     expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
-    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(statSync(managedPath).mode & 0o777).toBe(0o644);
     expect(statSync(getStackSecretsDir(stack.id)).mode & 0o777).toBe(
       0o700
     );
@@ -568,7 +568,7 @@ describe("POST /api/stacks/:name/deploy", () => {
     );
     expect(restartRes.status).toBe(200);
     expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
-    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(statSync(managedPath).mode & 0o777).toBe(0o644);
     expect(existsSync(restartComposePath)).toBe(false);
   });
 

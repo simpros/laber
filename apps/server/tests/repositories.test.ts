@@ -552,7 +552,7 @@ describe("repositories", () => {
     expect(deployRes.status).toBe(200);
     const managedPath = getManagedSecretPath(stack.id, "mysecret");
     expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
-    expect(statSync(managedPath).mode & 0o777).toBe(0o600);
+    expect(statSync(managedPath).mode & 0o777).toBe(0o644);
     expect(statSync(getStackSecretsDir(stack.id)).mode & 0o777).toBe(
       0o700
     );

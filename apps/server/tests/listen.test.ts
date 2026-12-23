@@ -1,9 +1,13 @@
 import "./setup";
 import { describe, expect, it } from "bun:test";
 import { createApp } from "../src/app";
-import { listen } from "../src/listen";
+import { listen, SERVER_IDLE_TIMEOUT_SECONDS } from "../src/listen";
 
 describe("HTTP server listen", () => {
+  it("disables the idle timeout so multi-minute deploys are not reset", () => {
+    expect(SERVER_IDLE_TIMEOUT_SECONDS).toBe(0);
+  });
+
   it("keeps a response that stays quiet past Bun's 10s default open", async () => {
     const app = createApp().get("/__idle-timeout", async () => {
       await Bun.sleep(12_500);
