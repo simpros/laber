@@ -18,8 +18,8 @@ type CoreKeyDef = {
 
 const HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-// Traefik's Host(...) rule parser and companion domains need a plain hostname;
-// lowercase and drop a trailing root dot to keep stored values canonical.
+// Traefik's Host(...) rule parser needs a plain hostname; lowercase and drop
+// a trailing root dot to keep stored values canonical.
 function normalizeRootDomain(raw: string): string {
   const value = raw.trim().toLowerCase().replace(/\.$/, "");
   if (value === "") return "";
@@ -49,13 +49,6 @@ export const CORE_KEYS = [
   { key: "ACME_EMAIL", prop: "acmeEmail", secret: false, required: false },
   { key: "LOG_LEVEL", prop: "logLevel", secret: false, required: false },
   {
-    key: "TUNNEL_TOKEN",
-    prop: "tunnelToken",
-    secret: true,
-    required: false,
-  },
-  { key: "ZONE_ID", prop: "zoneId", secret: true, required: false },
-  {
     key: "HTTP_TIMEOUT",
     prop: "httpTimeout",
     secret: false,
@@ -79,7 +72,6 @@ export const CORE_KEYS = [
     proxyEnv: "CLOUDFLARE_PROPAGATION_TIMEOUT",
     defaultValue: "300",
   },
-  { key: "TTL", prop: "ttl", secret: false, required: false },
   {
     key: "EXTRA_NETWORKS",
     prop: "extraNetworks",

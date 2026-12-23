@@ -24,7 +24,6 @@ describe("buildComposeEnv", () => {
       LANG: "en_US.UTF-8",
       BETTER_AUTH_SECRET: "super-secret",
       CF_DNS_API_TOKEN: "cf-token",
-      TUNNEL_TOKEN: "tunnel-token",
       ARBITRARY_SERVER_ENV: "leak",
     });
     expect(env).toEqual({
@@ -47,11 +46,9 @@ describe("buildComposeEnv", () => {
   it("never forwards server secrets from the process environment", () => {
     process.env.BETTER_AUTH_SECRET = "test-server-secret";
     process.env.CF_DNS_API_TOKEN = "cf-secret";
-    process.env.TUNNEL_TOKEN = "tunnel-secret";
     const env = buildComposeEnv();
     expect(env.BETTER_AUTH_SECRET).toBeUndefined();
     expect(env.CF_DNS_API_TOKEN).toBeUndefined();
-    expect(env.TUNNEL_TOKEN).toBeUndefined();
     expect(Object.values(env)).not.toContain("test-server-secret");
     expect(Object.values(env)).not.toContain("cf-secret");
   });

@@ -35,36 +35,20 @@ export const CORE_KEY_META: Record<CoreKey, CoreKeyMeta> = {
       "isolated stack network whose services pin traefik.docker.network; " +
       "leave empty when sharing main is fine.",
   },
-  TUNNEL_TOKEN: {
-    label: "Tunnel Token",
-  },
-  ZONE_ID: {
-    label: "Zone ID",
-  },
   HTTP_TIMEOUT: {
     label: "HTTP Timeout",
     placeholder: "60",
-    hint:
-      "Traefik's Cloudflare ACME timeout; also sets the companion " +
-      "HTTP_TIMEOUT when ZONE_ID is set.",
+    hint: "Traefik's Cloudflare ACME timeout.",
   },
   POLLING_INTERVAL: {
     label: "Polling Interval",
     placeholder: "10",
-    hint:
-      "Traefik's Cloudflare ACME polling interval; also sets the companion " +
-      "POLLING_INTERVAL when ZONE_ID is set.",
+    hint: "Traefik's Cloudflare ACME polling interval.",
   },
   PROPAGATION_TIMEOUT: {
     label: "Propagation Timeout",
     placeholder: "3600",
-    hint:
-      "Traefik's Cloudflare ACME propagation timeout; also sets the " +
-      "companion PROPAGATION_TIMEOUT when ZONE_ID is set.",
-  },
-  TTL: {
-    label: "TTL",
-    placeholder: "300",
+    hint: "Traefik's Cloudflare ACME propagation timeout.",
   },
 };
 
@@ -100,8 +84,6 @@ export const CORE_KEY_SECTIONS: CoreKeySection[] = [
     "POLLING_INTERVAL",
     "PROPAGATION_TIMEOUT",
   ]),
-  section("tunnel", "Cloudflare Tunnel", true, ["TUNNEL_TOKEN"]),
-  section("companion", "Cloudflare Companion", true, ["ZONE_ID", "TTL"]),
 ];
 
 export const CORE_KEY_ENTRIES: CoreKeyEntry[] = CORE_KEY_SECTIONS.flatMap(
