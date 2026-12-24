@@ -38,8 +38,23 @@ mock.module("../src/lib/docker-engine.ts", () => ({
     dockerStub.connectTraefikToNetwork(networkName),
   stopContainer: (containerId: string) =>
     dockerStub.stopContainer(containerId),
+  startContainer: (containerId: string) =>
+    dockerStub.startContainer(containerId),
+  getContainerArchive: (options: { container: string; path: string }) =>
+    dockerStub.getContainerArchive(options),
   removeContainer: (containerId: string) =>
     dockerStub.removeContainer(containerId),
+}));
+
+mock.module("../src/lib/backups/docker-cli.ts", () => ({
+  execInContainer: (
+    options: { container: string; argv: string[]; user?: string },
+    signal?: AbortSignal
+  ) => dockerStub.execInContainer(options, signal),
+  captureVolumeArchive: (
+    options: { volume: string; helperImage: string },
+    signal?: AbortSignal
+  ) => dockerStub.captureVolumeArchive(options, signal),
 }));
 
 mock.module("../src/lib/compose-cli.ts", () => ({

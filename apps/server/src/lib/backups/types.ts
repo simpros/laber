@@ -1,0 +1,65 @@
+import type { ContainerInfo } from "../types";
+import type { backupJobs } from "@laber/db";
+import type { BackupFile } from "./archive";
+
+export type BackupJobRow = typeof backupJobs.$inferSelect;
+
+export type BackupDockerHelpers = {
+  getArchive: (
+    container: string,
+    containerPath: string
+  ) => Promise<Uint8Array>;
+  exec: (
+    container: string,
+    argv: string[],
+    user?: string
+  ) => Promise<{ exitCode: number; output: string }>;
+  captureVolume: (
+    volume: string,
+    helperImage: string
+  ) => Promise<Uint8Array>;
+  stop: (container: string) => Promise<void>;
+  start: (container: string) => Promise<void>;
+};
+
+export type BackupRecipeContext = {
+  job: BackupJobRow;
+  stack: { id: string; name: string; relativePath: string } | null;
+  containers: ContainerInfo[];
+  config: unknown;
+  log: (chunk: string) => void;
+  signal: AbortSignal;
+  workDir: string;
+  docker: BackupDockerHelpers;
+};
+
+export type BackupRecipeOutput = {
+  files: BackupFile[];
+  manifest?: Record<string, unknown>;
+  imageRefs?: string[];
+};
+
+export type RecipeFieldKind = "text" | "string-list";
+
+export type RecipeFieldMeta = {
+  name: string;
+  label: string;
+  kind: RecipeFieldKind;
+  required: boolean;
+  placeholder?: string;
+  help?: string;
+  defaultValue?: string | string[];
+};
+
+export type RecipeMeta = {
+  kind: string;
+  label: string;
+  description: string;
+  fields: RecipeFieldMeta[];
+};
+
+export type BackupRecipe = RecipeMeta & {
+  parseConfig: (input: unknown) => unknown;
+  backup: (ctx: BackupRecipeContext) => Promise<BackupRecipeOutput>;
+  restore?: (ctx: BackupRecipeContext) => Promise<void>;
+};

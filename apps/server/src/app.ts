@@ -18,6 +18,7 @@ import { coreRoutes } from "./routes/core";
 import { repositoryRoutes } from "./routes/repositories";
 import { activityRoutes } from "./routes/activity";
 import { logRoutes } from "./routes/logs";
+import { backupRoutes } from "./routes/backups";
 
 async function requireOwner({ request }: { request: Request }) {
   if (request.method === "OPTIONS") return;
@@ -72,6 +73,7 @@ export function createApp(options: { webRoot?: string } = {}) {
         .use(repositoryRoutes)
         .use(activityRoutes)
         .use(logRoutes)
+        .use(backupRoutes)
     )
     .use(autoHead());
 

@@ -44,6 +44,24 @@ const defaults = {
     _networkName: string
   ): Promise<void> => {},
   stopContainer: async (_containerId: string): Promise<void> => {},
+  startContainer: async (_containerId: string): Promise<void> => {},
+  getContainerArchive: unavailable as (_options: {
+    container: string;
+    path: string;
+  }) => Promise<Uint8Array>,
+  execInContainer: async (
+    _options: { container: string; argv: string[]; user?: string },
+    _signal?: AbortSignal
+  ): Promise<{ exitCode: number; output: string }> => ({
+    exitCode: 0,
+    output: "",
+  }),
+  captureVolumeArchive: async (
+    _options: { volume: string; helperImage: string },
+    _signal?: AbortSignal
+  ): Promise<Uint8Array> => {
+    throw new Error("Docker is not available in tests");
+  },
   removeContainer: async (_containerId: string): Promise<void> => {},
   downProject: async (_options: {
     projectName: string;

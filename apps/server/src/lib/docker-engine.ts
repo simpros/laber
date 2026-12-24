@@ -164,6 +164,24 @@ export async function stopContainer(containerId: string): Promise<void> {
   await getDocker().getContainer(containerId).stop();
 }
 
+export async function startContainer(containerId: string): Promise<void> {
+  await getDocker().getContainer(containerId).start();
+}
+
+export async function getContainerArchive(options: {
+  container: string;
+  path: string;
+}): Promise<Uint8Array> {
+  const stream = await getDocker()
+    .getContainer(options.container)
+    .getArchive({ path: options.path });
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of stream as AsyncIterable<Uint8Array>) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function removeContainer(containerId: string): Promise<void> {
   await getDocker().getContainer(containerId).remove();
 }

@@ -10,5 +10,16 @@ export type {
   RepositoryWire,
   StackEnvVarWire,
   StackWire,
+  BackupJobWire,
+  BackupJobLastRunWire,
+  BackupDestinationWire,
+  BackupArtifactWire,
+  BackupRunWire,
+  BackupRecipeWire,
 } from "./lib/wire";
+export type {
+  RecipeFieldMeta,
+  RecipeFieldKind,
+  RecipeMeta,
+} from "./lib/backups/types";
 export type { StackStatus } from "@laber/db";
