@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import StableLabel from "@/components/StableLabel";
 
 export default function ConfirmDialog({
@@ -22,6 +22,9 @@ export default function ConfirmDialog({
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
+  // Not an effect dependency: re-running would move focus back to the opener.
+  const onEscape = useEffectEvent(onCancel);
+
   useEffect(() => {
     const previous =
       document.activeElement instanceof HTMLElement
@@ -29,14 +32,14 @@ export default function ConfirmDialog({
         : null;
     confirmRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
+      if (event.key === "Escape") onEscape();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       if (previous?.isConnected) previous.focus();
     };
-  }, [onCancel]);
+  }, []);
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">

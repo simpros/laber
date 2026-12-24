@@ -1,5 +1,7 @@
 import {
   useEffect,
+  useEffectEvent,
+  useRef,
   useState,
   type FormEvent,
   type InputHTMLAttributes,
@@ -49,6 +51,7 @@ export default function HostDrawer({
   host: HostWire | null;
   onClose: () => void;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState(host?.name ?? "");
   const [sshHost, setSshHost] = useState(host?.sshHost ?? "");
   const [sshPort, setSshPort] = useState(
@@ -63,20 +66,27 @@ export default function HostDrawer({
   const saveMutation = useSaveHost(host?.id ?? null);
   const hasStoredKey = host?.hasPrivateKey ?? false;
 
+  // Stay open while saving, or a rejected save would fail silently.
+  function requestClose() {
+    if (!saveMutation.isPending) onClose();
+  }
+  const onEscape = useEffectEvent(requestClose);
+
   useEffect(() => {
     const opener =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    panelRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onEscape();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       if (opener?.isConnected) opener.focus();
     };
-  }, [onClose]);
+  }, []);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -103,14 +113,16 @@ export default function HostDrawer({
         className="drawer-backdrop fixed inset-0 z-40 bg-black/40"
         aria-label="Close host editor"
         tabIndex={-1}
-        onClick={onClose}
+        onClick={requestClose}
       />
       <div
+        ref={panelRef}
         id="host-drawer"
         role="dialog"
         aria-modal="true"
         aria-labelledby="host-drawer-title"
-        className="drawer safe-area bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-full max-w-md flex-col border-l shadow-2xl sm:w-[420px]"
+        tabIndex={-1}
+        className="drawer safe-area bg-surface-1 border-border fixed top-0 right-0 z-50 flex h-dvh w-full max-w-md flex-col border-l shadow-2xl outline-none sm:w-[420px]"
       >
         <div className="border-border flex items-center justify-between border-b px-5 py-4">
           <h2 id="host-drawer-title" className="text-sm font-semibold">
@@ -118,8 +130,9 @@ export default function HostDrawer({
           </h2>
           <button
             type="button"
-            onClick={onClose}
-            className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 active:scale-[0.96]"
+            onClick={requestClose}
+            disabled={saveMutation.isPending}
+            className="text-text-muted hover:bg-surface-2 hover:text-text-primary rounded-md p-1.5 active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50"
             aria-label="Close host editor"
           >
             <Icon>

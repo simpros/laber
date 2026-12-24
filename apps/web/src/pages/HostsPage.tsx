@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { HostWire } from "@laber/api-client";
 import { Button, Icon } from "@laber/ui";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -133,12 +133,11 @@ export default function HostsPage() {
   const [editing, setEditing] = useState<HostWire | "new" | null>(null);
   const [deleting, setDeleting] = useState<HostWire | null>(null);
 
-  const closeEditor = useCallback(() => setEditing(null), []);
   const deletePending = deleteMutation.isPending;
   // Stay open while deleting, or a rejected delete would fail silently.
-  const closeDelete = useCallback(() => {
+  function closeDelete() {
     if (!deletePending) setDeleting(null);
-  }, [deletePending]);
+  }
 
   function openDelete(host: HostWire) {
     deleteMutation.reset();
@@ -201,7 +200,7 @@ export default function HostsPage() {
       {editing !== null && (
         <HostDrawer
           host={editing === "new" ? null : editing}
-          onClose={closeEditor}
+          onClose={() => setEditing(null)}
         />
       )}
 

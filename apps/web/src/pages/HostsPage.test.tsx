@@ -16,7 +16,7 @@ type Captured = { path: string; method: string; body: unknown };
 
 let requests: Captured[];
 let hosts: HostWire[];
-let respond: (request: Captured) => Response;
+let respond: (request: Captured) => Response | Promise<Response>;
 
 const nas: HostWire = {
   id: "host-1",
@@ -145,6 +145,26 @@ describe("HostsPage delete", () => {
     expect(screen.queryByText(error)).toBeNull();
   });
 
+  it("does not return focus to the row while a delete is pending", async () => {
+    const response = Promise.withResolvers<Response>();
+    respond = () => response.promise;
+    await renderPage();
+    const opener = screen.getByRole("button", { name: "Delete host nas" });
+    opener.focus();
+    fireEvent.click(opener);
+    click("Delete host");
+    await screen.findByRole("button", { name: "Deleting..." });
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    response.resolve(Response.json({ deleted: true }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).toBeNull()
+    );
+    expect(document.activeElement).toBe(opener);
+  });
+
   it("closes the dialog and drops the row on success", async () => {
     respond = () => {
       hosts = [];
@@ -169,7 +189,7 @@ describe("HostsPage drawer", () => {
     expect(field("Remote root").value).toBe("/opt/laber");
     expect(
       screen.getByRole("dialog").contains(document.activeElement)
-    ).toBe(false);
+    ).toBe(true);
     fill("Name", " media ");
     fill("SSH host", "media.lan");
     fill("User", "deploy");
@@ -214,6 +234,29 @@ describe("HostsPage drawer", () => {
     submit("Save changes");
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0]?.body).toMatchObject({ sshPrivateKey: "" });
+  });
+
+  it("stays open while a save is pending so a rejection is shown", async () => {
+    const error = "A host with this name already exists";
+    const response = Promise.withResolvers<Response>();
+    respond = () => response.promise;
+    await renderPage();
+    click("Edit host nas");
+    submit("Save changes");
+    await screen.findByRole("button", { name: "Saving..." });
+    fireEvent.keyDown(window, { key: "Escape" });
+    for (const button of screen.getAllByRole("button", {
+      name: "Close host editor",
+    })) {
+      fireEvent.click(button);
+    }
+    response.resolve(Response.json({ error }, { status: 409 }));
+    expect(
+      await within(screen.getByRole("dialog")).findByText(error)
+    ).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows API validation errors and keeps the draft", async () => {
