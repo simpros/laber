@@ -1,7 +1,12 @@
+import { join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
 import { ActionFailedError } from "../../errors";
-import { filesFromContainerArchive, type BackupFile } from "../archive";
+import {
+  containerArchiveEntryName,
+  inspectTarFile,
+  type BackupFile,
+} from "../archive";
 import type { BackupRecipe, BackupRecipeContext } from "../types";
 import {
   containerName,
@@ -91,31 +96,36 @@ export const containerFilesRecipe: BackupRecipe = {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
     return stopContainers(ctx, config.stop, async () => {
       const files: BackupFile[] = [];
-      for (const containerPath of config.paths) {
+      for (const [index, containerPath] of config.paths.entries()) {
         if (ctx.signal.aborted) throw new Error("Backup aborted");
         ctx.log(
           `Capturing ${containerPath} from ${config.container}...\n`
         );
-        let tar: Uint8Array;
+        const destPath = join(ctx.workDir, `path-${index}.tar`);
         try {
-          tar = await ctx.docker.getArchive(
+          await ctx.docker.getArchive(
             config.container,
-            containerPath
+            containerPath,
+            destPath
           );
         } catch (error) {
           throw new ActionFailedError(
             `Could not read ${containerPath} from ${config.container}: ${errorMessage(error)}`
           );
         }
-        const captured = await filesFromContainerArchive({
-          containerPath,
-          tarBytes: tar,
-          prefix: "files",
-        });
+        const inspected = await inspectTarFile(destPath);
+        if (inspected.entries === 0) {
+          throw new ActionFailedError(
+            `Path ${containerPath} produced no files in ${config.container}`
+          );
+        }
         ctx.log(
-          `Captured ${captured.length} file(s) from ${containerPath}\n`
+          `Captured ${inspected.entries} entry(ies) from ${containerPath}\n`
         );
-        files.push(...captured);
+        files.push({
+          name: containerArchiveEntryName(containerPath),
+          path: destPath,
+        });
       }
       return { files };
     });

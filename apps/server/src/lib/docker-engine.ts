@@ -1,3 +1,5 @@
+import { createWriteStream, rmSync } from "fs";
+import { pipeline } from "stream/promises";
 import Docker from "dockerode";
 import type { ContainerInfo } from "./types";
 import {
@@ -171,15 +173,17 @@ export async function startContainer(containerId: string): Promise<void> {
 export async function getContainerArchive(options: {
   container: string;
   path: string;
-}): Promise<Uint8Array> {
+  destPath: string;
+}): Promise<void> {
   const stream = await getDocker()
     .getContainer(options.container)
     .getArchive({ path: options.path });
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of stream as AsyncIterable<Uint8Array>) {
-    chunks.push(chunk);
+  try {
+    await pipeline(stream, createWriteStream(options.destPath));
+  } catch (error) {
+    rmSync(options.destPath, { force: true });
+    throw error;
   }
-  return Buffer.concat(chunks);
 }
 
 export async function removeContainer(containerId: string): Promise<void> {

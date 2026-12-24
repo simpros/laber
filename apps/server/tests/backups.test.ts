@@ -1,26 +1,112 @@
 import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
-import { readdirSync, existsSync } from "fs";
+import { readdirSync, existsSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import {
   db,
   backupJobs,
   backupDestinations,
   backupArtifacts,
+  backupRuns,
   repositories,
   stacks,
   coreConfig,
+  stackEnvVars,
+  stackSecrets,
+  stackConfigArchive,
 } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { dockerStub, resetDockerStub } from "./docker-stub";
-import { TEST_DATA_DIR } from "./setup";
-import { buildGzipArchive } from "../src/lib/backups/archive";
+import { getBackupsRoot, getBackupsTmpRoot } from "../src/lib/config";
+import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
 import {
   buildDockerExecArgv,
   buildVolumeArchiveArgv,
 } from "../src/lib/backups/docker-argv";
+
+type TarTestEntry = {
+  name: string;
+  content?: string | Uint8Array;
+  type?: string;
+  mode?: number;
+  uid?: number;
+  gid?: number;
+  linkname?: string;
+};
+
+function writeTarField(
+  header: Uint8Array,
+  offset: number,
+  length: number,
+  value: number
+): void {
+  const text = value.toString(8).padStart(length - 1, "0");
+  for (let i = 0; i < length - 1; i++) {
+    header[offset + i] = text.charCodeAt(i);
+  }
+  header[offset + length - 1] = 0;
+}
+
+function buildTar(entries: TarTestEntry[]): Uint8Array<ArrayBuffer> {
+  const encoder = new TextEncoder();
+  const blocks: Uint8Array[] = [];
+  for (const entry of entries) {
+    const header = new Uint8Array(512);
+    const name = encoder.encode(entry.name);
+    header.set(name.subarray(0, 100), 0);
+    writeTarField(header, 100, 8, entry.mode ?? 0o644);
+    writeTarField(header, 108, 8, entry.uid ?? 0);
+    writeTarField(header, 116, 8, entry.gid ?? 0);
+    const content =
+      typeof entry.content === "string"
+        ? encoder.encode(entry.content)
+        : (entry.content ?? new Uint8Array());
+    const type = entry.type ?? "0";
+    writeTarField(
+      header,
+      124,
+      12,
+      type === "0" || type === "7" ? content.length : 0
+    );
+    writeTarField(header, 136, 12, 1700000000);
+    header.fill(32, 148, 156);
+    header[156] = type.charCodeAt(0);
+    if (entry.linkname) {
+      header.set(encoder.encode(entry.linkname).subarray(0, 100), 157);
+    }
+    header.set(encoder.encode("ustar"), 257);
+    header[262] = 0;
+    header[263] = 48;
+    header[264] = 48;
+    header.set(encoder.encode("owner"), 265);
+    header.set(encoder.encode("group"), 297);
+    let checksum = 0;
+    for (const byte of header) checksum += byte;
+    const checksumText = checksum.toString(8).padStart(6, "0");
+    for (let i = 0; i < 6; i++) {
+      header[148 + i] = checksumText.charCodeAt(i);
+    }
+    header[154] = 0;
+    header[155] = 32;
+    blocks.push(header);
+    if (type === "0" || type === "7") {
+      blocks.push(content);
+      const pad = (512 - (content.length % 512)) % 512;
+      if (pad > 0) blocks.push(new Uint8Array(pad));
+    }
+  }
+  blocks.push(new Uint8Array(1024));
+  const total = blocks.reduce((sum, block) => sum + block.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const block of blocks) {
+    out.set(block, offset);
+    offset += block.length;
+  }
+  return out;
+}
 
 let cookie = "";
 
@@ -281,6 +367,40 @@ describe("backup runs", () => {
       { key: "PUBLIC_KEY", value: "public-value", isSecret: false },
       { key: "SECRET_KEY", value: "secret-value", isSecret: true },
     ]);
+    await db.insert(stackEnvVars).values([
+      {
+        stackId: stack.id,
+        key: "PUBLIC_ENV",
+        value: "public-env-value",
+        isSecret: false,
+      },
+      {
+        stackId: stack.id,
+        key: "SECRET_ENV",
+        value: "stack-env-secret-value",
+        isSecret: true,
+      },
+    ]);
+    await db.insert(stackSecrets).values({
+      stackId: stack.id,
+      name: "SECRET_FILE",
+      value: "stack-file-secret-value",
+    });
+    await db.insert(stackConfigArchive).values({
+      repositoryId: repo.id,
+      relativePath: "stacks/archived-stack",
+      name: "archived-stack",
+      envVars: JSON.stringify([
+        {
+          key: "ARCHIVE_SECRET",
+          value: "archive-env-secret",
+          isSecret: true,
+        },
+      ]),
+      secrets: JSON.stringify([
+        { name: "ARCHIVE_FILE", value: "archive-file-secret" },
+      ]),
+    });
 
     const job = await createJob({
       name: "sqlite-nightly",
@@ -355,6 +475,22 @@ describe("backup runs", () => {
       configDump.stacks.some((s: { id: string }) => s.id === stack.id)
     ).toBe(true);
 
+    const dbSnapshot = new Uint8Array(
+      await files.get("db/laber.db")!.arrayBuffer()
+    );
+    const snapshotText = Buffer.from(dbSnapshot).toString("latin1");
+    for (const secret of [
+      "TOP-SECRET-KEY",
+      "secret-value",
+      "stack-env-secret-value",
+      "stack-file-secret-value",
+      "archive-env-secret",
+      "archive-file-secret",
+    ]) {
+      expect(snapshotText).not.toContain(secret);
+    }
+    expect(snapshotText).toContain("public-value");
+
     const runs = await api(`/api/backups/runs?jobId=${job.id}`);
     expect(runs.json.runs).toHaveLength(1);
     expect(runs.json.runs[0].artifacts).toHaveLength(1);
@@ -366,7 +502,7 @@ describe("backup runs", () => {
     expect(listed.stackName).toBe("backup-stack");
     expect(listed.lastRun.status).toBe("success");
 
-    const tmpDir = join(TEST_DATA_DIR, "tmp");
+    const tmpDir = getBackupsTmpRoot();
     if (existsSync(tmpDir)) {
       expect(readdirSync(tmpDir)).toEqual([]);
     }
@@ -381,15 +517,22 @@ describe("backup runs", () => {
       }
       return { exitCode: 0, output: "" };
     };
-    dockerStub.getContainerArchive = async ({ path }) => {
+    const manifestTar = buildTar([
+      { name: "manifest.json", content: "{}" },
+    ]);
+    const exportTar = buildTar([
+      { name: "export/manifest.json", content: "{}" },
+      { name: "export/doc-1.txt", content: "hello world" },
+    ]);
+    dockerStub.getContainerArchive = async ({ path, destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
       if (path === "/tmp/export/manifest.json") {
-        return buildGzipArchive({ "manifest.json": "{}" });
+        writeFileSync(destPath, manifestTar);
+        return;
       }
       if (path === "/tmp/export") {
-        return buildGzipArchive({
-          "export/manifest.json": "{}",
-          "export/doc-1.txt": "hello world",
-        });
+        writeFileSync(destPath, exportTar);
+        return;
       }
       throw new Error(`unexpected archive path ${path}`);
     };
@@ -423,12 +566,11 @@ describe("backup runs", () => {
     const files = await new Bun.Archive(
       new Uint8Array(await download.arrayBuffer())
     ).files();
-    expect(await files.get("files/tmp/export/manifest.json")?.text()).toBe(
-      "{}"
+    expect(files.has("files/tmp/export/manifest.json")).toBe(false);
+    const capturedTar = new Uint8Array(
+      await files.get("files/tmp/export.tar")!.arrayBuffer()
     );
-    expect(await files.get("files/tmp/export/doc-1.txt")?.text()).toBe(
-      "hello world"
-    );
+    expect(capturedTar).toEqual(exportTar);
   });
 
   it("records failed runs with error and log, cleans up and creates no artifact", async () => {
@@ -480,16 +622,26 @@ describe("backup runs", () => {
     dockerStub.startContainer = async (container) => {
       events.push(`start:${container}`);
     };
-    dockerStub.getContainerArchive = async ({ path }) => {
+    const grafanaTar = buildTar([
+      { name: "grafana/grafana.ini", content: "a=1" },
+      {
+        name: "grafana/provisioning/dashboards.yaml",
+        content: "apiVersion: 1",
+      },
+    ]);
+    const dashboardsTar = buildTar([
+      { name: "dashboards/d.json", content: "{}" },
+    ]);
+    dockerStub.getContainerArchive = async ({ path, destPath }) => {
       events.push(`archive:${path}`);
+      if (!destPath) throw new Error("missing destPath");
       if (path === "/etc/grafana") {
-        return buildGzipArchive({
-          "grafana/grafana.ini": "a=1",
-          "grafana/provisioning/dashboards.yaml": "apiVersion: 1",
-        });
+        writeFileSync(destPath, grafanaTar);
+        return;
       }
       if (path === "/var/lib/grafana/dashboards") {
-        return buildGzipArchive({ "dashboards/d.json": "{}" });
+        writeFileSync(destPath, dashboardsTar);
+        return;
       }
       throw new Error(`unexpected path ${path}`);
     };
@@ -517,17 +669,18 @@ describe("backup runs", () => {
     const files = await new Bun.Archive(
       new Uint8Array(await download.arrayBuffer())
     ).files();
-    expect(await files.get("files/etc/grafana/grafana.ini")?.text()).toBe(
-      "a=1"
-    );
     expect(
-      await files
-        .get("files/etc/grafana/provisioning/dashboards.yaml")
-        ?.text()
-    ).toBe("apiVersion: 1");
+      new Uint8Array(
+        await files.get("files/etc/grafana.tar")!.arrayBuffer()
+      )
+    ).toEqual(grafanaTar);
     expect(
-      await files.get("files/var/lib/grafana/dashboards/d.json")?.text()
-    ).toBe("{}");
+      new Uint8Array(
+        await files
+          .get("files/var/lib/grafana/dashboards.tar")!
+          .arrayBuffer()
+      )
+    ).toEqual(dashboardsTar);
 
     const failureEvents: string[] = [];
     dockerStub.stopContainer = async (container) => {
@@ -565,6 +718,10 @@ describe("backup runs", () => {
     const capturedArg: {
       value: { volume: string; helperImage: string } | null;
     } = { value: null };
+    const volumeTar = buildTar([
+      { name: "file.txt", content: "volume-data" },
+      { name: "nested/x.txt", content: "nested-data" },
+    ]);
     dockerStub.stopContainer = async (container) => {
       events.push(`stop:${container}`);
     };
@@ -572,12 +729,13 @@ describe("backup runs", () => {
       events.push(`start:${container}`);
     };
     dockerStub.captureVolumeArchive = async (options) => {
-      capturedArg.value = options;
+      capturedArg.value = {
+        volume: options.volume,
+        helperImage: options.helperImage,
+      };
       events.push("volume");
-      return buildGzipArchive({
-        "file.txt": "volume-data",
-        "nested/x.txt": "nested-data",
-      });
+      if (!options.destPath) throw new Error("missing destPath");
+      writeFileSync(options.destPath, volumeTar);
     };
 
     const job = await createJob({
@@ -603,11 +761,162 @@ describe("backup runs", () => {
       new Uint8Array(await download.arrayBuffer())
     ).files();
     expect(
-      await files.get("volumes/paperless_media/file.txt")?.text()
-    ).toBe("volume-data");
-    expect(
-      await files.get("volumes/paperless_media/nested/x.txt")?.text()
-    ).toBe("nested-data");
+      new Uint8Array(
+        await files.get("volumes/paperless_media.tar")!.arrayBuffer()
+      )
+    ).toEqual(volumeTar);
+  });
+
+  it("preserves raw Docker tar entries including links, modes and owners", async () => {
+    const rawTar = buildTar([
+      {
+        name: "a",
+        content: "hello",
+        mode: 0o755,
+        uid: 1001,
+        gid: 2002,
+      },
+      {
+        name: "sym",
+        type: "2",
+        linkname: "a",
+        mode: 0o777,
+        uid: 12,
+        gid: 34,
+      },
+      { name: "hard", type: "1", linkname: "a" },
+      { name: "empty/", type: "5", mode: 0o700, uid: 3, gid: 4 },
+      { name: "weird\\name", content: "backslash" },
+    ]);
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(destPath, rawTar);
+    };
+    const job = await createJob({
+      name: "raw-tar-job",
+      recipe: "container-files",
+      config: { container: "demo-1", paths: ["/data/payload"] },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+
+    const download = await downloadArtifact(finished.artifacts[0].id);
+    const files = await new Bun.Archive(
+      new Uint8Array(await download.arrayBuffer())
+    ).files();
+    const storedTar = new Uint8Array(
+      await files.get("files/data/payload.tar")!.arrayBuffer()
+    );
+    expect(storedTar).toEqual(rawTar);
+  });
+
+  it("fails volume runs when the volume is missing and does not stop containers", async () => {
+    const events: string[] = [];
+    dockerStub.volumeExists = async () => false;
+    dockerStub.stopContainer = async (container) => {
+      events.push(`stop:${container}`);
+    };
+    const job = await createJob({
+      name: "missing-volume",
+      recipe: "volume-archive",
+      config: { volume: "typo_volume", stop: ["app-1"] },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("error");
+    expect(finished.error).toContain("does not exist");
+    expect(events).toEqual([]);
+    expect(finished.artifacts).toEqual([]);
+  });
+
+  it("fails volume and container captures that contain no files", async () => {
+    const events: string[] = [];
+    dockerStub.stopContainer = async (container) => {
+      events.push(`stop:${container}`);
+    };
+    dockerStub.startContainer = async (container) => {
+      events.push(`start:${container}`);
+    };
+    dockerStub.captureVolumeArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: ".", type: "5", mode: 0o755 }])
+      );
+    };
+    const volumeJob = await createJob({
+      name: "empty-volume",
+      recipe: "volume-archive",
+      config: { volume: "empty_volume", stop: ["app-1"] },
+    });
+    const volumeRun = await runJob(volumeJob.id);
+    const volumeFinished = await waitRun(volumeRun.id);
+    expect(volumeFinished.status).toBe("error");
+    expect(volumeFinished.error).toContain("produced no files");
+    expect(events).toEqual(["stop:app-1", "start:app-1"]);
+
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(destPath, buildTar([]));
+    };
+    const containerJob = await createJob({
+      name: "empty-container",
+      recipe: "container-files",
+      config: { container: "demo-1", paths: ["/empty"] },
+    });
+    const containerRun = await runJob(containerJob.id);
+    const containerFinished = await waitRun(containerRun.id);
+    expect(containerFinished.status).toBe("error");
+    expect(containerFinished.error).toContain("produced no files");
+    expect(containerFinished.artifacts).toEqual([]);
+  });
+
+  it("recovers runs left running by a restart and cleans temp state", async () => {
+    const job = await createJob({
+      name: "interrupted-job",
+      recipe: "sqlite",
+      config: {},
+    });
+    const [run] = await db
+      .insert(backupRuns)
+      .values({
+        jobId: job.id,
+        trigger: "manual",
+        status: "running",
+        log: "before crash\n",
+        startedAt: new Date(),
+      })
+      .returning();
+    const workDir = join(getBackupsTmpRoot(), `backup-run-${run.id}`);
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(
+      join(workDir, "stopped-containers.json"),
+      JSON.stringify(["db-1"])
+    );
+    const artifactDir = join(getBackupsRoot(), "interrupted-job");
+    mkdirSync(artifactDir, { recursive: true });
+    const partial = join(artifactDir, `thing.tar.gz.partial-${run.id}`);
+    writeFileSync(partial, "partial");
+    const started: string[] = [];
+    dockerStub.startContainer = async (container) => {
+      started.push(container);
+    };
+
+    await recoverInterruptedBackupRuns();
+
+    const [updated] = await db
+      .select()
+      .from(backupRuns)
+      .where(eq(backupRuns.id, run.id));
+    expect(updated.status).toBe("error");
+    expect(updated.error).toContain("Interrupted by restart");
+    expect(updated.error).toContain("db-1");
+    expect(updated.finishedAt).not.toBeNull();
+    expect(updated.log).toContain("before crash");
+    expect(started).toEqual(["db-1"]);
+    expect(existsSync(workDir)).toBe(false);
+    expect(existsSync(partial)).toBe(false);
   });
 
   it("rejects a concurrent run of the same job with 409", async () => {
@@ -626,8 +935,13 @@ describe("backup runs", () => {
       if (calls === 1) return execGate;
       return { exitCode: 0, output: "" };
     };
-    dockerStub.getContainerArchive = async () =>
-      buildGzipArchive({ "export/x.txt": "x" });
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "export/x.txt", content: "x" }])
+      );
+    };
 
     const job = await createJob({
       name: "slow-export",

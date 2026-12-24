@@ -1,7 +1,12 @@
+import { join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
 import { ActionFailedError } from "../../errors";
-import { filesFromVolumeArchive } from "../archive";
+import {
+  inspectTarFile,
+  volumeArchiveEntryName,
+  type BackupFile,
+} from "../archive";
 import type { BackupRecipe } from "../types";
 import {
   containerNameList,
@@ -53,9 +58,15 @@ export const volumeArchiveRecipe: BackupRecipe = {
   async backup(ctx) {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
     const stopped: string[] = [];
-    let files: Awaited<ReturnType<typeof filesFromVolumeArchive>> = [];
+    let files: BackupFile[] = [];
     let failure: unknown;
     try {
+      if (ctx.signal.aborted) throw new Error("Backup aborted");
+      if (!(await ctx.docker.volumeExists(config.volume))) {
+        throw new ActionFailedError(
+          `Docker volume ${config.volume} does not exist`
+        );
+      }
       for (const container of config.stop) {
         ctx.log(`Stopping container ${container}...\n`);
         await ctx.docker.stop(container);
@@ -65,22 +76,33 @@ export const volumeArchiveRecipe: BackupRecipe = {
       ctx.log(
         `Streaming volume ${config.volume} using ${config.helperImage}...\n`
       );
-      let tar: Uint8Array;
+      const destPath = join(ctx.workDir, "volume.tar");
       try {
-        tar = await ctx.docker.captureVolume(
+        await ctx.docker.captureVolume(
           config.volume,
-          config.helperImage
+          config.helperImage,
+          destPath
         );
       } catch (error) {
         throw new ActionFailedError(
           `Could not archive volume ${config.volume}: ${errorMessage(error)}`
         );
       }
-      files = await filesFromVolumeArchive({
-        volume: config.volume,
-        tarBytes: tar,
-      });
-      ctx.log(`Captured ${files.length} file(s) from ${config.volume}\n`);
+      const inspected = await inspectTarFile(destPath);
+      if (inspected.entries === 0) {
+        throw new ActionFailedError(
+          `Volume ${config.volume} produced no files`
+        );
+      }
+      ctx.log(
+        `Captured ${inspected.entries} entry(ies) from ${config.volume}\n`
+      );
+      files = [
+        {
+          name: volumeArchiveEntryName(config.volume),
+          path: destPath,
+        },
+      ];
     } catch (error) {
       failure = error;
     } finally {

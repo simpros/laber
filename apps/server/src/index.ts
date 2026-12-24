@@ -5,6 +5,7 @@ import { listen } from "./listen";
 import { migrateAllStackSecrets } from "./lib/stack-secret-migration";
 import { pruneOrphanStackSecrets } from "./lib/repositories";
 import { pruneOrphanPinTrees } from "./lib/stack-pins";
+import { recoverInterruptedBackupRuns } from "./lib/backups/service";
 
 const logger = getLogger("server");
 
@@ -15,6 +16,14 @@ try {
     error: errorDetails(err),
   });
   process.exit(1);
+}
+
+try {
+  await recoverInterruptedBackupRuns();
+} catch (err) {
+  logger.error("Failed to recover interrupted backup runs: {error}", {
+    error: errorDetails(err),
+  });
 }
 
 const port = Number(process.env.PORT ?? 3001);

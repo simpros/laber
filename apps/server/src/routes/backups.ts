@@ -140,12 +140,12 @@ export const backupRoutes = new Elysia()
     return deleteBackupDestination(params.id);
   })
   .get("/api/backups/artifacts/:id/download", async ({ params }) => {
-    const { bytes, filename } = await readBackupArtifact(params.id);
-    return new Response(bytes.slice().buffer, {
+    const { file, filename, size } = await readBackupArtifact(params.id);
+    return new Response(file.stream(), {
       status: 200,
       headers: {
         "content-type": "application/gzip",
-        "content-length": String(bytes.length),
+        "content-length": String(size),
         "content-disposition": contentDisposition(filename),
       },
     });

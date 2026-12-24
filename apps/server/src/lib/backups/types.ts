@@ -7,17 +7,20 @@ export type BackupJobRow = typeof backupJobs.$inferSelect;
 export type BackupDockerHelpers = {
   getArchive: (
     container: string,
-    containerPath: string
-  ) => Promise<Uint8Array>;
+    containerPath: string,
+    destPath: string
+  ) => Promise<void>;
   exec: (
     container: string,
     argv: string[],
     user?: string
   ) => Promise<{ exitCode: number; output: string }>;
+  volumeExists: (volume: string) => Promise<boolean>;
   captureVolume: (
     volume: string,
-    helperImage: string
-  ) => Promise<Uint8Array>;
+    helperImage: string,
+    destPath: string
+  ) => Promise<void>;
   stop: (container: string) => Promise<void>;
   start: (container: string) => Promise<void>;
 };

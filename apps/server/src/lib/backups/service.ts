@@ -1,8 +1,11 @@
 import {
+  existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "fs";
 import { basename, dirname, join, resolve } from "path";
@@ -27,12 +30,17 @@ import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { isWithin } from "../path-confinement";
 import { appendOutput, createActivity, finishActivity } from "../activity";
 import {
-  buildGzipArchive,
   assertSafeRelativePath,
-  sha256Hex,
+  fingerprintBackupFile,
+  writeGzipArchiveToFile,
+  type ArchiveEntryInput,
   type BackupFile,
 } from "./archive";
-import { captureVolumeArchive, execInContainer } from "./docker-cli";
+import {
+  captureVolumeArchive,
+  execInContainer,
+  volumeExists,
+} from "./docker-cli";
 import { getRecipe, validateRecipeConfig } from "./recipes";
 import type { BackupJobRow } from "./types";
 import {
@@ -575,6 +583,9 @@ function validateRecipeFiles(files: BackupFile[]): BackupFile[] {
   for (const file of files) {
     const safe = assertSafeRelativePath(file.name, "Artifact file");
     file.name = safe;
+    if (file.bytes === undefined && file.path === undefined) {
+      throw new ValidationError(`Recipe produced no content for ${safe}`);
+    }
     if (safe === "manifest.json") {
       throw new ValidationError("Recipe may not produce manifest.json");
     }
@@ -632,6 +643,15 @@ async function executeBackupRun(
 
   const workDir = join(getBackupsTmpRoot(), `backup-run-${run.id}`);
   mkdirSync(workDir, { recursive: true });
+  const stoppedStatePath = join(workDir, "stopped-containers.json");
+  let stoppedContainers: string[] = [];
+  const persistStopped = () => {
+    if (stoppedContainers.length === 0) {
+      rmSync(stoppedStatePath, { force: true });
+      return;
+    }
+    writeFileSync(stoppedStatePath, JSON.stringify(stoppedContainers));
+  };
   const abort = new AbortController();
   let scratchPath: string | null = null;
   let finalPath: string | null = null;
@@ -645,24 +665,45 @@ async function executeBackupRun(
       signal: abort.signal,
       workDir,
       docker: {
-        getArchive: (container, containerPath) =>
-          getContainerArchive({ container, path: containerPath }),
+        getArchive: (container, containerPath, destPath) =>
+          getContainerArchive({
+            container,
+            path: containerPath,
+            destPath,
+          }),
         exec: (container, argv, user) =>
           execInContainer({ container, argv, user }, abort.signal),
-        captureVolume: (volume, helperImage) =>
-          captureVolumeArchive({ volume, helperImage }, abort.signal),
-        stop: (container) => stopContainer(container),
-        start: (container) => startContainer(container),
+        volumeExists: (volume) => volumeExists(volume, abort.signal),
+        captureVolume: (volume, helperImage, destPath) =>
+          captureVolumeArchive(
+            { volume, helperImage, destPath },
+            abort.signal
+          ),
+        stop: async (container) => {
+          await stopContainer(container);
+          if (!stoppedContainers.includes(container)) {
+            stoppedContainers.push(container);
+            persistStopped();
+          }
+        },
+        start: async (container) => {
+          await startContainer(container);
+          stoppedContainers = stoppedContainers.filter(
+            (candidate) => candidate !== container
+          );
+          persistStopped();
+        },
       },
     });
 
     const files = validateRecipeFiles([...output.files]);
     const fileList = [];
     for (const file of files) {
+      const fingerprint = await fingerprintBackupFile(file);
       fileList.push({
         path: file.name,
-        bytes: file.bytes.length,
-        sha256: await sha256Hex(file.bytes),
+        bytes: fingerprint.bytes,
+        sha256: fingerprint.sha256,
       });
     }
     const manifest = {
@@ -684,12 +725,19 @@ async function executeBackupRun(
     };
 
     append(`Packaging ${files.length + 1} file(s) into tar.gz...\n`);
-    const entries: Record<string, string | Uint8Array> = {
-      "manifest.json": `${JSON.stringify(manifest, null, 2)}\n`,
-    };
-    for (const file of files) entries[file.name] = file.bytes;
-    const archiveBytes = await buildGzipArchive(entries);
-    const sha256 = await sha256Hex(archiveBytes);
+    const entries: ArchiveEntryInput[] = [
+      {
+        name: "manifest.json",
+        bytes: new TextEncoder().encode(
+          `${JSON.stringify(manifest, null, 2)}\n`
+        ),
+      },
+      ...files.map((file) =>
+        file.bytes !== undefined
+          ? { name: file.name, bytes: file.bytes }
+          : { name: file.name, path: file.path }
+      ),
+    ];
 
     const timestamp = formatTimestamp(run.startedAt);
     const destinationRoot = getBackupsRoot();
@@ -700,13 +748,17 @@ async function executeBackupRun(
     }
     mkdirSync(dirname(targetPath), { recursive: true });
     scratchPath = `${targetPath}.partial-${run.id}`;
-    writeFileSync(scratchPath, archiveBytes);
+    const archive = await writeGzipArchiveToFile({
+      entries,
+      targetPath: scratchPath,
+      signal: abort.signal,
+    });
     renameSync(scratchPath, targetPath);
     scratchPath = null;
     finalPath = targetPath;
 
     append(
-      `Stored ${key} (${archiveBytes.length} bytes, sha256 ${sha256})\n`
+      `Stored ${key} (${archive.bytes} bytes, sha256 ${archive.sha256})\n`
     );
     append("Backup completed successfully.\n");
     db.transaction((tx) => {
@@ -715,8 +767,8 @@ async function executeBackupRun(
           runId: run.id,
           destinationId: destination.id,
           key,
-          bytes: archiveBytes.length,
-          sha256,
+          bytes: archive.bytes,
+          sha256: archive.sha256,
           manifest: JSON.stringify(manifest),
           createdAt: new Date(),
         })
@@ -833,8 +885,9 @@ export async function startBackupRun(
 }
 
 export async function readBackupArtifact(id: string): Promise<{
-  bytes: Uint8Array;
+  file: ReturnType<typeof Bun.file>;
   filename: string;
+  size: number;
   row: ArtifactRow;
 }> {
   const [artifact] = await db
@@ -860,11 +913,132 @@ export async function readBackupArtifact(id: string): Promise<{
       "Artifact path escapes the destination root"
     );
   }
-  let bytes: Uint8Array;
+  let size: number;
   try {
-    bytes = new Uint8Array(readFileSync(target));
+    size = statSync(target).size;
   } catch {
     throw new NotFoundError("Backup artifact file not found");
   }
-  return { bytes, filename: basename(artifact.key), row: artifact };
+  return {
+    file: Bun.file(target),
+    filename: basename(artifact.key),
+    size,
+    row: artifact,
+  };
+}
+
+function readStoppedContainers(path: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (value): value is string => typeof value === "string"
+    );
+  } catch {
+    return [];
+  }
+}
+
+function removePartialArchives(directory: string): void {
+  if (!existsSync(directory)) return;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      removePartialArchives(fullPath);
+    } else if (entry.isFile() && entry.name.includes(".partial-")) {
+      rmSync(fullPath, { force: true });
+    }
+  }
+}
+
+async function restartRecordedContainers(
+  containers: string[]
+): Promise<{ restarted: string[]; failed: string[] }> {
+  const restarted: string[] = [];
+  const failed: string[] = [];
+  for (const container of containers) {
+    try {
+      await startContainer(container);
+      restarted.push(container);
+    } catch (error) {
+      failed.push(`${container} (${errorMessage(error)})`);
+      logger.error(
+        "Failed to restart container {container} after interrupted backup: {error}",
+        { container, error: errorMessage(error) }
+      );
+    }
+  }
+  return { restarted, failed };
+}
+
+export async function recoverInterruptedBackupRuns(): Promise<void> {
+  const tmpRoot = getBackupsTmpRoot();
+  const workDirs = new Map<string, string>();
+  if (existsSync(tmpRoot)) {
+    for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (!entry.name.startsWith("backup-run-")) continue;
+      const runId = entry.name.slice("backup-run-".length);
+      workDirs.set(runId, join(tmpRoot, entry.name));
+    }
+  }
+  const stoppedByRun = new Map<string, string[]>();
+  for (const [runId, workDir] of workDirs) {
+    const stopped = readStoppedContainers(
+      join(workDir, "stopped-containers.json")
+    );
+    if (stopped.length > 0) stoppedByRun.set(runId, stopped);
+  }
+
+  const runningRuns = await db
+    .select()
+    .from(backupRuns)
+    .where(eq(backupRuns.status, "running"));
+  const runningIds = new Set(runningRuns.map((run) => run.id));
+  for (const run of runningRuns) {
+    const stopped = stoppedByRun.get(run.id) ?? [];
+    const { restarted, failed } = await restartRecordedContainers(stopped);
+    const messageParts = ["Interrupted by restart"];
+    if (restarted.length > 0) {
+      messageParts.push(`restarted container(s): ${restarted.join(", ")}`);
+    }
+    if (failed.length > 0) {
+      messageParts.push(
+        `failed to restart container(s): ${failed.join(", ")}`
+      );
+    }
+    const message = messageParts.join("; ");
+    const note = `Backup interrupted by restart.\n${message}\n`;
+    const log = `${run.log ?? ""}${run.log ? "\n" : ""}${note}`;
+    await db
+      .update(backupRuns)
+      .set({
+        status: "error",
+        error: message,
+        log,
+        finishedAt: new Date(),
+      })
+      .where(eq(backupRuns.id, run.id));
+  }
+
+  for (const [runId, stopped] of stoppedByRun) {
+    if (runningIds.has(runId)) continue;
+    const { restarted, failed } = await restartRecordedContainers(stopped);
+    if (restarted.length > 0 || failed.length > 0) {
+      logger.warn(
+        "Recovered leftover backup temp state for run {runId}: restarted={restarted} failed={failed}",
+        {
+          runId,
+          restarted: restarted.join(","),
+          failed: failed.join(","),
+        }
+      );
+    }
+  }
+
+  for (const workDir of workDirs.values()) {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+  removePartialArchives(getBackupsRoot());
+  removePartialArchives(tmpRoot);
 }

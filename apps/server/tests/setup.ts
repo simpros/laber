@@ -1,4 +1,4 @@
-import { mkdtempSync } from "fs";
+import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { mock } from "bun:test";
@@ -40,8 +40,17 @@ mock.module("../src/lib/docker-engine.ts", () => ({
     dockerStub.stopContainer(containerId),
   startContainer: (containerId: string) =>
     dockerStub.startContainer(containerId),
-  getContainerArchive: (options: { container: string; path: string }) =>
-    dockerStub.getContainerArchive(options),
+  getContainerArchive: async (options: {
+    container: string;
+    path: string;
+    destPath?: string;
+  }) => {
+    const result = await dockerStub.getContainerArchive(options);
+    if (result instanceof Uint8Array) {
+      if (!options.destPath) return result;
+      writeFileSync(options.destPath, result);
+    }
+  },
   removeContainer: (containerId: string) =>
     dockerStub.removeContainer(containerId),
 }));
@@ -51,10 +60,22 @@ mock.module("../src/lib/backups/docker-cli.ts", () => ({
     options: { container: string; argv: string[]; user?: string },
     signal?: AbortSignal
   ) => dockerStub.execInContainer(options, signal),
-  captureVolumeArchive: (
-    options: { volume: string; helperImage: string },
+  volumeExists: (volume: string, signal?: AbortSignal) =>
+    dockerStub.volumeExists(volume, signal),
+  captureVolumeArchive: async (
+    options: {
+      volume: string;
+      helperImage: string;
+      destPath?: string;
+    },
     signal?: AbortSignal
-  ) => dockerStub.captureVolumeArchive(options, signal),
+  ) => {
+    const result = await dockerStub.captureVolumeArchive(options, signal);
+    if (result instanceof Uint8Array) {
+      if (!options.destPath) return result;
+      writeFileSync(options.destPath, result);
+    }
+  },
 }));
 
 mock.module("../src/lib/compose-cli.ts", () => ({

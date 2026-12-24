@@ -1,7 +1,12 @@
+import { join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
 import { ActionFailedError } from "../../errors";
-import { filesFromContainerArchive, type BackupFile } from "../archive";
+import {
+  containerArchiveEntryName,
+  inspectTarFile,
+  type BackupFile,
+} from "../archive";
 import type { BackupRecipe } from "../types";
 import {
   argvList,
@@ -89,19 +94,17 @@ export const execExportRecipe: BackupRecipe = {
         );
       }
 
-      for (const requiredPath of config.requirePaths) {
+      for (const [index, requiredPath] of config.requirePaths.entries()) {
         ctx.log(`Verifying required path ${requiredPath}...\n`);
+        const destPath = join(ctx.workDir, `verify-${index}.tar`);
         try {
-          const tar = await ctx.docker.getArchive(
+          await ctx.docker.getArchive(
             config.container,
-            requiredPath
+            requiredPath,
+            destPath
           );
-          const verified = await filesFromContainerArchive({
-            containerPath: requiredPath,
-            tarBytes: tar,
-            prefix: "verify",
-          });
-          if (verified.length === 0) {
+          const verified = await inspectTarFile(destPath);
+          if (verified.entries === 0) {
             throw new Error("archive is empty");
           }
         } catch (error) {
@@ -111,31 +114,34 @@ export const execExportRecipe: BackupRecipe = {
         }
       }
 
-      for (const outputPath of config.outputPaths) {
+      for (const [index, outputPath] of config.outputPaths.entries()) {
         if (ctx.signal.aborted) throw new Error("Backup aborted");
         ctx.log(`Capturing output ${outputPath}...\n`);
-        let tar: Uint8Array;
+        const destPath = join(ctx.workDir, `output-${index}.tar`);
         try {
-          tar = await ctx.docker.getArchive(config.container, outputPath);
+          await ctx.docker.getArchive(
+            config.container,
+            outputPath,
+            destPath
+          );
         } catch (error) {
           throw new ActionFailedError(
             `Could not read output ${outputPath} from ${config.container}: ${errorMessage(error)}`
           );
         }
-        const captured = await filesFromContainerArchive({
-          containerPath: outputPath,
-          tarBytes: tar,
-          prefix: "files",
-        });
-        if (captured.length === 0) {
+        const captured = await inspectTarFile(destPath);
+        if (captured.entries === 0) {
           throw new ActionFailedError(
             `Output path ${outputPath} produced no files in ${config.container}`
           );
         }
         ctx.log(
-          `Captured ${captured.length} file(s) from ${outputPath}\n`
+          `Captured ${captured.entries} entry(ies) from ${outputPath}\n`
         );
-        files.push(...captured);
+        files.push({
+          name: containerArchiveEntryName(outputPath),
+          path: destPath,
+        });
       }
     } catch (error) {
       failure = error;
