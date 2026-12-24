@@ -32,6 +32,7 @@ if (!process.env.TEST_WORKER_INDEX) {
 const apiEnv = {
   PORT: String(API_PORT),
   DATA_DIR: E2E_DATA_DIR,
+  HOST_DATA_DIR: E2E_DATA_DIR,
   MIGRATIONS_FOLDER: join(__dirname, "../../packages/db/drizzle"),
   BETTER_AUTH_SECRET: "e2e-test-secret-key-for-testing-only",
   BETTER_AUTH_BASE_URL: BASE_URL,

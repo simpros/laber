@@ -32,8 +32,10 @@ FROM base AS state
 COPY --from=runtime /etc/passwd /tmp/passwd
 COPY --from=runtime /etc/group /tmp/group
 
-RUN mkdir -p /data /rootfs/etc \
-    && chown 1001:1001 /data \
+# Pre-create the nested mount point: Docker would create /data/core as root in a
+# fresh volume, and the server could not write its compose file there.
+RUN mkdir -p /data/core/dynamic /rootfs/etc \
+    && chown -R 1001:1001 /data \
     && printf 'app:x:1001:1001:app:/data:/usr/sbin/nologin\n' >> /tmp/passwd \
     && printf 'app:x:1001:\n' >> /tmp/group \
     && cp /tmp/passwd /rootfs/etc/passwd \

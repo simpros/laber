@@ -15,7 +15,7 @@ import BackupRestoreDialog, {
 import ConfirmDialog from "@/components/ConfirmDialog";
 import StableLabel from "@/components/StableLabel";
 import { logTone } from "@/lib/status-tone";
-import { timeAgo } from "@/lib/utils";
+import { formatBytes, timeAgo } from "@/lib/utils";
 import {
   useBackupDestinations,
   useBackupJobs,
@@ -29,15 +29,6 @@ import {
 } from "@/lib/queries/backups";
 import { useStacks } from "@/lib/queries/stacks";
 import { toErrorMessage } from "@/lib/queries/actions";
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
 
 function formatDateTime(iso: string): string {
   const date = new Date(iso);

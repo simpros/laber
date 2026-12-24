@@ -83,6 +83,12 @@ docker compose -f docker-compose.prod.yml up -d
   (`<HOST_DATA_DIR>/core/dynamic` is mounted into the core proxy); the default
   is `/data`, which must exist on the Docker host rather than only inside the
   container.
+- `docker-compose.prod.yml` also mounts `<HOST_DATA_DIR>/core/dynamic` into
+  laber at the same path, so the Traefik page can manage its `.yml`/`.yaml`
+  files. laber runs as uid 1001 and needs write access to that directory:
+  `sudo install -d -o 1001 -g 1001 /data/core/dynamic`.
+  If Traefik was never deployed from an existing `laber_data` volume, Docker
+  creates `core` in that volume as root; `chown 1001:1001` it once.
 - Build the combined image locally with
   `sh scripts/build-image.sh -t laber:local` (it derives `BUN_VERSION` from
   the `packageManager` pin).

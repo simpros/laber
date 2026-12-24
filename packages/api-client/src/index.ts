@@ -17,6 +17,7 @@ export type {
   BackupRunWire,
   ContainerInfo,
   CoreConfigEntry,
+  CoreDynamicFile,
   CoreKey,
   RecipeFieldKind,
   RecipeFieldMeta,
