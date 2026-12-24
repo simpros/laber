@@ -1,4 +1,6 @@
 import type {
+  HostWire,
+  LocalHostWire,
   RepositoryWire,
   StackStatus,
   StackWire,
@@ -32,8 +34,28 @@ export function previewFetcher(mode: string | null) {
     "stopped",
     "error",
   ];
+  const localHost: LocalHostWire = {
+    id: "local",
+    name: "Local",
+    isLocal: true,
+  };
+  const remoteHosts = ["nas", `${service}-europe-central`].map(
+    (name, i): HostWire => ({
+      ...timestamps,
+      id: `northwind-host-${i}`,
+      name,
+      isLocal: false,
+      sshHost: `${name}.infrastructure.example.org`,
+      sshPort: 22 + i * 65000,
+      sshUser: "deploy",
+      remoteRoot: "/opt/laber",
+      hasPrivateKey: i === 0,
+      stackCount: Math.floor((count + 1 - i) / 3),
+    })
+  );
   const stacks = Array.from({ length: count }, (_, i) => {
     const name = names[i] ?? `edge-station-${i}`;
+    const host = i % 3 === 0 ? null : remoteHosts[(i % 3) - 1];
     const stack: StackWire = {
       ...timestamps,
       id: `northwind-station-${i}`,
@@ -44,9 +66,9 @@ export function previewFetcher(mode: string | null) {
       networkName: null,
       pinnedCommit: null,
       presentInMain: true,
-      hostId: null,
-      hostName: "Local",
-      hostIsLocal: true,
+      hostId: host?.id ?? null,
+      hostName: host?.name ?? localHost.name,
+      hostIsLocal: host === null,
       status: statuses[i % statuses.length],
     };
     return {
@@ -77,6 +99,11 @@ export function previewFetcher(mode: string | null) {
     }
     const path = new URL(request.url).pathname;
     if (path === "/api/stacks") return Response.json(stacks);
+    if (path === "/api/hosts") {
+      return Response.json({
+        hosts: count ? [localHost, ...remoteHosts] : [localHost],
+      });
+    }
     if (path === "/api/repositories") {
       return Response.json({ repositories: count ? [repo] : [], stacks });
     }

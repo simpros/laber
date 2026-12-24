@@ -7,6 +7,7 @@ export default function ConfirmDialog({
   confirmLabel,
   pendingLabel,
   pending,
+  error,
   onConfirm,
   onCancel,
 }: {
@@ -15,6 +16,7 @@ export default function ConfirmDialog({
   confirmLabel: string;
   pendingLabel: string;
   pending: boolean;
+  error?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -57,6 +59,14 @@ export default function ConfirmDialog({
         <p className="text-text-secondary mt-2 text-sm wrap-anywhere">
           {message}
         </p>
+        {error && (
+          <p
+            role="alert"
+            className="text-danger mt-3 text-sm wrap-anywhere"
+          >
+            {error}
+          </p>
+        )}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"

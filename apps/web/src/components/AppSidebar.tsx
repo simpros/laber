@@ -6,7 +6,13 @@ import { leaveApp, signOut, useSession } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 import { useActivity } from "@/lib/activity";
 
-type NavIconName = "grid" | "layers" | "cpu" | "repository" | "backup";
+type NavIconName =
+  | "grid"
+  | "layers"
+  | "cpu"
+  | "server"
+  | "repository"
+  | "backup";
 
 const NAV_ICONS: Record<NavIconName, ReactNode> = {
   grid: (
@@ -28,6 +34,13 @@ const NAV_ICONS: Record<NavIconName, ReactNode> = {
     <>
       <rect x="4" y="4" width="8" height="8" rx="1" />
       <path d="M6.5 1.5V4M9.5 1.5V4M6.5 12V14.5M9.5 12V14.5M1.5 6.5H4M1.5 9.5H4M12 6.5H14.5M12 9.5H14.5" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="2" y="2.5" width="12" height="4.5" rx="1" />
+      <rect x="2" y="9" width="12" height="4.5" rx="1" />
+      <path d="M4.5 4.75h.01M4.5 11.25h.01" />
     </>
   ),
   repository: (
@@ -53,6 +66,7 @@ const nav: Array<{ to: string; label: string; icon: NavIconName }> = [
 
 const bottomNav: Array<{ to: string; label: string; icon: NavIconName }> =
   [
+    { to: "/hosts", label: "Hosts", icon: "server" },
     {
       to: "/settings/repository",
       label: "Repository",

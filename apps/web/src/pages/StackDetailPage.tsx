@@ -13,6 +13,8 @@ import StackSecretsEditor from "@/components/StackSecretsEditor";
 import StackComposeView from "@/components/StackComposeView";
 import StackDeploymentLogs from "@/components/StackDeploymentLogs";
 import LiveStackLogs from "@/components/LiveStackLogs";
+import HostBadge from "@/components/HostBadge";
+import StackHostControl from "@/components/StackHostControl";
 import StackPinControl from "@/components/StackPinControl";
 import MutationNotice from "@/components/MutationNotice";
 import LifecycleToolbar from "@/components/LifecycleToolbar";
@@ -93,7 +95,10 @@ export default function StackDetailPage({
   return (
     <QueryStatus query={query} failedMessage="Failed to load stack">
       {(data) => {
-        const lifecycleActions = stackLifecycleActions(stackIsRunning(data));
+        const lifecycleActions = stackLifecycleActions(
+          stackIsRunning(data),
+          data.containers.length > 0
+        );
 
         return (
     <div className="space-y-6">
@@ -114,6 +119,12 @@ export default function StackDetailPage({
           <p className="text-text-muted mt-1 font-mono text-xs break-words">
             {data.stack.relativePath}/{data.stack.composeFile}
           </p>
+          <div className="mt-2 flex">
+            <HostBadge
+              name={data.stack.hostName}
+              isLocal={data.stack.hostIsLocal}
+            />
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -131,6 +142,13 @@ export default function StackDetailPage({
         pendingLabel="Updating stack..."
         errorFallback="Action failed"
         linkActivity
+      />
+
+      <StackHostControl
+        key={`host-${name}`}
+        stack={data.stack}
+        containerCount={data.containers.length}
+        actionPending={actionMutation.isPending}
       />
 
       <StackPinControl
