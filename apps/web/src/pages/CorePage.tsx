@@ -189,12 +189,12 @@ export default function CorePage() {
   }
 
   return (
-    <QueryStatus query={query} failedMessage="Failed to load core">
+    <QueryStatus query={query} failedMessage="Failed to load Traefik">
       {(data) => (
         <div className="space-y-8">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">
-              Core Services
+              Traefik
             </h1>
             <p className="text-text-secondary mt-1 text-sm">
               Traefik reverse proxy with Cloudflare ACME certificates
@@ -203,7 +203,7 @@ export default function CorePage() {
 
           <MutationNotice
             mutation={actionMutation}
-            pendingLabel="Updating core services..."
+            pendingLabel="Updating Traefik..."
             errorFallback="Action failed"
             linkActivity
           />

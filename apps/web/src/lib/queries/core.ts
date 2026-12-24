@@ -57,7 +57,7 @@ export const CORE_STATUS_ACTIONS: LifecycleActionItem<CoreAction>[] = [
 
 export const CORE_DEPLOY_ACTION: LifecycleActionItem<CoreAction> = {
   action: "deploy",
-  label: "Deploy Core Stack",
+  label: "Deploy Traefik",
   pendingLabel: "Deploying...",
   variant: "primary",
 };

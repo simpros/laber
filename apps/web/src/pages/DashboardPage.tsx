@@ -66,12 +66,12 @@ export default function DashboardPage() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card>
-              <CardHeader title="Core Services" />
+              <CardHeader title="Traefik" />
               <div className="p-5">
                 {!data.coreConfigured ? (
                   <div className="py-4 text-center">
                     <p className="text-text-secondary text-sm">
-                      Core stack not configured
+                      Traefik not configured
                     </p>
                     <Link
                       to="/core"
@@ -82,7 +82,7 @@ export default function DashboardPage() {
                   </div>
                 ) : data.coreServices.length === 0 ? (
                   <p className="text-text-muted text-sm">
-                    No core containers running
+                    No Traefik container running
                   </p>
                 ) : (
                   <div className="space-y-2.5">
@@ -126,7 +126,7 @@ export default function DashboardPage() {
                         </StatusBadge>
                         <span className="text-text-secondary wrap-anywhere">
                           {log.isCore
-                            ? "core"
+                            ? "Traefik"
                             : (log.stackId ?? "unknown")}
                         </span>
                         <span className="text-text-muted font-mono text-xs">

@@ -22,11 +22,11 @@ test.describe("Dashboard", () => {
     await expect(page.getByText("Repositories")).toBeVisible();
   });
 
-  test("should display Core Services section", async ({ page }) => {
+  test("should display Traefik section", async ({ page }) => {
     await page.goto("/");
 
     await expect(
-      page.getByRole("heading", { name: "Core Services" })
+      page.getByRole("heading", { name: "Traefik" })
     ).toBeVisible();
   });
 
@@ -38,11 +38,11 @@ test.describe("Dashboard", () => {
     ).toBeVisible();
   });
 
-  test("should show core stack not configured message", async ({ page }) => {
+  test("should show Traefik not configured message", async ({ page }) => {
     await page.goto("/");
 
     await expect(
-      page.getByText("Core stack not configured")
+      page.getByText("Traefik not configured")
     ).toBeVisible();
   });
 
@@ -52,7 +52,7 @@ test.describe("Dashboard", () => {
     await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Stacks" })).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "Core Services" })
+      page.getByRole("link", { name: "Traefik" })
     ).toBeVisible();
   });
 });

@@ -293,7 +293,7 @@ describe("POST /api/core/deploy|stop|restart", () => {
     );
     expect(res.status).toBe(500);
     const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("Deploying core services failed");
+    expect(body.error).toContain("Deploying Traefik failed");
     expect(body.error).not.toContain("core blew up");
 
     const logs = await db

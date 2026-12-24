@@ -188,7 +188,7 @@ export function runCoreOp(op: CoreOp): Promise<{ output: string }> {
     {
       projectName: CORE_PROJECT,
       composePath: getCoreComposePath(),
-      label: "core services",
+      label: "Traefik",
     }
   );
 }
