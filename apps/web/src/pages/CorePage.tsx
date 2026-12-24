@@ -20,8 +20,10 @@ import {
   coreConfigSave,
   useCore,
   useCoreAction,
+  useCoreDynamicFiles,
   type CoreAction,
 } from "@/lib/queries/core";
+import CoreDynamicConfig from "@/components/CoreDynamicConfig";
 import SecretBadge from "@/components/SecretBadge";
 import MutationNotice from "@/components/MutationNotice";
 import QueryStatus from "@/components/QueryStatus";
@@ -179,6 +181,11 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
 
 export default function CorePage() {
   const query = useCore();
+  const dynamicFiles = useCoreDynamicFiles();
+  // Render both at once; a late file list would push the config form down.
+  const pageQuery = dynamicFiles.isPending
+    ? { ...query, isPending: true, data: undefined }
+    : query;
 
   const actionMutation = useCoreAction();
 
@@ -189,7 +196,7 @@ export default function CorePage() {
   }
 
   return (
-    <QueryStatus query={query} failedMessage="Failed to load Traefik">
+    <QueryStatus query={pageQuery} failedMessage="Failed to load Traefik">
       {(data) => (
         <div className="space-y-8">
           <div>
@@ -243,6 +250,8 @@ export default function CorePage() {
               </div>
             </Card>
           )}
+
+          <CoreDynamicConfig query={dynamicFiles} />
 
           <CoreConfigForm key="core" snapshot={data} />
 

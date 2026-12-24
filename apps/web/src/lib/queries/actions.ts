@@ -9,6 +9,10 @@ import { unwrap } from "@/lib/api";
 export const queryKeys = {
   dashboard: ["dashboard"] as const,
   core: ["core"] as const,
+  coreDynamic: ["core", "dynamic"] as const,
+  // Kept outside the "core" prefix so no invalidation refetches an open or
+  // just-deleted file.
+  coreDynamicFile: (name: string) => ["core-dynamic-file", name] as const,
   stacks: ["stacks"] as const,
   stack: (name: string) => ["stack", name] as const,
   repositories: ["repositories"] as const,

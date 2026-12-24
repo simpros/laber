@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CoreKey } from "@laber/api-client";
 import { api, unwrap } from "@/lib/api";
-import { queryKeys, useLifecycleAction } from "./actions";
+import { queryKeys, useApiMutation, useLifecycleAction } from "./actions";
 import type { LifecycleActionItem } from "./actions";
 
 export function useCore() {
@@ -21,6 +21,49 @@ export function coreConfigSave() {
     },
     invalidate: [queryKeys.core, queryKeys.dashboard],
   };
+}
+
+export function useCoreDynamicFiles() {
+  return useQuery({
+    queryKey: queryKeys.coreDynamic,
+    queryFn: async () => unwrap(await api.api.core.dynamic.get()).files,
+    // The page waits for this query, so an unreadable directory must fail fast.
+    retry: false,
+  });
+}
+
+export function useCoreDynamicFile(name: string) {
+  return useQuery({
+    queryKey: queryKeys.coreDynamicFile(name),
+    queryFn: async () =>
+      unwrap(await api.api.core.dynamic({ name }).get()).file,
+    // The editor seeds its draft once: load fresh on open, then leave it alone.
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+export function useSaveCoreDynamicFile() {
+  return useApiMutation({
+    mutationFn: async (input: { name: string; content: string }) => {
+      const res = await api.api.core
+        .dynamic({ name: input.name })
+        .put({ content: input.content });
+      return unwrap(res).file;
+    },
+    invalidate: [queryKeys.coreDynamic],
+  });
+}
+
+export function useDeleteCoreDynamicFile() {
+  return useApiMutation({
+    mutationFn: async (name: string) =>
+      unwrap(await api.api.core.dynamic({ name }).delete()),
+    invalidate: [queryKeys.coreDynamic],
+  });
 }
 
 export type CoreAction = "deploy" | "stop" | "restart";
