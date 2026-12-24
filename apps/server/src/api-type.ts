@@ -28,4 +28,5 @@ export type {
   RecipeMeta,
 } from "./lib/backups/types";
 export type { VersionStatus } from "./lib/update-check";
+export type { UpdateState } from "./lib/update-helper";
 export type { StackStatus } from "@laber/db";

@@ -10,7 +10,7 @@ const TOKEN_URL =
 const TAGS_URL = "https://ghcr.io/v2/simpros/laber/tags/list?n=1000";
 const TIMEOUT_MS = 5_000;
 const CACHE_TTL_MS = 10 * 60_000;
-const RELEASE_TAG = /^\d+\.\d+\.\d+$/;
+export const RELEASE_TAG = /^\d+\.\d+\.\d+$/;
 
 const tokenSchema = v.object({ token: v.string() });
 const tagsSchema = v.object({ tags: v.array(v.string()) });
@@ -45,7 +45,7 @@ async function fetchJson(url: string, init: RequestInit) {
   return res.json() as Promise<unknown>;
 }
 
-async function fetchLatestRelease(): Promise<string> {
+export async function fetchReleaseTags(): Promise<string[]> {
   // One signal for both requests, so the whole check stays within the limit.
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const { token } = v.parse(
@@ -59,12 +59,10 @@ async function fetchLatestRelease(): Promise<string> {
       headers: { Authorization: `Bearer ${token}` },
     })
   );
-  const latest = pickLatestRelease(tags);
-  if (!latest) throw new RegistryError("No published release found");
-  return latest;
+  return tags.filter((tag) => RELEASE_TAG.test(tag));
 }
 
-function describeFailure(e: unknown): string {
+export function describeRegistryFailure(e: unknown): string {
   if (e instanceof RegistryError) return e.message;
   if (e instanceof SyntaxError || e instanceof v.ValiError) {
     return "Registry sent an unexpected response";
@@ -77,7 +75,8 @@ function describeFailure(e: unknown): string {
 
 async function checkRegistry(): Promise<RegistryCheck> {
   try {
-    const latest = await fetchLatestRelease();
+    const latest = pickLatestRelease(await fetchReleaseTags());
+    if (!latest) throw new RegistryError("No published release found");
     return { latest, checkedAt: Date.now() };
   } catch (e) {
     logger.warn("Update check failed: {error}", {
@@ -86,7 +85,7 @@ async function checkRegistry(): Promise<RegistryCheck> {
     return {
       latest: null,
       checkedAt: Date.now(),
-      error: describeFailure(e),
+      error: describeRegistryFailure(e),
     };
   }
 }

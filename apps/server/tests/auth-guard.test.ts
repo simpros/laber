@@ -14,6 +14,7 @@ describe("session guard", () => {
       "/api/activity/stream",
       "/api/stacks/demo/logs",
       "/api/system/version",
+      "/api/system/update",
     ];
     for (const path of paths) {
       const res = await app.handle(req(path));
@@ -37,6 +38,7 @@ describe("session guard", () => {
       ["POST", "/api/core/restart"],
       ["POST", "/api/repositories/123/sync"],
       ["DELETE", "/api/repositories/123"],
+      ["POST", "/api/system/update", {}],
     ];
     for (const [method, path, body] of cases) {
       const res = await app.handle(

@@ -21,6 +21,7 @@ export const queryKeys = {
   hosts: ["hosts"] as const,
   repositories: ["repositories"] as const,
   systemVersion: ["system", "version"] as const,
+  systemUpdate: ["system", "update"] as const,
   backupsJobs: ["backups", "jobs"] as const,
   backupsRuns: ["backups", "runs"] as const,
   backupsDestinations: ["backups", "destinations"] as const,

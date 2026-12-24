@@ -28,6 +28,7 @@ export type {
   StackEnvVarWire,
   StackStatus,
   StackWire,
+  UpdateState,
   VersionStatus,
 } from "@laber/server/api-type";
 

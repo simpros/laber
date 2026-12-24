@@ -1,15 +1,31 @@
-import { Elysia } from "elysia";
+import { Elysia, status } from "elysia";
 import * as v from "valibot";
+import { getUpdateState, startUpdate } from "../lib/self-update";
 import { getVersionStatus } from "../lib/update-check";
 
 const versionQuerySchema = v.object({
   refresh: v.optional(v.literal("1")),
 });
 
-export const systemRoutes = new Elysia().get(
-  "/api/system/version",
-  { query: versionQuerySchema },
-  async ({ query }) => {
-    return getVersionStatus({ refresh: query.refresh === "1" });
-  }
-);
+const updateBodySchema = v.object({
+  version: v.optional(v.string()),
+});
+
+export const systemRoutes = new Elysia()
+  .get(
+    "/api/system/version",
+    { query: versionQuerySchema },
+    async ({ query }) => {
+      return getVersionStatus({ refresh: query.refresh === "1" });
+    }
+  )
+  .get("/api/system/update", async () => {
+    return { update: await getUpdateState() };
+  })
+  .post(
+    "/api/system/update",
+    { body: updateBodySchema },
+    async ({ body }) => {
+      return status(202, await startUpdate(body.version));
+    }
+  );
