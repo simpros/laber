@@ -27,6 +27,24 @@ export const repositories = sqliteTable("repositories", {
     .$defaultFn(() => new Date()),
 });
 
+export const hosts = sqliteTable("hosts", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => nanoid()),
+  name: text("name").notNull().unique(),
+  sshHost: text("ssh_host").notNull(),
+  sshPort: integer("ssh_port").notNull().default(22),
+  sshUser: text("ssh_user").notNull(),
+  sshPrivateKey: text("ssh_private_key"),
+  remoteRoot: text("remote_root").notNull().default("/opt/laber"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const stacks = sqliteTable("stacks", {
   id: text("id")
     .primaryKey()
@@ -47,6 +65,8 @@ export const stacks = sqliteTable("stacks", {
   networkName: text("network_name"),
   pinnedCommit: text("pinned_commit"),
   deployedPinCommit: text("deployed_pin_commit"),
+  // Null is the machine laber runs on.
+  hostId: text("host_id").references(() => hosts.id),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),

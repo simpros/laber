@@ -11,6 +11,8 @@ import { getHeadSha } from "./git";
 import { type getStackAndRepo, withLockedStack } from "./stack-context";
 import { pruneUnreferencedPinTrees } from "./stack-pins";
 import { ValidationError } from "./errors";
+import { remoteSecretPath, trackedStackFiles } from "./remote-stack";
+import type { HostRow } from "./ssh-host";
 import { managedSecretPathsFor } from "./stack-secret-files";
 import {
   migrateStackSecretsForStackSafe,
@@ -25,7 +27,8 @@ type StackRow = Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
 export async function resolveStackDeployInputsFor(
   stack: StackRow,
   composePath: string,
-  repoDir: string
+  repoDir: string,
+  host: HostRow | null = null
 ): Promise<{
   stackId: string;
   repositoryId: string;
@@ -66,7 +69,10 @@ export async function resolveStackDeployInputsFor(
     }
     secretFiles = managedSecretPathsFor(
       stack.id,
-      referencedDefs.map((d) => d.name)
+      referencedDefs.map((d) => d.name),
+      host
+        ? (stackId, name) => remoteSecretPath(host, stackId, name)
+        : undefined
     ).map(({ name, filePath }) => ({
       name,
       filePath,
@@ -89,14 +95,18 @@ export async function resolveStackDeployInputsFor(
       networks: networkName ? [networkName] : [],
       attachTraefikTo: networkName,
       projectName: stack.name,
+      remote: host
+        ? { host, repoDir, trackedFiles: await trackedStackFiles(stack) }
+        : undefined,
     },
   };
 }
 
 export async function deployStackByName(name: string) {
-  return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
+  return withLockedStack(name, async (ctx) => {
+    const { stack, host, composePath, repoDir } = ctx;
     const { stackId, deploy, composeRaw, loaded, secretValues } =
-      await resolveStackDeployInputsFor(stack, composePath, repoDir);
+      await resolveStackDeployInputsFor(stack, composePath, repoDir, host);
     const deployedCommit =
       stack.pinnedCommit ?? (await getHeadSha(repoDir));
     const result = await runLoggedDeploy({
@@ -118,12 +128,14 @@ export async function deployStackByName(name: string) {
         }),
       deploy: { ...deploy, composeBytes: composeRaw },
     });
-    await migrateStackSecretsForStackSafe(
-      stack,
-      repoDir,
-      (message) => logger.warn("{warning}", { warning: message }),
-      { composePath, loaded, secretValues }
-    );
+    if (!host) {
+      await migrateStackSecretsForStackSafe(
+        stack,
+        repoDir,
+        (message) => logger.warn("{warning}", { warning: message }),
+        { composePath, loaded, secretValues }
+      );
+    }
     try {
       await pruneUnreferencedPinTrees(stack.repositoryId, (warning) =>
         logger.warn("{warning}", { warning })

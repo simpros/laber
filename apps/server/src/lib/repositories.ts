@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { existsSync, rmSync } from "fs";
-import { db, repositories, stacks } from "@laber/db";
+import { db, hosts, repositories, stacks } from "@laber/db";
 import { eq } from "drizzle-orm";
 import {
   cloneRepo,
@@ -22,6 +22,13 @@ import {
 import { loadCompose } from "./compose-parse";
 import { errorMessage } from "@laber/logging";
 import { downProject } from "./compose-cli";
+import { resolveStackInterpolationEnv } from "./compose-interpolation";
+import { getHostRow } from "./hosts";
+import {
+  downRemoteStack,
+  removeRemoteStackSecrets,
+  trackedStackFiles,
+} from "./remote-stack";
 import { RemovableClearance } from "./stack-presence";
 import { withRepoLock } from "./repo-lock";
 import { toWireRepository, toWireStack } from "./wire";
@@ -136,6 +143,26 @@ function removeStackSecretsDirs(
   }
 }
 
+async function removeRemoteSecretsForStacks(
+  removed: readonly Pick<
+    typeof stacks.$inferSelect,
+    "id" | "name" | "hostId"
+  >[],
+  onWarning: (message: string) => void
+): Promise<void> {
+  for (const stack of removed) {
+    if (stack.hostId === null) continue;
+    try {
+      const host = await getHostRow(stack.hostId);
+      await removeRemoteStackSecrets(host, stack.id);
+    } catch (e) {
+      onWarning(
+        `Managed secrets of stack ${stack.name} were left on its host: ${errorMessage(e)}`
+      );
+    }
+  }
+}
+
 export async function pruneOrphanStackSecrets(): Promise<string[]> {
   try {
     const live = await db.select({ id: stacks.id }).from(stacks);
@@ -231,6 +258,11 @@ async function applyDiscoveredRepo(opts: {
         );
       }
     );
+    const removedIds = new Set(applied.reconciled.removedStackIds);
+    await removeRemoteSecretsForStacks(
+      existing.filter((stack) => removedIds.has(stack.id)),
+      (warning) => opts.onOutput(`Warning: ${warning}\n`)
+    );
     try {
       await pruneUnreferencedPinTrees(opts.repoId, (warning) =>
         opts.onOutput(`Warning: ${warning}\n`)
@@ -264,12 +296,15 @@ export async function getRepository(id: string) {
 export async function listRepositories() {
   const [repos, allStacks] = await Promise.all([
     db.select().from(repositories),
-    db.select().from(stacks),
+    db
+      .select({ stack: stacks, host: hosts })
+      .from(stacks)
+      .leftJoin(hosts, eq(stacks.hostId, hosts.id)),
   ]);
 
   return {
     repositories: repos.map(toWireRepository),
-    stacks: allStacks.map(toWireStack),
+    stacks: allStacks.map(({ stack, host }) => toWireStack(stack, host)),
   };
 }
 
@@ -422,6 +457,21 @@ export async function deleteRepository(id: string) {
               missing: "empty",
               rootDir: stackRoot,
             });
+            if (stack.hostId !== null) {
+              await downRemoteStack({
+                host: await getHostRow(stack.hostId),
+                repoDir: stackRoot,
+                trackedFiles: await trackedStackFiles(stack),
+                stackId: stack.id,
+                projectName: stack.name,
+                composePath,
+                raw: loaded.raw,
+                secrets: loaded.secrets,
+                envVars: await resolveStackInterpolationEnv(stack),
+                onOutput,
+              });
+              continue;
+            }
             await withStackComposeSnapshot(
               stack.id,
               { composePath, raw: loaded.raw, secrets: loaded.secrets },
@@ -452,6 +502,9 @@ export async function deleteRepository(id: string) {
               `Stack secrets were left on disk: ${errorMessage(e)}`
             );
           }
+        );
+        await removeRemoteSecretsForStacks(repoStacks, (warning) =>
+          warnings.push(warning)
         );
         try {
           rmSync(repoDir, { recursive: true, force: true });

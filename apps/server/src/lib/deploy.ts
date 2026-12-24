@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { errorDetails, errorMessage, getLogger } from "@laber/logging";
 import { runComposeCommand, downProject } from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
+import { serializeEnvFile } from "./env-file";
 import { ActionFailedError, ValidationError } from "./errors";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
 import type { SecretDefinition } from "./compose-parse";
@@ -13,6 +14,10 @@ import {
   withStackComposeSnapshot,
   writeFileAtomic,
 } from "./stack-secret-files";
+import type { HostRow } from "./ssh-host";
+import { deployRemoteStack } from "./remote-stack";
+
+export { assertValidEnvKey, escapeEnvValue } from "./env-file";
 
 const logger = getLogger("server", "deploy");
 
@@ -39,39 +44,21 @@ type DeployOptions = {
   networks?: readonly string[];
   attachTraefikTo?: string;
   projectName: string;
+  // Set for a stack on an external host: secretFiles then carry remote paths,
+  // and local networks and Traefik are left alone.
+  remote?: {
+    host: HostRow;
+    repoDir: string;
+    trackedFiles: ReadonlySet<string> | null;
+  };
   onOutput?: (chunk: string) => void;
 };
 
 export type { DeployOptions };
 
-export function assertValidEnvKey(key: string): void {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-    throw new ValidationError(
-      `Invalid environment variable key: ${JSON.stringify(key)}`
-    );
-  }
-}
-
-export function escapeEnvValue(value: string): string {
-  if (!/[\s#"'\\$]/.test(value)) return value;
-  const escaped = value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t")
-    .replace(/\$/g, "$$$$");
-  return `"${escaped}"`;
-}
-
 function writeEnvFile(envVars: Record<string, string>): string {
-  for (const key of Object.keys(envVars)) {
-    assertValidEnvKey(key);
-  }
+  const content = serializeEnvFile(envVars);
   const envPath = join(tmpdir(), `laber-env-${Date.now()}.env`);
-  const content = Object.entries(envVars)
-    .map(([k, v]) => `${k}=${escapeEnvValue(v)}`)
-    .join("\n");
   writeFileSync(envPath, content, { encoding: "utf-8", mode: 0o600 });
   return envPath;
 }
@@ -165,6 +152,23 @@ export async function deployStack(
     throw new ValidationError(
       "Cannot deploy: compose secrets require a stackId"
     );
+  }
+  if (options.remote) {
+    const result = await deployRemoteStack({
+      ...options.remote,
+      stackId: options.stackId ?? "",
+      projectName: options.projectName,
+      composePath: options.composePath,
+      raw: options.composeBytes,
+      secrets: options.composeSecrets ?? [],
+      envVars: options.envVars,
+      secretFiles: options.secretFiles ?? [],
+      onOutput: options.onOutput,
+    });
+    if (options.commitLive) {
+      writeFileSync(options.composePath, options.composeBytes, "utf-8");
+    }
+    return result;
   }
   let envFilePath: string | undefined;
   const stagedSecretFiles: StagedSecretFile[] = [];

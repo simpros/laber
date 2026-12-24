@@ -1,18 +1,21 @@
-import { db, stacks, repositories } from "@laber/db";
+import { db, hosts, stacks, repositories } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { getComposePathInDir, getRepoDir } from "./config";
 import { NotFoundError, ValidationError } from "./errors";
+import type { HostRow } from "./ssh-host";
 import { withRepoLock } from "./repo-lock";
 import { ensurePinnedTreeForStack } from "./stack-pins";
 
 export async function getStackAndRepo(stackName: string) {
-  const [stack] = await db
-    .select()
+  const [row] = await db
+    .select({ stack: stacks, host: hosts })
     .from(stacks)
+    .leftJoin(hosts, eq(stacks.hostId, hosts.id))
     .where(eq(stacks.name, stackName))
     .limit(1);
 
-  if (!stack) throw new NotFoundError("Stack not found");
+  if (!row) throw new NotFoundError("Stack not found");
+  const { stack, host } = row;
 
   const [repo] = await db
     .select()
@@ -31,7 +34,7 @@ export async function getStackAndRepo(stackName: string) {
     stack.composeFile
   );
 
-  return { stack, repo, composePath, repoDir };
+  return { stack, repo, host, composePath, repoDir };
 }
 
 export function assertStackName(name: string): string {
@@ -44,6 +47,7 @@ export async function withLockedStack<T>(
   name: string,
   fn: (ctx: {
     stack: Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
+    host: HostRow | null;
     composePath: string;
     repoDir: string;
   }) => Promise<T>
@@ -51,7 +55,8 @@ export async function withLockedStack<T>(
   assertStackName(name);
   const { stack: pre } = await getStackAndRepo(name);
   return withRepoLock(pre.repositoryId, async () => {
-    const { stack, composePath, repoDir } = await getStackAndRepo(name);
-    return fn({ stack, composePath, repoDir });
+    const { stack, host, composePath, repoDir } =
+      await getStackAndRepo(name);
+    return fn({ stack, host, composePath, repoDir });
   });
 }

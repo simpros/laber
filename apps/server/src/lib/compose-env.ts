@@ -46,6 +46,17 @@ export const GIT_ENV_ALLOWLIST = [
   "SSH_AGENT_PID",
 ] as const;
 
+export const SSH_ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "USER",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "SSH_AUTH_SOCK",
+] as const;
+
 export function buildChildEnv(
   source: Readonly<Record<string, string | undefined>>,
   allowlist: readonly string[]
@@ -68,4 +79,10 @@ export function buildGitEnv(
   source: Readonly<Record<string, string | undefined>> = process.env
 ): Record<string, string> {
   return buildChildEnv(source, GIT_ENV_ALLOWLIST);
+}
+
+export function buildSshEnv(
+  source: Readonly<Record<string, string | undefined>> = process.env
+): Record<string, string> {
+  return buildChildEnv(source, SSH_ENV_ALLOWLIST);
 }

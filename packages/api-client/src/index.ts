@@ -19,6 +19,8 @@ export type {
   CoreConfigEntry,
   CoreDynamicFile,
   CoreKey,
+  HostWire,
+  LocalHostWire,
   RecipeFieldKind,
   RecipeFieldMeta,
   RecipeMeta,
