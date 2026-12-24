@@ -1,27 +1,14 @@
-import { Alert, Button, StatusBadge, type Tone } from "@laber/ui";
+import { Alert, Button } from "@laber/ui";
 import {
   STACK_ACTION_LABEL,
   type StackAction,
 } from "@/lib/queries/stacks";
-import { useStackLogs, type StackLogsStatus } from "@/lib/use-stack-logs";
-
-const STATUS_LABEL: Record<StackLogsStatus, string> = {
-  connecting: "Connecting",
-  streaming: "Streaming",
-  closed: "Closed",
-};
-
-const STATUS_TONE: Record<StackLogsStatus, Tone> = {
-  connecting: "warning",
-  streaming: "success",
-  closed: "danger",
-};
-
-const STATUS_PLACEHOLDER: Record<StackLogsStatus, string> = {
-  connecting: "Connecting to live logs...",
-  streaming: "Waiting for log output...",
-  closed: "Live stream closed",
-};
+import {
+  LIVE_LOGS_PLACEHOLDER,
+  stackLogsUrl,
+  useLiveLogs,
+} from "@/lib/use-live-logs";
+import LiveLogsBadge from "./LiveLogsBadge";
 
 export default function LiveStackLogs({
   name,
@@ -32,9 +19,10 @@ export default function LiveStackLogs({
   enabled: boolean;
   action?: StackAction;
 }) {
-  const { output, status, unavailable, retry } = useStackLogs(name, {
-    enabled,
-  });
+  const { output, status, unavailable, retry } = useLiveLogs(
+    stackLogsUrl(name),
+    { enabled }
+  );
 
   if (!enabled) return null;
 
@@ -45,9 +33,7 @@ export default function LiveStackLogs({
     >
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-sm font-medium">Live logs</h2>
-        <StatusBadge tone={STATUS_TONE[status]}>
-          {STATUS_LABEL[status]}
-        </StatusBadge>
+        <LiveLogsBadge status={status} />
         {action && (
           <span className="text-text-muted font-mono text-xs">
             {STACK_ACTION_LABEL[action]}
@@ -65,7 +51,7 @@ export default function LiveStackLogs({
         </Alert>
       )}
       <pre className="text-text-secondary bg-surface-0 max-h-72 overflow-auto rounded p-2 font-mono text-xs break-words whitespace-pre-wrap">
-        {output || STATUS_PLACEHOLDER[status]}
+        {output || LIVE_LOGS_PLACEHOLDER[status]}
       </pre>
     </section>
   );

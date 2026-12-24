@@ -76,6 +76,26 @@ function writeEnvFile(envVars: Record<string, string>): string {
   return envPath;
 }
 
+function removeEnvFile(envPath: string): void {
+  try {
+    unlinkSync(envPath);
+  } catch {
+    // Cleanup must not mask the compose error.
+  }
+}
+
+export async function withEnvFile<T>(
+  envVars: Record<string, string>,
+  run: (envArgs: string[]) => Promise<T>
+): Promise<T> {
+  const envPath = writeEnvFile(envVars);
+  try {
+    return await run(["--env-file", envPath]);
+  } finally {
+    removeEnvFile(envPath);
+  }
+}
+
 function stageSecretFiles(
   files: SecretFile[],
   staged: StagedSecretFile[]
@@ -223,13 +243,7 @@ export async function deployStack(
       { alwaysSnapshot: true, managedPaths }
     );
   } finally {
-    if (envFilePath) {
-      try {
-        unlinkSync(envFilePath);
-      } catch {
-        // Cleanup must not mask the deploy error.
-      }
-    }
+    if (envFilePath) removeEnvFile(envFilePath);
   }
 }
 

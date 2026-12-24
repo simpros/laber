@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Card, CardHeader, Button } from "@laber/ui";
 import type { CoreKey } from "@laber/api-client";
 import { statusColor } from "@/lib/utils";
@@ -16,7 +16,7 @@ import {
 import { useMaskedListEditor } from "@/lib/use-masked-list-editor";
 import {
   CORE_DEPLOY_ACTION,
-  CORE_STATUS_ACTIONS,
+  coreStatusActions,
   coreConfigSave,
   useCore,
   useCoreAction,
@@ -24,6 +24,7 @@ import {
   type CoreAction,
 } from "@/lib/queries/core";
 import CoreDynamicConfig from "@/components/CoreDynamicConfig";
+import CoreLogsDrawer from "@/components/CoreLogsDrawer";
 import SecretBadge from "@/components/SecretBadge";
 import MutationNotice from "@/components/MutationNotice";
 import QueryStatus from "@/components/QueryStatus";
@@ -179,6 +180,80 @@ function CoreConfigForm({ snapshot }: { snapshot: CoreData }) {
   );
 }
 
+function CoreStatusCard({
+  core,
+  pendingAction,
+  isPending,
+  onAction,
+  onViewLogs,
+}: {
+  core: CoreData;
+  pendingAction: CoreAction | undefined;
+  isPending: boolean;
+  onAction: (action: CoreAction) => void;
+  onViewLogs: () => void;
+}) {
+  return (
+    <Card>
+      <CardHeader
+        title="Status"
+        actions={
+          <>
+            <Button
+              size="sm"
+              className="max-sm:min-h-11"
+              onClick={onViewLogs}
+            >
+              View logs
+            </Button>
+            <LifecycleToolbar
+              actions={coreStatusActions(core)}
+              pendingAction={pendingAction}
+              isPending={isPending}
+              onAction={onAction}
+            />
+          </>
+        }
+      />
+      {core.coreServices.length === 0 ? (
+        <div className="px-5 py-3">
+          <p className="text-sm">
+            {core.hasComposeFile
+              ? "No Traefik container found"
+              : "Traefik is not deployed yet"}
+          </p>
+          <p className="text-text-muted text-xs">
+            {core.hasComposeFile
+              ? "Start brings back the last deployed stack."
+              : "Save the configuration below, then deploy Traefik."}
+          </p>
+        </div>
+      ) : (
+        <div className="divide-border divide-y">
+          {core.coreServices.map((svc) => (
+            <div
+              key={svc.name}
+              className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 wrap-anywhere"
+            >
+              <div>
+                <p className="font-mono text-sm">{svc.name}</p>
+                <p className="text-text-muted font-mono text-xs">
+                  {svc.image}
+                </p>
+              </div>
+              <span
+                className={`text-xs font-medium ${statusColor(svc.state)}`}
+              >
+                {svc.state}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function CorePage() {
   const query = useCore();
   const dynamicFiles = useCoreDynamicFiles();
@@ -188,6 +263,8 @@ export default function CorePage() {
     : query;
 
   const actionMutation = useCoreAction();
+  const [logsOpen, setLogsOpen] = useState(false);
+  const closeLogs = useCallback(() => setLogsOpen(false), []);
 
   const pendingAction = actionMutation.pendingAction;
 
@@ -215,41 +292,13 @@ export default function CorePage() {
             linkActivity
           />
 
-          {data.coreServices.length > 0 && (
-            <Card>
-              <CardHeader
-                title="Status"
-                actions={
-                  <LifecycleToolbar
-                    actions={CORE_STATUS_ACTIONS}
-                    pendingAction={pendingAction}
-                    isPending={actionMutation.isPending}
-                    onAction={handleAction}
-                  />
-                }
-              />
-              <div className="divide-border divide-y">
-                {data.coreServices.map((svc) => (
-                  <div
-                    key={svc.name}
-                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 wrap-anywhere"
-                  >
-                    <div>
-                      <p className="font-mono text-sm">{svc.name}</p>
-                      <p className="text-text-muted font-mono text-xs">
-                        {svc.image}
-                      </p>
-                    </div>
-                    <span
-                      className={`text-xs font-medium ${statusColor(svc.state)}`}
-                    >
-                      {svc.state}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
+          <CoreStatusCard
+            core={data}
+            pendingAction={pendingAction}
+            isPending={actionMutation.isPending}
+            onAction={handleAction}
+            onViewLogs={() => setLogsOpen(true)}
+          />
 
           <CoreDynamicConfig query={dynamicFiles} />
 
@@ -266,6 +315,8 @@ export default function CorePage() {
               size="md"
             />
           </div>
+
+          {logsOpen && <CoreLogsDrawer onClose={closeLogs} />}
         </div>
       )}
     </QueryStatus>

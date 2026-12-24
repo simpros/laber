@@ -4,6 +4,7 @@ import {
   getCoreOverview,
   saveCoreConfig,
   deployCore,
+  startCore,
 } from "../lib/core-stack";
 import { runCoreOp } from "../lib/compose-actions";
 import {
@@ -12,6 +13,8 @@ import {
   removeCoreDynamicFile,
   writeCoreDynamicFile,
 } from "../lib/core-dynamic";
+import { followCoreLogs, getCoreLogSnapshot } from "../lib/core-logs";
+import { logsQuerySchema, respondWithLogs } from "../lib/log-response";
 import { CORE_KEYS, type CoreKey } from "../lib/core-keys";
 
 const saveCoreConfigSchema = v.record(
@@ -35,12 +38,30 @@ export const coreRoutes = new Elysia()
   .post("/api/core/deploy", async () => {
     return deployCore();
   })
+  .post("/api/core/start", async () => {
+    return startCore();
+  })
   .post("/api/core/stop", async () => {
     return runCoreOp("stop");
   })
   .post("/api/core/restart", async () => {
     return runCoreOp("restart");
   })
+  .post("/api/core/pull", async () => {
+    return runCoreOp("pull");
+  })
+  .get(
+    "/api/core/logs",
+    { query: logsQuerySchema },
+    async ({ query, request }) => {
+      return respondWithLogs({
+        request,
+        query,
+        snapshot: getCoreLogSnapshot,
+        follow: followCoreLogs,
+      });
+    }
+  )
   .get("/api/core/dynamic", async () => {
     return { files: await listCoreDynamicFiles() };
   })
