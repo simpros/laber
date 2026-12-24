@@ -21,7 +21,7 @@ export type BackupDockerHelpers = {
     helperImage: string,
     destPath: string
   ) => Promise<void>;
-  stop: (container: string) => Promise<void>;
+  stop: (container: string) => Promise<boolean | void>;
   start: (container: string) => Promise<void>;
 };
 

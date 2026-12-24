@@ -43,7 +43,8 @@ const defaults = {
   connectTraefikToNetwork: async (
     _networkName: string
   ): Promise<void> => {},
-  stopContainer: async (_containerId: string): Promise<void> => {},
+  stopContainer: async (_containerId: string): Promise<boolean | void> =>
+    true,
   startContainer: async (_containerId: string): Promise<void> => {},
   getContainerArchive: unavailable as (_options: {
     container: string;

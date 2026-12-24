@@ -151,7 +151,11 @@ export const execExportRecipe: BackupRecipe = {
         `Cleaning up ${config.outputPaths.join(", ")} in ${config.container}...\n`
       );
       try {
-        const result = await ctx.docker.exec(config.container, cleanup);
+        const result = await ctx.docker.exec(
+          config.container,
+          cleanup,
+          config.user
+        );
         if (result.exitCode !== 0) {
           const message = `Cleanup in ${config.container} exited with code ${result.exitCode}${result.output ? `: ${result.output.trim()}` : ""}`;
           if (failure === undefined) {

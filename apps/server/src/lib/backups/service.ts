@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -59,6 +60,20 @@ type RunRow = typeof backupRuns.$inferSelect;
 type ArtifactRow = typeof backupArtifacts.$inferSelect;
 
 const activeRuns = new Map<string, Promise<void>>();
+
+function ensurePrivateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+function isDockerNotModified(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    (error as { statusCode?: unknown }).statusCode === 304
+  );
+}
 
 function parseJson(text: string): unknown {
   try {
@@ -641,8 +656,10 @@ async function executeBackupRun(
     throw new Error(`Unsupported destination kind: ${destination.kind}`);
   }
 
-  const workDir = join(getBackupsTmpRoot(), `backup-run-${run.id}`);
-  mkdirSync(workDir, { recursive: true });
+  const tmpRoot = getBackupsTmpRoot();
+  ensurePrivateDir(tmpRoot);
+  const workDir = join(tmpRoot, `backup-run-${run.id}`);
+  ensurePrivateDir(workDir);
   const stoppedStatePath = join(workDir, "stopped-containers.json");
   let stoppedContainers: string[] = [];
   const persistStopped = () => {
@@ -680,14 +697,27 @@ async function executeBackupRun(
             abort.signal
           ),
         stop: async (container) => {
-          await stopContainer(container);
+          let stopped: boolean;
+          try {
+            stopped = (await stopContainer(container)) !== false;
+          } catch (error) {
+            if (!isDockerNotModified(error)) throw error;
+            stopped = false;
+          }
+          if (!stopped) return false;
           if (!stoppedContainers.includes(container)) {
             stoppedContainers.push(container);
             persistStopped();
           }
+          return true;
         },
         start: async (container) => {
-          await startContainer(container);
+          if (!stoppedContainers.includes(container)) return;
+          try {
+            await startContainer(container);
+          } catch (error) {
+            if (!isDockerNotModified(error)) throw error;
+          }
           stoppedContainers = stoppedContainers.filter(
             (candidate) => candidate !== container
           );
@@ -746,7 +776,11 @@ async function executeBackupRun(
     if (!isWithin(destinationRoot, targetPath)) {
       throw new Error("Archive path escapes the local backup destination");
     }
-    mkdirSync(dirname(targetPath), { recursive: true });
+    ensurePrivateDir(destinationRoot);
+    const targetDir = dirname(targetPath);
+    const jobDir = dirname(targetDir);
+    if (isWithin(destinationRoot, jobDir)) ensurePrivateDir(jobDir);
+    ensurePrivateDir(targetDir);
     scratchPath = `${targetPath}.partial-${run.id}`;
     const archive = await writeGzipArchiveToFile({
       entries,
@@ -961,6 +995,10 @@ async function restartRecordedContainers(
       await startContainer(container);
       restarted.push(container);
     } catch (error) {
+      if (isDockerNotModified(error)) {
+        restarted.push(container);
+        continue;
+      }
       failed.push(`${container} (${errorMessage(error)})`);
       logger.error(
         "Failed to restart container {container} after interrupted backup: {error}",

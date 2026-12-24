@@ -1,6 +1,13 @@
-import { createReadStream, statSync } from "fs";
+import {
+  chmodSync,
+  createReadStream,
+  createWriteStream,
+  statSync,
+} from "fs";
 import { open } from "fs/promises";
-import { gunzipSync } from "zlib";
+import { Readable, Transform } from "stream";
+import { pipeline } from "stream/promises";
+import { createGzip, gunzipSync } from "zlib";
 import { ValidationError } from "../errors";
 
 export type BackupFile =
@@ -128,7 +135,7 @@ function buildTarHeader(options: {
   const header = new Uint8Array(TAR_BLOCK_SIZE);
   const nameLength = Math.min(options.nameBytes.length, 100);
   header.set(options.nameBytes.subarray(0, nameLength), 0);
-  writeOctal(header, 100, 8, options.mode ?? 0o644);
+  writeOctal(header, 100, 8, options.mode ?? 0o600);
   writeOctal(header, 108, 8, 0);
   writeOctal(header, 116, 8, 0);
   writeOctal(header, 124, 12, options.size);
@@ -153,13 +160,10 @@ function buildTarHeader(options: {
   return header;
 }
 
-async function writeTar(
-  writer: {
-    write(chunk: Uint8Array): Promise<void>;
-  },
+async function* tarChunks(
   entries: ArchiveEntryInput[],
   signal?: AbortSignal
-): Promise<void> {
+): AsyncGenerator<Uint8Array> {
   const zeroBlock = new Uint8Array(TAR_BLOCK_SIZE);
   for (const entry of entries) {
     if (signal?.aborted) throw new Error("Backup aborted");
@@ -171,41 +175,37 @@ async function writeTar(
     if (nameBytes.length > 100) {
       const longName = new Uint8Array(nameBytes.length + 1);
       longName.set(nameBytes, 0);
-      await writer.write(
-        buildTarHeader({
-          nameBytes: textEncoder.encode("././@LongLink"),
-          size: longName.length,
-          typeflag: "L",
-          mode: 0o644,
-        })
-      );
-      await writer.write(longName);
+      yield buildTarHeader({
+        nameBytes: textEncoder.encode("././@LongLink"),
+        size: longName.length,
+        typeflag: "L",
+        mode: 0o600,
+      });
+      yield longName;
       const longPad = roundUpTarSize(longName.length) - longName.length;
-      if (longPad > 0) await writer.write(new Uint8Array(longPad));
+      if (longPad > 0) yield new Uint8Array(longPad);
     }
-    await writer.write(
-      buildTarHeader({
-        nameBytes,
-        size,
-        typeflag: "0",
-        mode: 0o644,
-      })
-    );
+    yield buildTarHeader({
+      nameBytes,
+      size,
+      typeflag: "0",
+      mode: 0o600,
+    });
     if (entry.bytes !== undefined) {
-      if (entry.bytes.length > 0) await writer.write(entry.bytes);
+      if (entry.bytes.length > 0) yield entry.bytes;
     } else {
       for await (const chunk of createReadStream(entry.path!)) {
         if (signal?.aborted) throw new Error("Backup aborted");
         const data =
           chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-        await writer.write(data);
+        yield data;
       }
     }
     const pad = roundUpTarSize(size) - size;
-    if (pad > 0) await writer.write(new Uint8Array(pad));
+    if (pad > 0) yield new Uint8Array(pad);
   }
-  await writer.write(zeroBlock);
-  await writer.write(zeroBlock);
+  yield zeroBlock;
+  yield zeroBlock;
 }
 
 export async function writeGzipArchiveToFile(options: {
@@ -213,58 +213,30 @@ export async function writeGzipArchiveToFile(options: {
   targetPath: string;
   signal?: AbortSignal;
 }): Promise<{ bytes: number; sha256: string }> {
-  const compression = new CompressionStream("gzip");
-  const gzipWriter = compression.writable.getWriter();
-  const gzipReader = compression.readable.getReader();
-  const fileWriter = Bun.file(options.targetPath).writer();
   const hasher = new Bun.CryptoHasher("sha256");
   let bytes = 0;
-  let pumpError: unknown;
-
-  const pump = (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await gzipReader.read();
-        if (done) break;
-        hasher.update(value);
-        bytes += value.byteLength;
-        await fileWriter.write(value);
-      }
-      await fileWriter.end();
-    } catch (error) {
-      pumpError = error;
-      try {
-        await fileWriter.end();
-      } catch {
-        // Best-effort close; the caller removes the partial file.
-      }
-      throw error;
-    }
-  })();
-
-  let writeError: unknown;
-  try {
-    await writeTar(
-      {
-        write: async (chunk) => {
-          await gzipWriter.write(chunk as Uint8Array<ArrayBuffer>);
-        },
-      },
-      options.entries,
-      options.signal
-    );
-    await gzipWriter.close();
-  } catch (error) {
-    writeError = error;
-    try {
-      await gzipWriter.abort(error);
-    } catch {
-      // The compression stream may already be closed.
-    }
+  const counter = new Transform({
+    transform(
+      chunk: Buffer,
+      _encoding: BufferEncoding,
+      callback: (error?: Error | null, data?: Buffer) => void
+    ) {
+      hasher.update(chunk);
+      bytes += chunk.byteLength;
+      callback(null, chunk);
+    },
+  });
+  const source = Readable.from(tarChunks(options.entries, options.signal));
+  const gzip = createGzip();
+  const sink = createWriteStream(options.targetPath, { mode: 0o600 });
+  if (options.signal) {
+    await pipeline(source, gzip, counter, sink, {
+      signal: options.signal,
+    });
+  } else {
+    await pipeline(source, gzip, counter, sink);
   }
-  await Promise.allSettled([pump]);
-  if (writeError !== undefined) throw writeError;
-  if (pumpError !== undefined) throw pumpError;
+  chmodSync(options.targetPath, 0o600);
   return { bytes, sha256: hasher.digest("hex") };
 }
 

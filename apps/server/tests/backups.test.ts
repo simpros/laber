@@ -1,9 +1,20 @@
 import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
-import { readdirSync, existsSync, mkdirSync, writeFileSync } from "fs";
-import { join } from "path";
+import { Database } from "bun:sqlite";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
 import {
   db,
+  account,
   backupJobs,
   backupDestinations,
   backupArtifacts,
@@ -21,6 +32,7 @@ import { ownerSession, req, jsonReq } from "./helpers";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 import { getBackupsRoot, getBackupsTmpRoot } from "../src/lib/config";
 import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
+import { writeGzipArchiveToFile } from "../src/lib/backups/archive";
 import {
   buildDockerExecArgv,
   buildVolumeArchiveArgv,
@@ -421,6 +433,13 @@ describe("backup runs", () => {
     expect(artifact.downloadUrl).toBe(
       `/api/backups/artifacts/${artifact.id}/download`
     );
+    const artifactPath = join(getBackupsRoot(), artifact.key);
+    expect(statSync(artifactPath).mode & 0o777).toBe(0o600);
+    expect(statSync(getBackupsRoot()).mode & 0o777).toBe(0o700);
+    expect(statSync(dirname(artifactPath)).mode & 0o777).toBe(0o700);
+    expect(statSync(dirname(dirname(artifactPath))).mode & 0o777).toBe(
+      0o700
+    );
 
     const manifest = artifact.manifest;
     expect(manifest.schemaVersion).toBe(1);
@@ -478,18 +497,51 @@ describe("backup runs", () => {
     const dbSnapshot = new Uint8Array(
       await files.get("db/laber.db")!.arrayBuffer()
     );
-    const snapshotText = Buffer.from(dbSnapshot).toString("latin1");
-    for (const secret of [
-      "TOP-SECRET-KEY",
-      "secret-value",
-      "stack-env-secret-value",
-      "stack-file-secret-value",
-      "archive-env-secret",
-      "archive-file-secret",
-    ]) {
-      expect(snapshotText).not.toContain(secret);
+    const [ownerAccount] = await db.select().from(account).limit(1);
+    expect(ownerAccount?.password).toBeTruthy();
+    const snapshotDir = mkdtempSync(
+      join(tmpdir(), "laber-snapshot-test-")
+    );
+    const snapshotFile = join(snapshotDir, "laber.db");
+    writeFileSync(snapshotFile, dbSnapshot);
+    try {
+      const snapshotDb = new Database(snapshotFile);
+      try {
+        const snapshotAccount = snapshotDb
+          .query("SELECT password FROM account WHERE id = ?")
+          .get(ownerAccount!.id) as { password: string | null } | null;
+        expect(snapshotAccount?.password).toBe(ownerAccount!.password);
+        const snapshotRepo = snapshotDb
+          .query("SELECT ssh_private_key FROM repositories WHERE id = ?")
+          .get(repo.id) as { ssh_private_key: string | null } | null;
+        expect(snapshotRepo?.ssh_private_key).toBe("TOP-SECRET-KEY");
+        const snapshotOptions = snapshotDb
+          .query("SELECT value FROM core_config WHERE key = ?")
+          .get("SECRET_KEY") as { value: string } | null;
+        expect(snapshotOptions?.value).toBe("secret-value");
+        const snapshotPublic = snapshotDb
+          .query("SELECT value FROM core_config WHERE key = ?")
+          .get("PUBLIC_KEY") as { value: string } | null;
+        expect(snapshotPublic?.value).toBe("public-value");
+        const snapshotEnv = snapshotDb
+          .query("SELECT value FROM stack_env_vars WHERE key = ?")
+          .get("SECRET_ENV") as { value: string } | null;
+        expect(snapshotEnv?.value).toBe("stack-env-secret-value");
+        const snapshotSecretFile = snapshotDb
+          .query("SELECT value FROM stack_secrets WHERE name = ?")
+          .get("SECRET_FILE") as { value: string } | null;
+        expect(snapshotSecretFile?.value).toBe("stack-file-secret-value");
+        const snapshotArchive = snapshotDb
+          .query("SELECT env_vars, secrets FROM stack_config_archive")
+          .get() as { env_vars: string; secrets: string } | null;
+        expect(snapshotArchive?.env_vars).toContain("archive-env-secret");
+        expect(snapshotArchive?.secrets).toContain("archive-file-secret");
+      } finally {
+        snapshotDb.close();
+      }
+    } finally {
+      rmSync(snapshotDir, { recursive: true, force: true });
     }
-    expect(snapshotText).toContain("public-value");
 
     const runs = await api(`/api/backups/runs?jobId=${job.id}`);
     expect(runs.json.runs).toHaveLength(1);
@@ -558,7 +610,7 @@ describe("backup runs", () => {
       },
       {
         argv: ["rm", "-rf", "--", "/tmp/export"],
-        user: undefined,
+        user: "paperless",
       },
     ]);
 
@@ -901,6 +953,9 @@ describe("backup runs", () => {
     const started: string[] = [];
     dockerStub.startContainer = async (container) => {
       started.push(container);
+      throw Object.assign(new Error("container already started"), {
+        statusCode: 304,
+      });
     };
 
     await recoverInterruptedBackupRuns();
@@ -911,7 +966,8 @@ describe("backup runs", () => {
       .where(eq(backupRuns.id, run.id));
     expect(updated.status).toBe("error");
     expect(updated.error).toContain("Interrupted by restart");
-    expect(updated.error).toContain("db-1");
+    expect(updated.error).toContain("restarted container(s): db-1");
+    expect(updated.error).not.toContain("failed to restart");
     expect(updated.finishedAt).not.toBeNull();
     expect(updated.log).toContain("before crash");
     expect(started).toEqual(["db-1"]);
@@ -961,5 +1017,96 @@ describe("backup runs", () => {
     releaseExec({ exitCode: 0, output: "done" });
     const finished = await waitRun(first.json.run.id);
     expect(finished.status).toBe("success");
+  });
+
+  it("does not start containers that were already stopped", async () => {
+    const events: string[] = [];
+    dockerStub.stopContainer = async (container) => {
+      events.push(`stop:${container}`);
+      if (container === "already-stopped-a") {
+        throw Object.assign(new Error("container already stopped"), {
+          statusCode: 304,
+        });
+      }
+      return false;
+    };
+    dockerStub.startContainer = async (container) => {
+      events.push(`start:${container}`);
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(destPath, buildTar([{ name: "x.txt", content: "x" }]));
+    };
+
+    const job = await createJob({
+      name: "already-stopped-job",
+      recipe: "container-files",
+      config: {
+        container: "demo-1",
+        paths: ["/data"],
+        stop: ["already-stopped-a", "already-stopped-b"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    expect(events).toEqual([
+      "stop:already-stopped-a",
+      "stop:already-stopped-b",
+    ]);
+  });
+
+  it("downloads artifacts whose job name is non-ASCII", async () => {
+    const job = await createJob({
+      name: "nightly – db 日次",
+      recipe: "sqlite",
+      config: {},
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    const download = await downloadArtifact(finished.artifacts[0].id);
+    expect(download.status).toBe(200);
+    const disposition = download.headers.get("content-disposition");
+    expect(disposition).toContain("attachment;");
+    expect(disposition).toContain("filename*=UTF-8''");
+    expect(disposition).toContain(encodeURIComponent("nightly – db 日次"));
+    expect((await download.arrayBuffer()).byteLength).toBe(
+      finished.artifacts[0].bytes
+    );
+  });
+});
+
+describe("backup archive writer", () => {
+  it("rejects instead of hanging when the archive sink fails", async () => {
+    if (!existsSync("/dev/full")) return;
+    const payload = new Uint8Array(1024 * 1024);
+    for (let i = 0; i < payload.length; i++) {
+      payload[i] = (i * 31) & 0xff;
+    }
+    let failure: unknown;
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 2000);
+    });
+    try {
+      const outcome = await Promise.race([
+        writeGzipArchiveToFile({
+          entries: [{ name: "payload.bin", bytes: payload }],
+          targetPath: "/dev/full",
+        }).then(
+          () => "resolved" as const,
+          (error) => {
+            failure = error;
+            return "rejected" as const;
+          }
+        ),
+        timeout,
+      ]);
+      expect(outcome).toBe("rejected");
+      expect(String(failure)).toMatch(/ENOSPC|no space/i);
+    } finally {
+      clearTimeout(timer!);
+    }
   });
 });

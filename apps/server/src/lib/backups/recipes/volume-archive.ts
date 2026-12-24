@@ -69,8 +69,8 @@ export const volumeArchiveRecipe: BackupRecipe = {
       }
       for (const container of config.stop) {
         ctx.log(`Stopping container ${container}...\n`);
-        await ctx.docker.stop(container);
-        stopped.push(container);
+        const wasStopped = await ctx.docker.stop(container);
+        if (wasStopped !== false) stopped.push(container);
       }
       if (ctx.signal.aborted) throw new Error("Backup aborted");
       ctx.log(

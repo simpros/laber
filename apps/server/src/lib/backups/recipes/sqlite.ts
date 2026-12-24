@@ -1,5 +1,4 @@
-import { Database } from "bun:sqlite";
-import { rmSync, statSync } from "fs";
+import { chmodSync, rmSync, statSync } from "fs";
 import { join } from "path";
 import * as v from "valibot";
 import { db, repositories, stacks, coreConfig } from "@laber/db";
@@ -10,96 +9,11 @@ const configSchema = v.object({});
 
 const toIso = (value: Date | null) => value?.toISOString() ?? null;
 
-function redactArchivedEnvVars(raw: string): string {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return raw;
-    const redacted = parsed.map((entry) => {
-      if (
-        typeof entry !== "object" ||
-        entry === null ||
-        Array.isArray(entry)
-      ) {
-        return entry;
-      }
-      const record = entry as Record<string, unknown>;
-      return record.isSecret === true ? { ...record, value: "" } : record;
-    });
-    return JSON.stringify(redacted);
-  } catch {
-    return raw;
-  }
-}
-
-function redactArchivedSecrets(raw: string): string {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return raw;
-    const redacted = parsed.map((entry) => {
-      if (
-        typeof entry !== "object" ||
-        entry === null ||
-        Array.isArray(entry)
-      ) {
-        return entry;
-      }
-      return { ...(entry as Record<string, unknown>), value: "" };
-    });
-    return JSON.stringify(redacted);
-  } catch {
-    return raw;
-  }
-}
-
-function sanitizeSnapshot(snapshotPath: string): void {
-  let snapshot: Database | null = null;
-  try {
-    snapshot = new Database(snapshotPath);
-    // Overwrite deleted/updated cells, then rebuild the file so no plaintext
-    // secret remains in free pages or the freelist.
-    snapshot.run("PRAGMA secure_delete = ON");
-    snapshot.run(
-      "UPDATE repositories SET ssh_private_key = NULL WHERE ssh_private_key IS NOT NULL"
-    );
-    snapshot.run("UPDATE core_config SET value = '' WHERE is_secret = 1");
-    snapshot.run(
-      "UPDATE stack_env_vars SET value = '' WHERE is_secret = 1"
-    );
-    snapshot.run("UPDATE stack_secrets SET value = ''");
-    snapshot.run(
-      "UPDATE account SET access_token = NULL, refresh_token = NULL, id_token = NULL, password = NULL"
-    );
-    snapshot.run("DELETE FROM session");
-    snapshot.run("DELETE FROM verification");
-
-    const archiveRows = snapshot
-      .query("SELECT id, env_vars, secrets FROM stack_config_archive")
-      .all() as Array<{
-      id: string;
-      env_vars: string;
-      secrets: string;
-    }>;
-    const updateArchive = snapshot.query(
-      "UPDATE stack_config_archive SET env_vars = ?, secrets = ? WHERE id = ?"
-    );
-    for (const row of archiveRows) {
-      updateArchive.run(
-        redactArchivedEnvVars(row.env_vars),
-        redactArchivedSecrets(row.secrets),
-        row.id
-      );
-    }
-    snapshot.run("VACUUM");
-  } finally {
-    snapshot?.close();
-  }
-}
-
 export const sqliteRecipe: BackupRecipe = {
   kind: "sqlite",
   label: "Laber database",
   description:
-    "Creates a consistent SQLite snapshot via VACUUM INTO plus config.json with repositories (SSH key omitted), stacks, and core config keys (secret values redacted).",
+    "Creates a full SQLite snapshot via VACUUM INTO plus a config.json summary. The archive contains laber credentials (owner password hash, SSH keys, core secrets, stack env vars and stack secrets); store it securely.",
   fields: [],
   parseConfig: (input) => parseRecipeConfig(configSchema, input, "sqlite"),
   async backup(ctx) {
@@ -107,7 +21,7 @@ export const sqliteRecipe: BackupRecipe = {
     const snapshotPath = join(ctx.workDir, "laber-snapshot.db");
     rmSync(snapshotPath, { force: true });
     db.$client.run("VACUUM INTO ?", [snapshotPath]);
-    sanitizeSnapshot(snapshotPath);
+    chmodSync(snapshotPath, 0o600);
 
     ctx.log("Writing config tables dump...\n");
     const [repos, stackRows, coreRows] = await Promise.all([

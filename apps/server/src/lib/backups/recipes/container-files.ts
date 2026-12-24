@@ -32,8 +32,8 @@ async function stopContainers<T>(
   try {
     for (const container of containers) {
       ctx.log(`Stopping container ${container}...\n`);
-      await ctx.docker.stop(container);
-      stopped.push(container);
+      const wasStopped = await ctx.docker.stop(container);
+      if (wasStopped !== false) stopped.push(container);
     }
     result = await fn();
   } catch (error) {

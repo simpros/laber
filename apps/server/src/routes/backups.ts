@@ -69,8 +69,14 @@ const runsQuerySchema = v.object({
 });
 
 function contentDisposition(filename: string): string {
-  const safe = filename.replace(/["\\\r\n]/g, "_");
-  return `attachment; filename="${safe}"`;
+  const fallback = filename
+    .replace(/[^\x20-\x7e]/g, "_")
+    .replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
 export const backupRoutes = new Elysia()
