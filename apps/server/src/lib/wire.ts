@@ -5,6 +5,7 @@ import type {
   backupArtifacts,
   backupDestinations,
   backupJobs,
+  backupRestores,
   backupRuns,
   deploymentLogs,
   repositories,
@@ -13,6 +14,12 @@ import type {
 } from "@laber/db";
 import { getRepoDir, isStackPresentInRoot } from "./config";
 import type { RecipeMeta } from "./backups/types";
+import {
+  destinationHasSecret,
+  destinationHasSessionToken,
+  destinationStoredConfig,
+  sanitizeDestinationConfig,
+} from "./backups/destinations";
 
 type RepositoryRow = typeof repositories.$inferSelect;
 type StackRow = typeof stacks.$inferSelect;
@@ -21,6 +28,7 @@ type JobRow = typeof backupJobs.$inferSelect;
 type DestinationRow = typeof backupDestinations.$inferSelect;
 type RunRow = typeof backupRuns.$inferSelect;
 type ArtifactRow = typeof backupArtifacts.$inferSelect;
+type RestoreRow = typeof backupRestores.$inferSelect;
 
 export type RepositoryWire = {
   id: string;
@@ -118,11 +126,19 @@ export type BackupJobLastRunWire = {
   error: string | null;
 };
 
+export type BackupJobDestinationWire = {
+  id: string;
+  name: string;
+  kind: string;
+};
+
 export type BackupJobWire = {
   id: string;
   stackId: string | null;
   stackName: string | null;
-  destinationId: string | null;
+  destinationIds: string[];
+  destinations: BackupJobDestinationWire[];
+  destinationNames: string[];
   name: string;
   enabled: boolean;
   schedule: string | null;
@@ -142,6 +158,8 @@ export type BackupDestinationWire = {
   kind: DestinationRow["kind"];
   name: string;
   config: unknown;
+  hasSecret: boolean;
+  hasSessionToken: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -150,6 +168,8 @@ export type BackupArtifactWire = {
   id: string;
   runId: string;
   destinationId: string;
+  destinationName: string | null;
+  destinationKind: string | null;
   key: string;
   bytes: number;
   sha256: string;
@@ -172,6 +192,17 @@ export type BackupRunWire = {
 
 export type BackupRecipeWire = RecipeMeta;
 
+export type BackupRestoreWire = {
+  id: string;
+  artifactId: string;
+  jobId: string | null;
+  status: RestoreRow["status"];
+  log: string;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+};
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -185,51 +216,65 @@ export const toWireBackupJob = (
   options: {
     stackName: string | null;
     lastRun: RunRow | null;
+    destinations?: BackupJobDestinationWire[];
   }
-): BackupJobWire => ({
-  id: row.id,
-  stackId: row.stackId,
-  stackName: options.stackName,
-  destinationId: row.destinationId,
-  name: row.name,
-  enabled: row.enabled,
-  schedule: row.schedule,
-  recipe: row.recipe,
-  config: parseJson(row.config),
-  keepCount: row.keepCount,
-  keepDays: row.keepDays,
-  backupBeforeDeploy: row.backupBeforeDeploy,
-  backupContinueOnFailure: row.backupContinueOnFailure,
-  createdAt: row.createdAt.toISOString(),
-  updatedAt: row.updatedAt.toISOString(),
-  lastRun: options.lastRun
-    ? {
-        id: options.lastRun.id,
-        status: options.lastRun.status,
-        startedAt: options.lastRun.startedAt.toISOString(),
-        finishedAt: options.lastRun.finishedAt?.toISOString() ?? null,
-        error: options.lastRun.error,
-      }
-    : null,
-});
+): BackupJobWire => {
+  const destinations = options.destinations ?? [];
+  return {
+    id: row.id,
+    stackId: row.stackId,
+    stackName: options.stackName,
+    destinationIds: destinations.map((destination) => destination.id),
+    destinations,
+    destinationNames: destinations.map((destination) => destination.name),
+    name: row.name,
+    enabled: row.enabled,
+    schedule: row.schedule,
+    recipe: row.recipe,
+    config: parseJson(row.config),
+    keepCount: row.keepCount,
+    keepDays: row.keepDays,
+    backupBeforeDeploy: row.backupBeforeDeploy,
+    backupContinueOnFailure: row.backupContinueOnFailure,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    lastRun: options.lastRun
+      ? {
+          id: options.lastRun.id,
+          status: options.lastRun.status,
+          startedAt: options.lastRun.startedAt.toISOString(),
+          finishedAt: options.lastRun.finishedAt?.toISOString() ?? null,
+          error: options.lastRun.error,
+        }
+      : null,
+  };
+};
 
 export const toWireBackupDestination = (
   row: DestinationRow
-): BackupDestinationWire => ({
-  id: row.id,
-  kind: row.kind,
-  name: row.name,
-  config: parseJson(row.config),
-  createdAt: row.createdAt.toISOString(),
-  updatedAt: row.updatedAt.toISOString(),
-});
+): BackupDestinationWire => {
+  const config = destinationStoredConfig(row);
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    config: sanitizeDestinationConfig(row.kind, config),
+    hasSecret: destinationHasSecret(row.kind, config),
+    hasSessionToken: destinationHasSessionToken(row.kind, config),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+};
 
 export const toWireBackupArtifact = (
-  row: ArtifactRow
+  row: ArtifactRow,
+  destination?: Pick<DestinationRow, "name" | "kind"> | null
 ): BackupArtifactWire => ({
   id: row.id,
   runId: row.runId,
   destinationId: row.destinationId,
+  destinationName: destination?.name ?? null,
+  destinationKind: destination?.kind ?? null,
   key: row.key,
   bytes: row.bytes,
   sha256: row.sha256,
@@ -240,7 +285,8 @@ export const toWireBackupArtifact = (
 
 export const toWireBackupRun = (
   row: RunRow,
-  artifacts: ArtifactRow[]
+  artifacts: ArtifactRow[],
+  destinations?: Map<string, Pick<DestinationRow, "name" | "kind">>
 ): BackupRunWire => ({
   id: row.id,
   jobId: row.jobId,
@@ -250,5 +296,23 @@ export const toWireBackupRun = (
   error: row.error,
   startedAt: row.startedAt.toISOString(),
   finishedAt: row.finishedAt?.toISOString() ?? null,
-  artifacts: artifacts.map(toWireBackupArtifact),
+  artifacts: artifacts.map((artifact) =>
+    toWireBackupArtifact(
+      artifact,
+      destinations?.get(artifact.destinationId)
+    )
+  ),
+});
+
+export const toWireBackupRestore = (
+  row: RestoreRow
+): BackupRestoreWire => ({
+  id: row.id,
+  artifactId: row.artifactId,
+  jobId: row.jobId,
+  status: row.status,
+  log: row.log,
+  error: row.error,
+  startedAt: row.startedAt.toISOString(),
+  finishedAt: row.finishedAt?.toISOString() ?? null,
 });

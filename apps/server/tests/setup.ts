@@ -76,6 +76,22 @@ mock.module("../src/lib/backups/docker-cli.ts", () => ({
       writeFileSync(options.destPath, result);
     }
   },
+  putContainerArchive: (
+    options: {
+      container: string;
+      containerPath: string;
+      tarPath: string;
+    },
+    signal?: AbortSignal
+  ) => dockerStub.putContainerArchive(options, signal),
+  restoreVolumeArchive: (
+    options: {
+      volume: string;
+      helperImage: string;
+      tarPath: string;
+    },
+    signal?: AbortSignal
+  ) => dockerStub.restoreVolumeArchive(options, signal),
 }));
 
 mock.module("../src/lib/compose-cli.ts", () => ({

@@ -96,6 +96,7 @@ test.describe("Backups page", () => {
     await expect(
       history.getByText(/Snapshotting laber database/)
     ).toBeVisible();
+    await expect(history.getByText(/Restore is manual/)).toBeVisible();
 
     await jobs.getByRole("button", { name: "Edit" }).first().click();
     await expect(page.locator("#backup-job-schedule")).toHaveValue(
@@ -132,5 +133,108 @@ test.describe("Backups page", () => {
     await expect(
       page.getByRole("heading", { name: "Backups" })
     ).toBeVisible();
+  });
+
+  test("manages S3 destinations, multi-destination jobs and restore guidance", async ({
+    page,
+  }) => {
+    const suffix = Date.now().toString(36);
+    const destinationName = `e2e-s3-${suffix}`;
+    const jobName = `e2e-s3-job-${suffix}`;
+    await page.route("**/api/activity/stream", (route) => route.abort());
+    await page.goto("/backups");
+    const destinations = page.locator(
+      "section[aria-label='Backup destinations']"
+    );
+    await expect(
+      destinations.getByText("local", { exact: true })
+    ).toBeVisible();
+
+    await destinations
+      .getByRole("button", { name: "New destination" })
+      .click();
+    await expect(page.locator("#backup-destination-drawer")).toBeVisible();
+    await page.locator("#backup-destination-name").fill(destinationName);
+    await page
+      .locator("#backup-destination-endpoint")
+      .fill("http://127.0.0.1:9");
+    await page.locator("#backup-destination-bucket").fill("e2e-bucket");
+    await page.locator("#backup-destination-prefix").fill("e2e/backups");
+    await page.locator("#backup-destination-access-key").fill("AK");
+    await page.locator("#backup-destination-secret-key").fill("SK");
+    await page.getByRole("button", { name: "Create destination" }).click();
+    await expect(page.locator("#backup-destination-drawer")).toHaveCount(
+      0
+    );
+    const destRow = destinations.locator("li", {
+      hasText: destinationName,
+    });
+    await expect(destRow).toBeVisible();
+    await expect(destRow.getByText("S3", { exact: true })).toBeVisible();
+
+    await destRow.getByRole("button", { name: "Edit" }).click();
+    await expect(page.locator("#backup-destination-drawer")).toBeVisible();
+    await expect(
+      page.locator("#backup-destination-secret-key")
+    ).toHaveAttribute("placeholder", /stored secret/);
+    await page
+      .locator("#backup-destination-drawer")
+      .getByRole("button", { name: "Test connection" })
+      .click();
+    await expect(
+      page
+        .locator("#backup-destination-drawer")
+        .getByText(/S3 connection failed/)
+    ).toBeVisible({ timeout: 15_000 });
+    await page
+      .locator("#backup-destination-drawer")
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    await expect(page.locator("#backup-destination-drawer")).toHaveCount(
+      0
+    );
+
+    await page
+      .getByRole("button", { name: "New backup job" })
+      .first()
+      .click();
+    await expect(page.locator("#backup-job-drawer")).toBeVisible();
+    await page.locator("#backup-job-name").fill(jobName);
+    await page.locator("#backup-job-recipe").selectOption("sqlite");
+    await page
+      .locator("#backup-job-drawer")
+      .getByRole("checkbox", { name: destinationName })
+      .check();
+    await page.getByRole("button", { name: "Create job" }).click();
+    await expect(page.locator("#backup-job-drawer")).toHaveCount(0);
+    const jobs = page.locator("section[aria-label='Backup jobs']");
+    const jobCard = jobs.locator("div", { hasText: jobName }).first();
+    await expect(jobCard).toBeVisible();
+    await jobCard.getByRole("button", { name: "Edit" }).click();
+    await expect(
+      page
+        .locator("#backup-job-drawer")
+        .getByRole("checkbox", { name: destinationName })
+    ).toBeChecked();
+    await page
+      .locator("#backup-job-drawer")
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    await page
+      .getByRole("button", { name: `Delete backup job ${jobName}` })
+      .click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Delete job" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+    await destRow
+      .getByRole("button", {
+        name: `Delete backup destination ${destinationName}`,
+      })
+      .click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Delete destination" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(destinations.getByText(destinationName)).toHaveCount(0);
   });
 });

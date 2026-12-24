@@ -15,6 +15,7 @@ export const queryKeys = {
   backupsJobs: ["backups", "jobs"] as const,
   backupsRuns: ["backups", "runs"] as const,
   backupsDestinations: ["backups", "destinations"] as const,
+  backupsRestores: ["backups", "restores"] as const,
   backupsRecipes: ["backups", "recipes"] as const,
   backupsSchedulePreview: (expression: string) =>
     ["backups", "schedule-preview", expression] as const,

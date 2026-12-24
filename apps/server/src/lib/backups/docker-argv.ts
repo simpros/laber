@@ -29,3 +29,29 @@ export function buildVolumeArchiveArgv(options: {
     ".",
   ];
 }
+
+export function buildDockerPutArchiveArgv(options: {
+  container: string;
+  destinationPath: string;
+}): string[] {
+  return ["cp", "-", `${options.container}:${options.destinationPath}`];
+}
+
+export function buildVolumeRestoreArgv(options: {
+  volume: string;
+  helperImage: string;
+}): string[] {
+  return [
+    "run",
+    "--rm",
+    "-i",
+    "-v",
+    `${options.volume}:/target`,
+    options.helperImage,
+    "tar",
+    "-C",
+    "/target",
+    "-xf",
+    "-",
+  ];
+}

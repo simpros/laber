@@ -226,6 +226,9 @@ describe("backup configuration API", () => {
       "outputPaths",
       "requirePaths",
       "createOutputPaths",
+      "restore.argv",
+      "restore.paths",
+      "restore.user",
     ]);
 
     const destinations = await api("/api/backups/destinations");

@@ -42,6 +42,24 @@ export function useBackupRecipes() {
   });
 }
 
+export function useBackupRestores(jobId: string | null) {
+  return useQuery({
+    queryKey: [...queryKeys.backupsRestores, jobId ?? ""] as const,
+    queryFn: async () =>
+      unwrap(
+        await api.api.backups.restores.get({
+          query: jobId ? { jobId } : {},
+        })
+      ),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data?.restores.some((restore) => restore.status === "running")
+        ? 1200
+        : false;
+    },
+  });
+}
+
 export function useBackupSchedulePreview(expression: string) {
   return useQuery({
     queryKey: queryKeys.backupsSchedulePreview(expression),
@@ -59,7 +77,7 @@ export function useBackupSchedulePreview(expression: string) {
 export type BackupJobPayload = {
   name: string;
   stackId: string | null;
-  destinationId: string | null;
+  destinationIds: string[];
   enabled: boolean;
   schedule: string | null;
   recipe: string;
@@ -80,7 +98,11 @@ export function useSaveBackupJob(jobId: string | null) {
       const res = await api.api.backups.jobs.post(payload);
       return unwrap(res).job;
     },
-    invalidate: [queryKeys.backupsJobs, queryKeys.backupsRuns],
+    invalidate: [
+      queryKeys.backupsJobs,
+      queryKeys.backupsRuns,
+      queryKeys.backupsRestores,
+    ],
   });
 }
 
@@ -91,7 +113,11 @@ export function useDeleteBackupJob() {
       unwrap(res);
       return "Backup job deleted.";
     },
-    invalidate: [queryKeys.backupsJobs, queryKeys.backupsRuns],
+    invalidate: [
+      queryKeys.backupsJobs,
+      queryKeys.backupsRuns,
+      queryKeys.backupsRestores,
+    ],
   });
 }
 
@@ -101,6 +127,80 @@ export function useRunBackupJob() {
       const res = await api.api.backups.jobs({ id: jobId }).run.post();
       return unwrap(res).run;
     },
-    invalidate: [queryKeys.backupsJobs, queryKeys.backupsRuns],
+    invalidate: [
+      queryKeys.backupsJobs,
+      queryKeys.backupsRuns,
+      queryKeys.backupsRestores,
+    ],
+  });
+}
+
+export type BackupDestinationPayload = {
+  kind: "local" | "s3";
+  name: string;
+  config: Record<string, unknown>;
+};
+
+export function useSaveBackupDestination(destinationId: string | null) {
+  return useApiMutation({
+    mutationFn: async (payload: BackupDestinationPayload) => {
+      if (destinationId) {
+        const res = await api.api.backups
+          .destinations({ id: destinationId })
+          .put(payload);
+        return unwrap(res).destination;
+      }
+      const res = await api.api.backups.destinations.post(payload);
+      return unwrap(res).destination;
+    },
+    invalidate: [
+      queryKeys.backupsDestinations,
+      queryKeys.backupsJobs,
+      queryKeys.backupsRuns,
+    ],
+  });
+}
+
+export function useDeleteBackupDestination() {
+  return useApiMutation({
+    mutationFn: async (destinationId: string): Promise<string> => {
+      const res = await api.api.backups
+        .destinations({ id: destinationId })
+        .delete();
+      unwrap(res);
+      return "Backup destination deleted.";
+    },
+    invalidate: [
+      queryKeys.backupsDestinations,
+      queryKeys.backupsJobs,
+      queryKeys.backupsRuns,
+    ],
+  });
+}
+
+export function useTestBackupDestination() {
+  return useApiMutation({
+    mutationFn: async (destinationId: string) => {
+      const res = await api.api.backups
+        .destinations({ id: destinationId })
+        .test.post();
+      return unwrap(res);
+    },
+  });
+}
+
+export function useRestoreBackupArtifact() {
+  return useApiMutation({
+    mutationFn: async (input: { artifactId: string; force?: boolean }) => {
+      const res = await api.api.backups
+        .artifacts({ id: input.artifactId })
+        .restore.post({ force: input.force ?? false });
+      return unwrap(res).restore;
+    },
+    invalidate: [
+      queryKeys.backupsRestores,
+      queryKeys.backupsRuns,
+      queryKeys.backupsJobs,
+    ],
   });
 }

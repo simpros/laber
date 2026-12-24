@@ -143,6 +143,44 @@ export function retentionReadout(
   return `Keeps archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old; older archives are deleted after each successful run.`;
 }
 
+function readFieldValue(
+  source: Record<string, unknown>,
+  name: string
+): unknown {
+  let current: unknown = source;
+  for (const part of name.split(".")) {
+    if (
+      typeof current !== "object" ||
+      current === null ||
+      Array.isArray(current)
+    ) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function writeFieldValue(
+  target: Record<string, unknown>,
+  name: string,
+  value: unknown
+): void {
+  const parts = name.split(".");
+  let current = target;
+  for (const part of parts.slice(0, -1)) {
+    const next = current[part];
+    if (typeof next !== "object" || next === null || Array.isArray(next)) {
+      const created: Record<string, unknown> = {};
+      current[part] = created;
+      current = created;
+    } else {
+      current = next as Record<string, unknown>;
+    }
+  }
+  current[parts[parts.length - 1]!] = value;
+}
+
 function initialConfig(
   recipe: RecipeMeta | undefined,
   config: unknown
@@ -154,7 +192,7 @@ function initialConfig(
       ? (config as Record<string, unknown>)
       : {};
   for (const field of recipe.fields) {
-    const current = source[field.name];
+    const current = readFieldValue(source, field.name);
     if (field.kind === "string-list") {
       if (Array.isArray(current)) {
         values[field.name] = current
@@ -211,7 +249,7 @@ export function serializeRecipeConfig(
   const config: Record<string, unknown> = {};
   for (const field of recipe.fields) {
     const value = fieldValueToConfig(field, values[field.name] ?? "");
-    if (value !== undefined) config[field.name] = value;
+    if (value !== undefined) writeFieldValue(config, field.name, value);
   }
   return config;
 }
@@ -246,10 +284,9 @@ export default function BackupJobDrawer({
         job?.config
       )
   );
-  const [destinationId, setDestinationId] = useState(() => {
-    const id = job?.destinationId ?? "";
-    return id === builtinLocalId ? "" : id;
-  });
+  const [destinationIds, setDestinationIds] = useState<string[]>(
+    () => job?.destinationIds ?? []
+  );
   const [enabled, setEnabled] = useState(job?.enabled ?? true);
   const [schedule, setSchedule] = useState(job?.schedule ?? "");
   const [backupBeforeDeploy, setBackupBeforeDeploy] = useState(
@@ -359,7 +396,7 @@ export default function BackupJobDrawer({
     const payload: BackupJobPayload = {
       name,
       stackId: stackId || null,
-      destinationId: destinationId || null,
+      destinationIds,
       enabled,
       schedule: scheduleTrimmed === "" ? null : scheduleTrimmed,
       recipe: recipe.kind,
@@ -588,33 +625,68 @@ export default function BackupJobDrawer({
             </div>
 
             <div className="border-border space-y-4 border-t pt-4">
-              <div className="space-y-1">
-                <label
-                  htmlFor="backup-job-destination"
-                  className="text-text-secondary text-xs"
-                >
-                  Destination
-                </label>
-                <select
-                  id="backup-job-destination"
-                  value={destinationId}
-                  onChange={(event) =>
-                    setDestinationId(event.target.value)
-                  }
-                  className="w-full text-sm"
-                >
-                  <option value="">Local (built-in)</option>
-                  {destinations
-                    .filter(
-                      (destination) => destination.id !== builtinLocalId
-                    )
-                    .map((destination) => (
-                      <option key={destination.id} value={destination.id}>
-                        {destination.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
+              <fieldset className="space-y-2">
+                <legend className="text-text-secondary text-xs">
+                  Destinations
+                </legend>
+                <p className="text-text-muted text-[11px]">
+                  Fan out archives to every selected destination. When none
+                  is selected, the built-in local destination is used.
+                </p>
+                <div className="space-y-1.5">
+                  {destinations.length === 0 && (
+                    <p className="text-text-muted text-xs">
+                      Loading destinations...
+                    </p>
+                  )}
+                  {destinations.map((destination) => {
+                    const id = `backup-job-destination-${destination.id}`;
+                    const checked = destinationIds.includes(
+                      destination.id
+                    );
+                    return (
+                      <label
+                        key={destination.id}
+                        htmlFor={id}
+                        className="text-text-secondary flex items-center gap-2 text-xs"
+                      >
+                        <input
+                          id={id}
+                          type="checkbox"
+                          aria-label={destination.name}
+                          checked={checked}
+                          onChange={(event) => {
+                            setDestinationIds((prev) =>
+                              event.target.checked
+                                ? [...new Set([...prev, destination.id])]
+                                : prev.filter(
+                                    (item) => item !== destination.id
+                                  )
+                            );
+                          }}
+                        />
+                        <span className="wrap-anywhere">
+                          {destination.name}
+                          <span className="text-text-muted">
+                            {destination.kind === "s3"
+                              ? " · S3"
+                              : " · Local"}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {destinationIds.length === 0 && (
+                  <p className="text-text-muted text-[11px]">
+                    No destination selected — using{" "}
+                    {destinations.find(
+                      (destination) => destination.id === builtinLocalId
+                    )?.name ?? "local"}{" "}
+                    (built-in local).
+                  </p>
+                )}
+              </fieldset>
               <label
                 htmlFor="backup-job-enabled"
                 className="text-text-secondary flex items-center gap-2 text-xs"

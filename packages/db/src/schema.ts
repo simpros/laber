@@ -1,4 +1,5 @@
 import {
+  primaryKey,
   sqliteTable,
   text,
   integer,
@@ -158,7 +159,7 @@ export const backupDestinations = sqliteTable("backup_destinations", {
   id: text("id")
     .primaryKey()
     .$defaultFn(() => nanoid()),
-  kind: text("kind", { enum: ["local"] })
+  kind: text("kind", { enum: ["local", "s3"] })
     .notNull()
     .default("local"),
   name: text("name").notNull().unique(),
@@ -178,10 +179,6 @@ export const backupJobs = sqliteTable("backup_jobs", {
   stackId: text("stack_id").references(() => stacks.id, {
     onDelete: "set null",
   }),
-  destinationId: text("destination_id").references(
-    () => backupDestinations.id,
-    { onDelete: "set null" }
-  ),
   name: text("name").notNull().unique(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   schedule: text("schedule"),
@@ -249,4 +246,38 @@ export const backupArtifacts = sqliteTable("backup_artifacts", {
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+export const backupJobDestinations = sqliteTable(
+  "backup_job_destinations",
+  {
+    jobId: text("job_id")
+      .notNull()
+      .references(() => backupJobs.id, { onDelete: "cascade" }),
+    destinationId: text("destination_id")
+      .notNull()
+      .references(() => backupDestinations.id, { onDelete: "restrict" }),
+  },
+  (table) => [primaryKey({ columns: [table.jobId, table.destinationId] })]
+);
+
+export const backupRestores = sqliteTable("backup_restores", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => nanoid()),
+  artifactId: text("artifact_id")
+    .notNull()
+    .references(() => backupArtifacts.id, { onDelete: "cascade" }),
+  jobId: text("job_id").references(() => backupJobs.id, {
+    onDelete: "set null",
+  }),
+  status: text("status", { enum: ["running", "success", "error"] })
+    .notNull()
+    .default("running"),
+  log: text("log").notNull().default(""),
+  error: text("error"),
+  startedAt: integer("started_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
 });

@@ -1,10 +1,13 @@
-import { join } from "path";
+import { basename, join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
-import { ActionFailedError } from "../../errors";
+import { ActionFailedError, ValidationError } from "../../errors";
 import {
+  assertContainerPath,
+  assertSafeRelativePath,
   containerArchiveEntryName,
   inspectTarFile,
+  rewriteTarRootName,
   type BackupFile,
 } from "../archive";
 import type { BackupRecipe } from "../types";
@@ -16,6 +19,12 @@ import {
   userName,
 } from "./schema";
 
+const restoreConfigSchema = v.object({
+  argv: argvList(),
+  user: v.optional(userName()),
+  paths: containerPathList("Restore path"),
+});
+
 const configSchema = v.object({
   container: containerName("Container"),
   user: v.optional(userName()),
@@ -23,7 +32,14 @@ const configSchema = v.object({
   outputPaths: containerPathList("Output path"),
   requirePaths: containerPathList("Required path", { optional: true }),
   createOutputPaths: v.optional(v.boolean(), true),
+  restore: v.optional(restoreConfigSchema),
 });
+
+function missingRestoreConfig(): ValidationError {
+  return new ValidationError(
+    "exec-export restore is not configured: add config.restore.argv, config.restore.paths (and optionally config.restore.user) to the backup job before restoring."
+  );
+}
 
 export const execExportRecipe: BackupRecipe = {
   kind: "exec-export",
@@ -78,6 +94,31 @@ export const execExportRecipe: BackupRecipe = {
       required: false,
       defaultValue: true,
       help: "Creates each output path as a directory before running the command. Turn off when an output path is a file or must be absent (for example pg_dump -f /tmp/dump.sql).",
+    },
+    {
+      name: "restore.argv",
+      label: "Restore command (optional)",
+      kind: "string-list",
+      required: false,
+      placeholder:
+        "/usr/src/paperless/src/manage.py\ndocument_importer\n/tmp/import",
+      help: "Executable and arguments run after files are placed during restore. Passed to docker exec without a shell. Required to enable restore for this recipe.",
+    },
+    {
+      name: "restore.paths",
+      label: "Restore paths (optional)",
+      kind: "string-list",
+      required: false,
+      placeholder: "/tmp/import",
+      help: "Absolute container paths where captured files are placed before running the restore command, one per captured output path in order.",
+    },
+    {
+      name: "restore.user",
+      label: "Restore user (optional)",
+      kind: "text",
+      required: false,
+      placeholder: "paperless",
+      help: "Optional user or user:group for the restore command. Defaults to the recipe user.",
     },
   ],
   parseConfig: (input) =>
@@ -208,5 +249,86 @@ export const execExportRecipe: BackupRecipe = {
     }
     if (failure !== undefined) throw failure;
     return { files };
+  },
+  validateRestore(input) {
+    const config = input as v.InferOutput<typeof configSchema>;
+    if (!config.restore) throw missingRestoreConfig();
+    if (config.restore.paths.length !== config.outputPaths.length) {
+      throw new ValidationError(
+        `exec-export restore.paths must list one path per output path (${config.outputPaths.length} expected, got ${config.restore.paths.length})`
+      );
+    }
+  },
+  async restore(ctx) {
+    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    if (!config.restore) throw missingRestoreConfig();
+    const restore = config.restore;
+    if (restore.paths.length !== config.outputPaths.length) {
+      throw new ActionFailedError(
+        `exec-export restore.paths must list one path per output path (${config.outputPaths.length} expected, got ${restore.paths.length})`
+      );
+    }
+    const captured = ctx.manifest.files.filter(
+      (file) =>
+        file.path.startsWith("files/") && file.path.endsWith(".tar")
+    );
+    if (captured.length === 0) {
+      throw new ActionFailedError(
+        "Backup archive contains no captured exec-export files to restore"
+      );
+    }
+    if (captured.length !== restore.paths.length) {
+      throw new ActionFailedError(
+        `Backup archive contains ${captured.length} captured path(s) but restore.paths lists ${restore.paths.length}`
+      );
+    }
+    for (const [index, file] of captured.entries()) {
+      if (ctx.signal.aborted) throw new Error("Restore aborted");
+      const safeFile = assertSafeRelativePath(
+        file.path,
+        "Captured file path"
+      );
+      const tarPath = join(ctx.workDir, safeFile);
+      const originalPath = assertContainerPath(
+        `/${safeFile.slice("files/".length, -".tar".length)}`,
+        "Captured container path"
+      );
+      const targetPath = restore.paths[index]!;
+      const fromRoot = basename(originalPath);
+      const toRoot = basename(targetPath);
+      let uploadPath = tarPath;
+      if (fromRoot !== toRoot) {
+        uploadPath = join(ctx.workDir, `restore-${index}.tar`);
+        await rewriteTarRootName({
+          sourcePath: tarPath,
+          destPath: uploadPath,
+          fromRoot,
+          toRoot,
+        });
+      }
+      ctx.log(
+        `Placing ${originalPath} at ${targetPath} in ${config.container}...\n`
+      );
+      await ctx.docker.putArchive(
+        config.container,
+        targetPath,
+        uploadPath
+      );
+    }
+    const user = restore.user ?? config.user;
+    ctx.log(
+      `Running restore command in ${config.container}: ${restore.argv[0]}\n`
+    );
+    const result = await ctx.docker.exec(
+      config.container,
+      restore.argv,
+      user
+    );
+    if (result.output) ctx.log(result.output);
+    if (result.exitCode !== 0) {
+      throw new ActionFailedError(
+        `Restore command in ${config.container} exited with code ${result.exitCode}`
+      );
+    }
   },
 };

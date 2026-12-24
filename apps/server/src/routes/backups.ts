@@ -6,16 +6,21 @@ import {
   deleteBackupDestination,
   deleteBackupJob,
   getBackupJob,
+  getBackupRestore,
   getBackupRun,
   listBackupDestinations,
   listBackupJobs,
+  listBackupRestores,
   listBackupRuns,
   readBackupArtifact,
+  startBackupRestore,
   startBackupRun,
+  testBackupDestination,
   updateBackupDestination,
   updateBackupJob,
   type BackupJobInput,
 } from "../lib/backups/service";
+import { ValidationError } from "../lib/errors";
 import { listRecipes } from "../lib/backups/recipes";
 import { previewCronSchedule } from "../lib/backups/scheduler";
 
@@ -26,6 +31,7 @@ const nullablePositiveInt = v.optional(
 const createJobSchema = v.object({
   name: v.pipe(v.string(), v.nonEmpty("Backup job name is required")),
   stackId: v.optional(v.nullable(v.string())),
+  destinationIds: v.optional(v.array(v.string())),
   destinationId: v.optional(v.nullable(v.string())),
   enabled: v.optional(v.boolean(), true),
   schedule: v.optional(v.nullable(v.string())),
@@ -42,6 +48,7 @@ const updateJobSchema = v.object({
     v.pipe(v.string(), v.nonEmpty("Backup job name is required"))
   ),
   stackId: v.optional(v.nullable(v.string())),
+  destinationIds: v.optional(v.array(v.string())),
   destinationId: v.optional(v.nullable(v.string())),
   enabled: v.optional(v.boolean()),
   schedule: v.optional(v.nullable(v.string())),
@@ -71,6 +78,10 @@ const updateDestinationSchema = v.object({
 
 const runsQuerySchema = v.object({
   jobId: v.optional(v.string()),
+});
+
+const restoreBodySchema = v.object({
+  force: v.optional(v.boolean()),
 });
 
 const schedulePreviewQuerySchema = v.object({
@@ -158,6 +169,33 @@ export const backupRoutes = new Elysia()
   )
   .delete("/api/backups/destinations/:id", async ({ params }) => {
     return deleteBackupDestination(params.id);
+  })
+  .post("/api/backups/destinations/:id/test", async ({ params }) => {
+    return testBackupDestination(params.id);
+  })
+  .post(
+    "/api/backups/artifacts/:id/restore",
+    async ({ params, body, set }) => {
+      const parsed = v.safeParse(restoreBodySchema, body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError("Invalid restore request body");
+      }
+      const result = await startBackupRestore(params.id, {
+        force: parsed.output.force === true,
+      });
+      set.status = 201;
+      return result;
+    }
+  )
+  .get(
+    "/api/backups/restores",
+    { query: runsQuerySchema },
+    async ({ query }) => {
+      return listBackupRestores(query.jobId);
+    }
+  )
+  .get("/api/backups/restores/:id", async ({ params }) => {
+    return { restore: await getBackupRestore(params.id) };
   })
   .get("/api/backups/artifacts/:id/download", async ({ params }) => {
     const { file, filename, size } = await readBackupArtifact(params.id);
