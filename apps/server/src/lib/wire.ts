@@ -130,6 +130,8 @@ export type BackupJobWire = {
   config: unknown;
   keepCount: number | null;
   keepDays: number | null;
+  backupBeforeDeploy: boolean;
+  backupContinueOnFailure: boolean;
   createdAt: string;
   updatedAt: string;
   lastRun: BackupJobLastRunWire | null;
@@ -196,6 +198,8 @@ export const toWireBackupJob = (
   config: parseJson(row.config),
   keepCount: row.keepCount,
   keepDays: row.keepDays,
+  backupBeforeDeploy: row.backupBeforeDeploy,
+  backupContinueOnFailure: row.backupContinueOnFailure,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
   lastRun: options.lastRun

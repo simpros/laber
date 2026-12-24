@@ -9,10 +9,12 @@ import { Button, Icon } from "@laber/ui";
 import MutationNotice from "@/components/MutationNotice";
 import StableLabel from "@/components/StableLabel";
 import {
+  useBackupSchedulePreview,
   useSaveBackupJob,
   type BackupJobPayload,
 } from "@/lib/queries/backups";
 import { useStackDetail } from "@/lib/queries/stacks";
+import { formatCronNextRun } from "@/lib/cron";
 
 type StackOption = { id: string; name: string };
 
@@ -133,12 +135,12 @@ export function retentionReadout(
     return "No retention limit configured — archives are kept until removed manually.";
   }
   if (keepCount !== null && keepDays !== null) {
-    return `Saves limits of the last ${keepCount} run${keepCount === 1 ? "" : "s"} and archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old — retention is not enforced yet.`;
+    return `Keeps the last ${keepCount} run${keepCount === 1 ? "" : "s"} and archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old; older archives are deleted after each successful run.`;
   }
   if (keepCount !== null) {
-    return `Saves a limit of the last ${keepCount} run${keepCount === 1 ? "" : "s"} — retention is not enforced yet.`;
+    return `Keeps the last ${keepCount} run${keepCount === 1 ? "" : "s"}; older archives are deleted after each successful run.`;
   }
-  return `Saves a limit of archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old — retention is not enforced yet.`;
+  return `Keeps archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old; older archives are deleted after each successful run.`;
 }
 
 function initialConfig(
@@ -249,6 +251,13 @@ export default function BackupJobDrawer({
     return id === builtinLocalId ? "" : id;
   });
   const [enabled, setEnabled] = useState(job?.enabled ?? true);
+  const [schedule, setSchedule] = useState(job?.schedule ?? "");
+  const [backupBeforeDeploy, setBackupBeforeDeploy] = useState(
+    job?.backupBeforeDeploy ?? false
+  );
+  const [backupContinueOnFailure, setBackupContinueOnFailure] = useState(
+    job?.backupContinueOnFailure ?? false
+  );
   const [keepCount, setKeepCount] = useState(
     job?.keepCount !== null && job?.keepCount !== undefined
       ? String(job.keepCount)
@@ -272,6 +281,30 @@ export default function BackupJobDrawer({
 
   const saveMutation = useSaveBackupJob(job?.id ?? null);
   const recipe = recipes.find((item) => item.kind === recipeKind);
+  const scheduleTrimmed = schedule.trim();
+  const schedulePreviewQuery = useBackupSchedulePreview(scheduleTrimmed);
+  const schedulePreview =
+    scheduleTrimmed !== "" &&
+    schedulePreviewQuery.data?.expression === scheduleTrimmed
+      ? schedulePreviewQuery.data
+      : null;
+  const scheduleChecking =
+    scheduleTrimmed !== "" &&
+    schedulePreview === null &&
+    !schedulePreviewQuery.isError;
+  const scheduleError =
+    scheduleTrimmed === ""
+      ? null
+      : schedulePreview
+        ? schedulePreview.valid
+          ? null
+          : (schedulePreview.error ?? "Invalid schedule")
+        : schedulePreviewQuery.isError
+          ? schedulePreviewQuery.error instanceof Error
+            ? schedulePreviewQuery.error.message
+            : "Could not check schedule"
+          : null;
+  const nextRun = schedulePreview?.valid ? schedulePreview.nextRun : null;
 
   useEffect(() => {
     const previous =
@@ -315,16 +348,26 @@ export default function BackupJobDrawer({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!recipe || saveMutation.isPending) return;
+    if (
+      !recipe ||
+      scheduleError !== null ||
+      scheduleChecking ||
+      saveMutation.isPending
+    ) {
+      return;
+    }
     const payload: BackupJobPayload = {
       name,
       stackId: stackId || null,
       destinationId: destinationId || null,
       enabled,
+      schedule: scheduleTrimmed === "" ? null : scheduleTrimmed,
       recipe: recipe.kind,
       config: serializeRecipeConfig(recipe, configValues),
       keepCount: parseRetentionValue(keepCount),
       keepDays: parseRetentionValue(keepDays),
+      backupBeforeDeploy,
+      backupContinueOnFailure,
     };
     saveMutation.mutate(payload, {
       onSuccess: (saved) => onSaved(saved),
@@ -588,6 +631,93 @@ export default function BackupJobDrawer({
 
             <div className="border-border space-y-3 border-t pt-4">
               <h3 className="text-text-secondary text-xs font-medium">
+                Scheduling
+              </h3>
+              <div className="space-y-1">
+                <label
+                  htmlFor="backup-job-schedule"
+                  className="text-text-secondary text-xs"
+                >
+                  Cron schedule
+                </label>
+                <input
+                  id="backup-job-schedule"
+                  name="schedule"
+                  type="text"
+                  value={schedule}
+                  onChange={(event) => setSchedule(event.target.value)}
+                  placeholder="0 3 * * *"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-invalid={scheduleError !== null}
+                  aria-describedby="backup-job-schedule-help"
+                  className={`w-full font-mono text-sm ${
+                    scheduleError ? "border-danger" : ""
+                  }`}
+                />
+                <p
+                  id="backup-job-schedule-help"
+                  className={`min-h-4 text-[11px] ${
+                    scheduleError ? "text-danger" : "text-text-muted"
+                  }`}
+                >
+                  {scheduleTrimmed === ""
+                    ? "Leave empty to run only manually or before deploys."
+                    : scheduleError
+                      ? `Invalid schedule: ${scheduleError}`
+                      : scheduleChecking
+                        ? "Checking schedule..."
+                        : nextRun
+                          ? `Next run: ${formatCronNextRun(nextRun, schedulePreview!.timezone)}`
+                          : "Valid schedule."}
+                </p>
+              </div>
+            </div>
+
+            <div className="border-border space-y-3 border-t pt-4">
+              <h3 className="text-text-secondary text-xs font-medium">
+                Pre-deploy
+              </h3>
+              <label
+                htmlFor="backup-job-before-deploy"
+                className="text-text-secondary flex items-center gap-2 text-xs"
+              >
+                <input
+                  id="backup-job-before-deploy"
+                  type="checkbox"
+                  checked={backupBeforeDeploy}
+                  onChange={(event) =>
+                    setBackupBeforeDeploy(event.target.checked)
+                  }
+                />
+                Back up before deploy
+              </label>
+              <p className="text-text-muted text-[11px]">
+                Runs this job for the stack before compose replaces
+                anything. If a recipe targets a container that does not
+                exist yet (first deploy or recovery), the backup fails and
+                blocks the deploy unless &quot;Continue deploy if backup
+                fails&quot; is enabled.
+              </p>
+              <label
+                htmlFor="backup-job-continue-on-failure"
+                className="text-text-secondary flex items-center gap-2 text-xs"
+              >
+                <input
+                  id="backup-job-continue-on-failure"
+                  type="checkbox"
+                  checked={backupContinueOnFailure}
+                  onChange={(event) =>
+                    setBackupContinueOnFailure(event.target.checked)
+                  }
+                />
+                Continue deploy if backup fails
+              </label>
+            </div>
+
+            <div className="border-border space-y-3 border-t pt-4">
+              <h3 className="text-text-secondary text-xs font-medium">
                 Retention
               </h3>
               <div className="grid grid-cols-2 gap-3">
@@ -658,7 +788,12 @@ export default function BackupJobDrawer({
             <Button
               type="submit"
               variant="primary"
-              disabled={!recipe || saveMutation.isPending}
+              disabled={
+                !recipe ||
+                saveMutation.isPending ||
+                scheduleError !== null ||
+                scheduleChecking
+              }
             >
               <StableLabel
                 active={saveMutation.isPending}

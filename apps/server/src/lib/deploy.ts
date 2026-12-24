@@ -239,6 +239,7 @@ export function runLoggedDeploy(options: {
   identity: ActionIdentity;
   failureMessage?: string;
   commit?: string | null;
+  beforeDeploy?: (onOutput: (chunk: string) => void) => Promise<void>;
   deploy: Omit<DeployOptions, "onOutput">;
 }): Promise<{ output: string }> {
   return runLoggedAction({
@@ -251,8 +252,15 @@ export function runLoggedDeploy(options: {
         ? `Deploying commit ${options.commit}\n`
         : "";
       if (commitLine) onOutput(commitLine);
+      let beforeOutput = "";
+      if (options.beforeDeploy) {
+        await options.beforeDeploy((chunk) => {
+          beforeOutput += chunk;
+          onOutput(chunk);
+        });
+      }
       const result = await deployStack({ ...options.deploy, onOutput });
-      return { output: commitLine + result.output };
+      return { output: commitLine + beforeOutput + result.output };
     },
   });
 }

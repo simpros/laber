@@ -86,6 +86,8 @@ const baseJob: BackupJobWire = {
   },
   keepCount: null,
   keepDays: null,
+  backupBeforeDeploy: false,
+  backupContinueOnFailure: false,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   lastRun: null,
@@ -106,6 +108,31 @@ beforeEach(() => {
     init?: RequestInit
   ) => {
     const request = new Request(input, init);
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/api/backups/schedule/preview") {
+      const expression = url.searchParams.get("expression") ?? "";
+      requests.push({
+        url: request.url,
+        method: request.method,
+        body: null,
+      });
+      if (expression === "not a cron") {
+        return Response.json({
+          expression,
+          valid: false,
+          nextRun: null,
+          error: "Invalid cron expression",
+          timezone: "UTC",
+        });
+      }
+      return Response.json({
+        expression,
+        valid: true,
+        nextRun: "2026-12-25T03:00:00.000Z",
+        error: null,
+        timezone: "UTC",
+      });
+    }
     const text = await request.clone().text();
     requests.push({
       url: request.url,
@@ -183,25 +210,25 @@ describe("BackupJobDrawer helpers", () => {
     expect(fallback[0]?.config.container).toBe("homelab-tsdb-1");
   });
 
-  it("parses retention inputs and reports limits are not enforced yet", () => {
+  it("parses retention inputs and summarizes enforcement", () => {
     expect(parseRetentionValue("5")).toBe(5);
     expect(parseRetentionValue("42")).toBe(42);
     for (const raw of ["", "0", "-1", "1.5", "abc", "01"]) {
       expect(parseRetentionValue(raw)).toBeNull();
     }
     expect(retentionReadout(5, null)).toBe(
-      "Saves a limit of the last 5 runs — retention is not enforced yet."
+      "Keeps the last 5 runs; older archives are deleted after each successful run."
     );
     expect(retentionReadout(1, 1)).toBe(
-      "Saves limits of the last 1 run and archives up to 1 day old — retention is not enforced yet."
+      "Keeps the last 1 run and archives up to 1 day old; older archives are deleted after each successful run."
     );
     expect(retentionReadout(null, 7)).toBe(
-      "Saves a limit of archives up to 7 days old — retention is not enforced yet."
+      "Keeps archives up to 7 days old; older archives are deleted after each successful run."
     );
     expect(retentionReadout(null, null)).toBe(
       "No retention limit configured — archives are kept until removed manually."
     );
-    expect(retentionReadout(5, null)).not.toContain("Keeps");
+    expect(retentionReadout(5, null)).not.toContain("not enforced");
   });
 
   it("serializes string-list and boolean recipe fields", () => {
@@ -291,16 +318,58 @@ describe("BackupJobDrawer", () => {
     fireEvent.change(keepDays, { target: { value: "7" } });
     expect(
       screen.getByText(
-        "Saves limits of the last 5 runs and archives up to 7 days old — retention is not enforced yet."
+        "Keeps the last 5 runs and archives up to 7 days old; older archives are deleted after each successful run."
       )
     ).toBeTruthy();
 
+    const schedule = document.getElementById(
+      "backup-job-schedule"
+    ) as HTMLInputElement;
+    fireEvent.change(schedule, { target: { value: "0 3 * * *" } });
+    await waitFor(() =>
+      expect(screen.getByText(/Next run:/)).toBeTruthy()
+    );
+    expect(screen.getByText(/Dec 25, 2026, 3:00 AM \(UTC\)/)).toBeTruthy();
+    fireEvent.change(schedule, { target: { value: "not a cron" } });
+    await waitFor(() =>
+      expect(screen.getByText(/Invalid schedule:/)).toBeTruthy()
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Save changes",
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    fireEvent.change(schedule, { target: { value: "0 3 * * *" } });
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save changes",
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false)
+    );
+
+    const beforeDeploy = document.getElementById(
+      "backup-job-before-deploy"
+    ) as HTMLInputElement;
+    const continueOnFailure = document.getElementById(
+      "backup-job-continue-on-failure"
+    ) as HTMLInputElement;
+    fireEvent.click(beforeDeploy);
+    fireEvent.click(continueOnFailure);
+
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(saved).toHaveLength(1));
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.method).toBe("PUT");
-    expect(requests[0]?.url).toContain("/api/backups/jobs/job-1");
-    expect(requests[0]?.body).toMatchObject({
+    const saveRequests = requests.filter((request) =>
+      request.url.includes("/api/backups/jobs/job-1")
+    );
+    expect(saveRequests).toHaveLength(1);
+    expect(saveRequests[0]?.method).toBe("PUT");
+    expect(saveRequests[0]?.url).toContain("/api/backups/jobs/job-1");
+    expect(saveRequests[0]?.body).toMatchObject({
       name: "nightly-documents",
       stackId: "stack-1",
       recipe: "exec-export",
@@ -316,6 +385,62 @@ describe("BackupJobDrawer", () => {
       },
       keepCount: 5,
       keepDays: 7,
+      schedule: "0 3 * * *",
+      backupBeforeDeploy: true,
+      backupContinueOnFailure: true,
     });
+  });
+
+  it("shows next run in the server timezone and accepts named cron fields", async () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "Europe/Vienna";
+    try {
+      const client = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: Infinity },
+          mutations: { retry: false },
+        },
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <BackupJobDrawer
+            job={{
+              ...baseJob,
+              schedule: "0 3 * * MON-FRI",
+              stackId: null,
+            }}
+            recipes={recipes}
+            destinations={[]}
+            stacks={[]}
+            onClose={() => {}}
+            onSaved={() => {}}
+          />
+        </QueryClientProvider>
+      );
+
+      expect(new Date("2026-12-25T03:00:00.000Z").getHours()).toBe(4);
+      await waitFor(() =>
+        expect(
+          screen.getByText(/Dec 25, 2026, 3:00 AM \(UTC\)/)
+        ).toBeTruthy()
+      );
+      expect(screen.queryByText(/4:00 AM/)).toBeNull();
+      const previewRequest = requests.find((request) =>
+        request.url.includes("/api/backups/schedule/preview")
+      );
+      expect(previewRequest?.url).toContain(
+        encodeURIComponent("0 3 * * MON-FRI")
+      );
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save changes",
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false);
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
   });
 });

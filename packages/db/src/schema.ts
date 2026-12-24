@@ -189,6 +189,16 @@ export const backupJobs = sqliteTable("backup_jobs", {
   config: text("config").notNull().default("{}"),
   keepCount: integer("keep_count"),
   keepDays: integer("keep_days"),
+  backupBeforeDeploy: integer("backup_before_deploy", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(false),
+  backupContinueOnFailure: integer("backup_continue_on_failure", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(false),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -204,7 +214,9 @@ export const backupRuns = sqliteTable("backup_runs", {
   jobId: text("job_id")
     .notNull()
     .references(() => backupJobs.id, { onDelete: "cascade" }),
-  trigger: text("trigger", { enum: ["manual"] })
+  trigger: text("trigger", {
+    enum: ["manual", "schedule", "pre-deploy"],
+  })
     .notNull()
     .default("manual"),
   status: text("status", { enum: ["running", "success", "error"] })
@@ -217,6 +229,8 @@ export const backupRuns = sqliteTable("backup_runs", {
     .$defaultFn(() => new Date()),
   finishedAt: integer("finished_at", { mode: "timestamp" }),
 });
+
+export type BackupRunTrigger = (typeof backupRuns.$inferSelect)["trigger"];
 
 export const backupArtifacts = sqliteTable("backup_artifacts", {
   id: text("id")

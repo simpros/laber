@@ -98,9 +98,7 @@ function RunHistory({
     <div className="px-5 py-4">
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge tone={logTone(run.status)}>{run.status}</StatusBadge>
-        <span className="text-text-secondary font-mono text-xs">
-          {run.trigger}
-        </span>
+        <StatusBadge tone="neutral">{run.trigger}</StatusBadge>
         <span
           className="text-text-muted ml-auto text-xs tabular-nums"
           title={formatDateTime(run.startedAt)}

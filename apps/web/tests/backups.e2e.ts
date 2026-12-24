@@ -20,6 +20,27 @@ test.describe("Backups page", () => {
     await expect(page.locator("#backup-job-drawer")).toBeVisible();
     await page.locator("#backup-job-name").fill(jobName);
     await page.locator("#backup-job-recipe").selectOption("sqlite");
+
+    const schedule = page.locator("#backup-job-schedule");
+    await schedule.fill("not a cron");
+    await expect(
+      page.locator("#backup-job-drawer").getByText(/Invalid schedule:/)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Create job" })
+    ).toBeDisabled();
+    await schedule.fill("0 3 * * *");
+    await expect(
+      page.locator("#backup-job-drawer").getByText(/Next run:/)
+    ).toBeVisible();
+    await page.locator("#backup-job-keep-count").fill("2");
+    await expect(
+      page
+        .locator("#backup-job-drawer")
+        .getByText(/deleted after each successful run/)
+    ).toBeVisible();
+    await page.locator("#backup-job-before-deploy").check();
+    await page.locator("#backup-job-continue-on-failure").check();
     await page.getByRole("button", { name: "Create job" }).click();
 
     await expect(page.locator("#backup-job-drawer")).toHaveCount(0);
@@ -36,6 +57,9 @@ test.describe("Backups page", () => {
     await expect(
       history.getByText("success", { exact: true }).first()
     ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      history.getByText("manual", { exact: true })
+    ).toBeVisible();
     const closePanel = page.getByRole("button", { name: "Close panel" });
     if (await closePanel.isVisible()) await closePanel.click();
     await expect(page.locator("#activity-panel")).toHaveAttribute(
@@ -74,6 +98,13 @@ test.describe("Backups page", () => {
     ).toBeVisible();
 
     await jobs.getByRole("button", { name: "Edit" }).first().click();
+    await expect(page.locator("#backup-job-schedule")).toHaveValue(
+      "0 3 * * *"
+    );
+    await expect(page.locator("#backup-job-before-deploy")).toBeChecked();
+    await expect(
+      page.locator("#backup-job-continue-on-failure")
+    ).toBeChecked();
     await page.locator("#backup-job-name").fill(renamed);
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.locator("#backup-job-drawer")).toHaveCount(0);

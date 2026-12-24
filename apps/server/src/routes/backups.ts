@@ -17,6 +17,7 @@ import {
   type BackupJobInput,
 } from "../lib/backups/service";
 import { listRecipes } from "../lib/backups/recipes";
+import { previewCronSchedule } from "../lib/backups/scheduler";
 
 const nullablePositiveInt = v.optional(
   v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1)))
@@ -32,6 +33,8 @@ const createJobSchema = v.object({
   config: v.optional(v.unknown()),
   keepCount: nullablePositiveInt,
   keepDays: nullablePositiveInt,
+  backupBeforeDeploy: v.optional(v.boolean(), false),
+  backupContinueOnFailure: v.optional(v.boolean(), false),
 });
 
 const updateJobSchema = v.object({
@@ -48,6 +51,8 @@ const updateJobSchema = v.object({
   config: v.optional(v.unknown()),
   keepCount: nullablePositiveInt,
   keepDays: nullablePositiveInt,
+  backupBeforeDeploy: v.optional(v.boolean()),
+  backupContinueOnFailure: v.optional(v.boolean()),
 });
 
 const createDestinationSchema = v.object({
@@ -68,6 +73,10 @@ const runsQuerySchema = v.object({
   jobId: v.optional(v.string()),
 });
 
+const schedulePreviewQuerySchema = v.object({
+  expression: v.string(),
+});
+
 function contentDisposition(filename: string): string {
   const fallback = filename
     .replace(/[^\x20-\x7e]/g, "_")
@@ -83,6 +92,11 @@ export const backupRoutes = new Elysia()
   .get("/api/backups/recipes", () => {
     return { recipes: listRecipes() };
   })
+  .get(
+    "/api/backups/schedule/preview",
+    { query: schedulePreviewQuerySchema },
+    ({ query }) => previewCronSchedule(query.expression)
+  )
   .get("/api/backups/jobs", async () => {
     return listBackupJobs();
   })

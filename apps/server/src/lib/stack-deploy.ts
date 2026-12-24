@@ -16,6 +16,7 @@ import {
   migrateStackSecretsForStackSafe,
   secretValuesFor,
 } from "./stack-secret-migration";
+import { runPreDeployBackups } from "./backups/pre-deploy";
 
 const logger = getLogger("server", "secrets");
 
@@ -109,6 +110,12 @@ export async function deployStackByName(name: string) {
       },
       failureMessage: `Deploying ${name} failed`,
       commit: deployedCommit,
+      beforeDeploy: (onOutput) =>
+        runPreDeployBackups({
+          stackId,
+          stackName: name,
+          log: onOutput,
+        }),
       deploy: { ...deploy, composeBytes: composeRaw },
     });
     await migrateStackSecretsForStackSafe(
