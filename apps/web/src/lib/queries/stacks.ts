@@ -10,10 +10,11 @@ export function useStacks() {
   });
 }
 
-export function useStackDetail(name: string) {
+export function useStackDetail(name: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.stack(name),
     queryFn: async () => unwrap(await api.api.stacks({ name }).get()),
+    enabled: enabled && name !== "",
   });
 }
 
@@ -82,17 +83,25 @@ export function useStackAction(name: string) {
   return useLifecycleAction({
     endpoints: stackEndpoints(name),
     labels: STACK_ACTION_LABEL,
-    invalidate: [queryKeys.stack(name), queryKeys.stacks, queryKeys.dashboard],
+    invalidate: [
+      queryKeys.stack(name),
+      queryKeys.stacks,
+      queryKeys.dashboard,
+    ],
   });
 }
 
 export function stackLifecycleActions(
-  isRunning: boolean,
+  isRunning: boolean
 ): LifecycleActionItem<StackAction>[] {
   if (isRunning) {
     return [
       { action: "pull", label: "Pull", pendingLabel: "Pulling..." },
-      { action: "restart", label: "Restart", pendingLabel: "Restarting..." },
+      {
+        action: "restart",
+        label: "Restart",
+        pendingLabel: "Restarting...",
+      },
       {
         action: "stop",
         label: "Stop",

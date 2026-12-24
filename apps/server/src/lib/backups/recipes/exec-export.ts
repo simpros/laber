@@ -22,6 +22,7 @@ const configSchema = v.object({
   argv: argvList(),
   outputPaths: containerPathList("Output path"),
   requirePaths: containerPathList("Required path", { optional: true }),
+  createOutputPaths: v.optional(v.boolean(), true),
 });
 
 export const execExportRecipe: BackupRecipe = {
@@ -70,18 +71,49 @@ export const execExportRecipe: BackupRecipe = {
       placeholder: "/tmp/export/manifest.json",
       help: "Absolute paths that must exist before output is captured.",
     },
+    {
+      name: "createOutputPaths",
+      label: "Create output directories before export",
+      kind: "boolean",
+      required: false,
+      defaultValue: true,
+      help: "Creates each output path as the configured user before running the command. Turn off only when the exporter requires the path to be absent.",
+    },
   ],
   parseConfig: (input) =>
     parseRecipeConfig(configSchema, input, "exec-export"),
+  redactConfig: (input) => {
+    const config = input as v.InferOutput<typeof configSchema>;
+    return {
+      ...config,
+      argv: config.argv.map((argument, index) =>
+        index === 0 ? argument : "<redacted>"
+      ),
+    };
+  },
   async backup(ctx) {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
-    const command = config.argv.join(" ");
-    ctx.log(`Running in ${config.container}: ${command}\n`);
+    ctx.log(`Running in ${config.container}: ${config.argv[0]}\n`);
 
     const files: BackupFile[] = [];
     let failure: unknown;
     try {
       if (ctx.signal.aborted) throw new Error("Backup aborted");
+      if (config.createOutputPaths !== false) {
+        ctx.log(
+          `Preparing output directories ${config.outputPaths.join(", ")} in ${config.container}...\n`
+        );
+        const prepared = await ctx.docker.exec(
+          config.container,
+          ["mkdir", "-p", "--", ...config.outputPaths],
+          config.user
+        );
+        if (prepared.exitCode !== 0) {
+          throw new ActionFailedError(
+            `Could not create output path in ${config.container} (exit code ${prepared.exitCode})${prepared.output ? `: ${prepared.output.trim()}` : ""}`
+          );
+        }
+      }
       const result = await ctx.docker.exec(
         config.container,
         config.argv,
@@ -158,14 +190,14 @@ export const execExportRecipe: BackupRecipe = {
         );
         if (result.exitCode !== 0) {
           const message = `Cleanup in ${config.container} exited with code ${result.exitCode}${result.output ? `: ${result.output.trim()}` : ""}`;
-          if (failure === undefined) {
+          if (failure === undefined && files.length === 0) {
             failure = new ActionFailedError(message);
           } else {
             ctx.log(`Warning: ${message}\n`);
           }
         }
       } catch (error) {
-        if (failure === undefined) {
+        if (failure === undefined && files.length === 0) {
           failure = error;
         } else {
           ctx.log(

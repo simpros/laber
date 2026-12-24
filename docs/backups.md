@@ -24,12 +24,12 @@ plus one registry line in `recipes/index.ts`. Every recipe validates its config
 with valibot, logs each step, and returns staged files (`{ name, bytes }`) that
 the service packs into the archive.
 
-| Kind              | Captures                                                                                                                                                                                |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `container-files` | Paths from a container via Docker archive, optionally stopping containers and restarting them in a finally step.                                                                        |
-| `exec-export`     | Runs argv in a container without a shell, verifies required paths, captures output paths, then removes them in a finally step.                                                          |
-| `volume-archive`  | Streams a Docker volume through a read-only helper container (`alpine:3` by default) using `Bun.spawn`.                                                                                 |
-| `sqlite`          | Runs `VACUUM INTO` for a full laber database snapshot (including the owner password hash, SSH keys, core config values, stack env vars and stack secrets) plus a `config.json` summary. |
+| Kind              | Captures                                                                                                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `container-files` | Paths from a container via Docker archive, optionally stopping containers and restarting them in a finally step.                                                                                  |
+| `exec-export`     | Runs argv in a container without a shell, creates output directories as the configured user unless disabled, verifies required paths, captures output paths, then removes them in a finally step. |
+| `volume-archive`  | Streams a Docker volume through a read-only helper container (`alpine:3` by default) using `Bun.spawn`.                                                                                           |
+| `sqlite`          | Runs `VACUUM INTO` for a full laber database snapshot (including the owner password hash, SSH keys, core config values, stack env vars and stack secrets) plus a `config.json` summary.           |
 
 ## Archive layout
 
@@ -37,8 +37,10 @@ Archives are staged under `${DATA_DIR}/tmp/`, then written to
 `${DATA_DIR}/backups/<job>/<timestamp>-<runId>/<job>-<timestamp>.tar.gz` using a
 partial file and rename. Archive files are `0600` inside `0700` directories; the
 sqlite archive contains credentials. Every archive contains `manifest.json`
-(`schemaVersion: 1`, job/stack name, recipe and config, createdAt, image refs,
-file list with sizes/checksums, laber version) alongside the recipe files.
-Docker commands are argv-only; archives use `Bun.Archive` and checksums use
+(`schemaVersion: 1`, job/stack name, stack compose content when the job is
+linked to a stack, recipe and redacted config, createdAt, image refs, file list
+with sizes/checksums, laber version) alongside the recipe files. `exec-export`
+argv is redacted in the manifest and only the executable is logged. Docker
+commands are argv-only; archives use `Bun.Archive` and checksums use
 `Bun.CryptoHasher`. Scheduling, retention pruning, S3, and restore flows are
 deferred to LABER-99/100.

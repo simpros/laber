@@ -49,6 +49,8 @@ export type BackupJobPayload = {
   enabled: boolean;
   recipe: string;
   config: Record<string, unknown>;
+  keepCount: number | null;
+  keepDays: number | null;
 };
 
 export function useSaveBackupJob(jobId: string | null) {

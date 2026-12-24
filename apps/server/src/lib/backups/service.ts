@@ -30,6 +30,8 @@ import {
 import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { isWithin } from "../path-confinement";
 import { appendOutput, createActivity, finishActivity } from "../activity";
+import { getStackAndRepo } from "../stack-context";
+import { loadCompose } from "../compose-parse";
 import {
   assertSafeRelativePath,
   fingerprintBackupFile,
@@ -697,6 +699,12 @@ async function executeBackupRun(
             abort.signal
           ),
         stop: async (container) => {
+          if (!stoppedContainers.includes(container)) {
+            // Persist the intent before stopping so a crash during the stop
+            // grace period still leaves a record to restart this container.
+            stoppedContainers.push(container);
+            persistStopped();
+          }
           let stopped: boolean;
           try {
             stopped = (await stopContainer(container)) !== false;
@@ -704,10 +712,12 @@ async function executeBackupRun(
             if (!isDockerNotModified(error)) throw error;
             stopped = false;
           }
-          if (!stopped) return false;
-          if (!stoppedContainers.includes(container)) {
-            stoppedContainers.push(container);
+          if (!stopped) {
+            stoppedContainers = stoppedContainers.filter(
+              (candidate) => candidate !== container
+            );
             persistStopped();
+            return false;
           }
           return true;
         },
@@ -736,12 +746,41 @@ async function executeBackupRun(
         sha256: fingerprint.sha256,
       });
     }
+    const manifestConfig = recipe.redactConfig
+      ? recipe.redactConfig(config)
+      : config;
+    let composeContent: string | null = null;
+    let composeFile: string | null = null;
+    if (stack) {
+      try {
+        const resolved = await getStackAndRepo(stack.name);
+        const loaded = loadCompose(resolved.composePath, {
+          missing: "empty",
+          rootDir: resolved.repoDir,
+        });
+        if (loaded.doc !== null) {
+          composeContent = loaded.raw;
+          composeFile = resolved.stack.composeFile;
+        }
+      } catch (error) {
+        append(
+          `Warning: could not capture compose content for stack ${stack.name}: ${errorMessage(error)}\n`
+        );
+      }
+    }
     const manifest = {
       schemaVersion: 1,
       job: { id: job.id, name: job.name },
-      stack: stack ? { id: stack.id, name: stack.name } : null,
+      stack: stack
+        ? {
+            id: stack.id,
+            name: stack.name,
+            relativePath: stack.relativePath,
+            composeFile,
+          }
+        : null,
       recipe: recipe.kind,
-      config,
+      config: manifestConfig,
       createdAt: run.startedAt.toISOString(),
       imageRefs: Array.from(
         new Set([
@@ -749,6 +788,7 @@ async function executeBackupRun(
           ...containers.map((c) => c.image),
         ])
       ),
+      compose: composeContent,
       files: fileList,
       laberVersion: getLaberVersion(),
       ...(output.manifest ? { details: output.manifest } : {}),
@@ -822,7 +862,19 @@ async function executeBackupRun(
     if (finalPath) rmSync(finalPath, { force: true });
     throw error;
   } finally {
+    cleanupWorkDir(workDir, stoppedContainers.length > 0);
+  }
+}
+
+function cleanupWorkDir(workDir: string, keepStoppedState: boolean): void {
+  if (!keepStoppedState) {
     rmSync(workDir, { recursive: true, force: true });
+    return;
+  }
+  if (!existsSync(workDir)) return;
+  for (const entry of readdirSync(workDir)) {
+    if (entry === "stopped-containers.json") continue;
+    rmSync(join(workDir, entry), { recursive: true, force: true });
   }
 }
 
@@ -985,11 +1037,14 @@ function removePartialArchives(directory: string): void {
   }
 }
 
-async function restartRecordedContainers(
-  containers: string[]
-): Promise<{ restarted: string[]; failed: string[] }> {
+async function restartRecordedContainers(containers: string[]): Promise<{
+  restarted: string[];
+  failed: string[];
+  remaining: string[];
+}> {
   const restarted: string[] = [];
   const failed: string[] = [];
+  const remaining: string[] = [];
   for (const container of containers) {
     try {
       await startContainer(container);
@@ -1000,13 +1055,14 @@ async function restartRecordedContainers(
         continue;
       }
       failed.push(`${container} (${errorMessage(error)})`);
+      remaining.push(container);
       logger.error(
         "Failed to restart container {container} after interrupted backup: {error}",
         { container, error: errorMessage(error) }
       );
     }
   }
-  return { restarted, failed };
+  return { restarted, failed, remaining };
 }
 
 export async function recoverInterruptedBackupRuns(): Promise<void> {
@@ -1033,9 +1089,12 @@ export async function recoverInterruptedBackupRuns(): Promise<void> {
     .from(backupRuns)
     .where(eq(backupRuns.status, "running"));
   const runningIds = new Set(runningRuns.map((run) => run.id));
+  const restartFailedByRun = new Map<string, string[]>();
   for (const run of runningRuns) {
     const stopped = stoppedByRun.get(run.id) ?? [];
-    const { restarted, failed } = await restartRecordedContainers(stopped);
+    const { restarted, failed, remaining } =
+      await restartRecordedContainers(stopped);
+    if (remaining.length > 0) restartFailedByRun.set(run.id, remaining);
     const messageParts = ["Interrupted by restart"];
     if (restarted.length > 0) {
       messageParts.push(`restarted container(s): ${restarted.join(", ")}`);
@@ -1061,7 +1120,9 @@ export async function recoverInterruptedBackupRuns(): Promise<void> {
 
   for (const [runId, stopped] of stoppedByRun) {
     if (runningIds.has(runId)) continue;
-    const { restarted, failed } = await restartRecordedContainers(stopped);
+    const { restarted, failed, remaining } =
+      await restartRecordedContainers(stopped);
+    if (remaining.length > 0) restartFailedByRun.set(runId, remaining);
     if (restarted.length > 0 || failed.length > 0) {
       logger.warn(
         "Recovered leftover backup temp state for run {runId}: restarted={restarted} failed={failed}",
@@ -1074,8 +1135,17 @@ export async function recoverInterruptedBackupRuns(): Promise<void> {
     }
   }
 
-  for (const workDir of workDirs.values()) {
-    rmSync(workDir, { recursive: true, force: true });
+  for (const [runId, workDir] of workDirs) {
+    const remaining = restartFailedByRun.get(runId);
+    if (remaining && remaining.length > 0) {
+      writeFileSync(
+        join(workDir, "stopped-containers.json"),
+        JSON.stringify(remaining)
+      );
+      cleanupWorkDir(workDir, true);
+    } else {
+      rmSync(workDir, { recursive: true, force: true });
+    }
   }
   removePartialArchives(getBackupsRoot());
   removePartialArchives(tmpRoot);

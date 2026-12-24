@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -30,7 +31,11 @@ import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { dockerStub, resetDockerStub } from "./docker-stub";
-import { getBackupsRoot, getBackupsTmpRoot } from "../src/lib/config";
+import {
+  getBackupsRoot,
+  getBackupsTmpRoot,
+  getRepoDir,
+} from "../src/lib/config";
 import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
 import { writeGzipArchiveToFile } from "../src/lib/backups/archive";
 import {
@@ -211,6 +216,7 @@ describe("backup configuration API", () => {
       "argv",
       "outputPaths",
       "requirePaths",
+      "createOutputPaths",
     ]);
 
     const destinations = await api("/api/backups/destinations");
@@ -413,6 +419,12 @@ describe("backup runs", () => {
         { name: "ARCHIVE_FILE", value: "archive-file-secret" },
       ]),
     });
+    const repoDir = join(getRepoDir(repo.id), "stacks/backup-stack");
+    mkdirSync(repoDir, { recursive: true });
+    writeFileSync(
+      join(repoDir, "docker-compose.yaml"),
+      "services:\n  app:\n    image: example/app:1.0\n"
+    );
 
     const job = await createJob({
       name: "sqlite-nightly",
@@ -450,6 +462,9 @@ describe("backup runs", () => {
     expect(typeof manifest.createdAt).toBe("string");
     expect(Array.isArray(manifest.imageRefs)).toBe(true);
     expect(typeof manifest.laberVersion).toBe("string");
+    expect(manifest.compose).toBe(
+      "services:\n  app:\n    image: example/app:1.0\n"
+    );
     expect(manifest.files.map((f: { path: string }) => f.path)).toEqual(
       expect.arrayContaining(["db/laber.db", "config.json"])
     );
@@ -562,9 +577,23 @@ describe("backup runs", () => {
 
   it("captures exec-export output with stubbed Docker and cleans up", async () => {
     const execCalls: Array<{ argv: string[]; user?: string }> = [];
+    const existingDirs = new Set<string>();
     dockerStub.execInContainer = async (options) => {
       execCalls.push({ argv: options.argv, user: options.user });
+      if (options.argv[0] === "mkdir") {
+        for (const path of options.argv.slice(3)) existingDirs.add(path);
+        return { exitCode: 0, output: "" };
+      }
+      if (options.argv[0] === "rm") {
+        for (const path of options.argv.slice(3))
+          existingDirs.delete(path);
+        return { exitCode: 0, output: "" };
+      }
       if (options.argv[0] === "document_exporter") {
+        const target = options.argv[options.argv.length - 1];
+        if (!existingDirs.has(target)) {
+          return { exitCode: 1, output: "That path doesn't exist\n" };
+        }
         return { exitCode: 0, output: "exported 2 documents\n" };
       }
       return { exitCode: 0, output: "" };
@@ -605,6 +634,10 @@ describe("backup runs", () => {
     expect(finished.status).toBe("success");
     expect(execCalls).toEqual([
       {
+        argv: ["mkdir", "-p", "--", "/tmp/export"],
+        user: "paperless",
+      },
+      {
         argv: ["document_exporter", "/tmp/export"],
         user: "paperless",
       },
@@ -623,6 +656,74 @@ describe("backup runs", () => {
       await files.get("files/tmp/export.tar")!.arrayBuffer()
     );
     expect(capturedTar).toEqual(exportTar);
+  });
+
+  it("lets exec-export opt out of creating output directories", async () => {
+    const execCalls: string[][] = [];
+    dockerStub.execInContainer = async (options) => {
+      execCalls.push(options.argv);
+      return { exitCode: 0, output: "" };
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "export/a.txt", content: "a" }])
+      );
+    };
+    const job = await createJob({
+      name: "exec-no-mkdir",
+      recipe: "exec-export",
+      config: {
+        container: "exporter-1",
+        argv: ["exporter", "/out"],
+        outputPaths: ["/out"],
+        createOutputPaths: false,
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    expect(execCalls).toEqual([
+      ["exporter", "/out"],
+      ["rm", "-rf", "--", "/out"],
+    ]);
+  });
+
+  it("keeps the archive when exec-export cleanup fails after capture", async () => {
+    const execCalls: string[][] = [];
+    dockerStub.execInContainer = async (options) => {
+      execCalls.push(options.argv);
+      if (options.argv[0] === "rm") {
+        return { exitCode: 1, output: "Device or resource busy\n" };
+      }
+      return { exitCode: 0, output: "" };
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "export/a.txt", content: "a" }])
+      );
+    };
+    const job = await createJob({
+      name: "paperless-mounted-export",
+      recipe: "exec-export",
+      config: {
+        container: "paperless-webserver-1",
+        argv: ["document_exporter", "/tmp/export"],
+        outputPaths: ["/tmp/export"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    expect(finished.artifacts).toHaveLength(1);
+    expect(finished.log).toContain("Warning:");
+    expect(finished.log).toContain("Device or resource busy");
+    expect(finished.log).not.toContain(
+      "exited with code 1\nBackup failed"
+    );
   });
 
   it("records failed runs with error and log, cleans up and creates no artifact", async () => {
@@ -652,6 +753,7 @@ describe("backup runs", () => {
     expect(finished.log).toContain("Cleaning up");
     expect(finished.artifacts).toEqual([]);
     expect(execCalls).toEqual([
+      ["mkdir", "-p", "--", "/tmp/export"],
       ["document_exporter", "/tmp/export"],
       ["rm", "-rf", "--", "/tmp/export"],
     ]);
@@ -975,6 +1077,143 @@ describe("backup runs", () => {
     expect(existsSync(partial)).toBe(false);
   });
 
+  it("records stop intent before stopping so a crash still restarts the container", async () => {
+    let stateDuringStop = "";
+    dockerStub.stopContainer = async () => {
+      const tmpDir = getBackupsTmpRoot();
+      const workDir = readdirSync(tmpDir)
+        .filter((entry) => entry.startsWith("backup-run-"))
+        .map((entry) => join(tmpDir, entry))[0];
+      if (workDir) {
+        const statePath = join(workDir, "stopped-containers.json");
+        if (existsSync(statePath))
+          stateDuringStop = readFileSync(statePath, "utf-8");
+      }
+      return true;
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(destPath, buildTar([{ name: "x.txt", content: "x" }]));
+    };
+    const job = await createJob({
+      name: "stop-intent-job",
+      recipe: "container-files",
+      config: {
+        container: "demo-1",
+        paths: ["/data"],
+        stop: ["early-1"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    expect(stateDuringStop).toContain("early-1");
+    expect(readdirSync(getBackupsTmpRoot())).toEqual([]);
+  });
+
+  it("retains failed restart state across recoveries until the container restarts", async () => {
+    const job = await createJob({
+      name: "retry-restart-job",
+      recipe: "sqlite",
+      config: {},
+    });
+    const [run] = await db
+      .insert(backupRuns)
+      .values({
+        jobId: job.id,
+        trigger: "manual",
+        status: "running",
+        log: "crashing\n",
+        startedAt: new Date(),
+      })
+      .returning();
+    const workDir = join(getBackupsTmpRoot(), `backup-run-${run.id}`);
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(
+      join(workDir, "stopped-containers.json"),
+      JSON.stringify(["db-1", "cache-1"])
+    );
+    const started: string[] = [];
+    let failCache = true;
+    dockerStub.startContainer = async (container) => {
+      started.push(container);
+      if (container === "cache-1" && failCache) {
+        throw new Error("docker daemon unavailable");
+      }
+    };
+
+    await recoverInterruptedBackupRuns();
+    const [updated] = await db
+      .select()
+      .from(backupRuns)
+      .where(eq(backupRuns.id, run.id));
+    expect(updated.status).toBe("error");
+    expect(updated.error).toContain(
+      "failed to restart container(s): cache-1"
+    );
+    expect(existsSync(workDir)).toBe(true);
+    const statePath = join(workDir, "stopped-containers.json");
+    expect(readFileSync(statePath, "utf-8")).toBe('["cache-1"]');
+    expect(started).toEqual(["db-1", "cache-1"]);
+
+    failCache = false;
+    started.length = 0;
+    await recoverInterruptedBackupRuns();
+    expect(started).toEqual(["cache-1"]);
+    expect(existsSync(workDir)).toBe(false);
+  });
+
+  it("redacts exec-export argv from logs and manifest", async () => {
+    dockerStub.execInContainer = async (options) => {
+      if (options.argv[0] === "influx") {
+        return { exitCode: 0, output: "backup complete\n" };
+      }
+      return { exitCode: 0, output: "" };
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "backup/a", content: "a" }])
+      );
+    };
+    const job = await createJob({
+      name: "influx-secret",
+      recipe: "exec-export",
+      config: {
+        container: "influxdb-1",
+        argv: [
+          "influx",
+          "backup",
+          "/tmp/influx-backup",
+          "--token",
+          "super-secret-token",
+        ],
+        outputPaths: ["/tmp/influx-backup"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    expect(finished.log).not.toContain("super-secret-token");
+    expect(finished.log).toContain("Running in influxdb-1: influx");
+    expect(JSON.stringify(finished.artifacts[0].manifest)).not.toContain(
+      "super-secret-token"
+    );
+    expect(finished.artifacts[0].manifest.config.argv).toEqual([
+      "influx",
+      "<redacted>",
+      "<redacted>",
+      "<redacted>",
+      "<redacted>",
+    ]);
+    const rows = await db
+      .select()
+      .from(backupArtifacts)
+      .where(eq(backupArtifacts.runId, finished.id));
+    expect(rows[0]?.manifest).not.toContain("super-secret-token");
+  });
+
   it("rejects a concurrent run of the same job with 409", async () => {
     let releaseExec!: (value: {
       exitCode: number;
@@ -986,7 +1225,10 @@ describe("backup runs", () => {
       }
     );
     let calls = 0;
-    dockerStub.execInContainer = async () => {
+    dockerStub.execInContainer = async (options) => {
+      if (options.argv[0] === "mkdir" || options.argv[0] === "rm") {
+        return { exitCode: 0, output: "" };
+      }
       calls += 1;
       if (calls === 1) return execGate;
       return { exitCode: 0, output: "" };

@@ -12,8 +12,134 @@ import {
   useSaveBackupJob,
   type BackupJobPayload,
 } from "@/lib/queries/backups";
+import { useStackDetail } from "@/lib/queries/stacks";
 
 type StackOption = { id: string; name: string };
+
+export type RecipePreset = {
+  id: string;
+  label: string;
+  recipe: string;
+  config: Record<string, unknown>;
+};
+
+function presetContainer(
+  stackName: string,
+  service: { name: string; containerName?: string },
+  containers: Array<{ name: string; image: string }>,
+  imageNeedle: string
+): string {
+  const live = containers.find((container) =>
+    container.image.toLowerCase().includes(imageNeedle)
+  );
+  if (live) return live.name;
+  if (service.containerName) return service.containerName;
+  return `${stackName}-${service.name}-1`;
+}
+
+export function buildRecipePresets(input: {
+  stackName: string;
+  services: Array<{ name: string; image: string; containerName?: string }>;
+  containers: Array<{ name: string; image: string }>;
+}): RecipePreset[] {
+  const presets: RecipePreset[] = [];
+  for (const service of input.services) {
+    const image = service.image.toLowerCase();
+    if (
+      (image.includes("paperless-ngx") || image.includes("paperless")) &&
+      !presets.some((preset) => preset.id === "paperless")
+    ) {
+      const container = presetContainer(
+        input.stackName,
+        service,
+        input.containers,
+        "paperless"
+      );
+      presets.push({
+        id: "paperless",
+        label: "Paperless",
+        recipe: "exec-export",
+        config: {
+          container,
+          user: "paperless",
+          argv: [
+            "/usr/src/paperless/src/manage.py",
+            "document_exporter",
+            "/tmp/export",
+          ],
+          outputPaths: ["/tmp/export"],
+          requirePaths: ["/tmp/export/manifest.json"],
+          createOutputPaths: true,
+        },
+      });
+    } else if (
+      image.includes("grafana/grafana") &&
+      !presets.some((preset) => preset.id === "grafana")
+    ) {
+      const container = presetContainer(
+        input.stackName,
+        service,
+        input.containers,
+        "grafana"
+      );
+      presets.push({
+        id: "grafana",
+        label: "Grafana",
+        recipe: "container-files",
+        config: {
+          container,
+          paths: ["/var/lib/grafana", "/etc/grafana"],
+          stop: [container],
+        },
+      });
+    } else if (
+      image.includes("influxdb") &&
+      !presets.some((preset) => preset.id === "influxdb")
+    ) {
+      const container = presetContainer(
+        input.stackName,
+        service,
+        input.containers,
+        "influxdb"
+      );
+      presets.push({
+        id: "influxdb",
+        label: "InfluxDB",
+        recipe: "exec-export",
+        config: {
+          container,
+          argv: ["influx", "backup", "/tmp/influx-backup"],
+          outputPaths: ["/tmp/influx-backup"],
+          createOutputPaths: true,
+        },
+      });
+    }
+  }
+  return presets;
+}
+
+export function parseRetentionValue(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^[1-9][0-9]*$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+export function retentionReadout(
+  keepCount: number | null,
+  keepDays: number | null
+): string {
+  if (keepCount === null && keepDays === null) {
+    return "No retention limit configured — archives are kept until removed manually.";
+  }
+  if (keepCount !== null && keepDays !== null) {
+    return `Keeps the last ${keepCount} run${keepCount === 1 ? "" : "s"} and archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old.`;
+  }
+  if (keepCount !== null) {
+    return `Keeps the last ${keepCount} run${keepCount === 1 ? "" : "s"}.`;
+  }
+  return `Keeps archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old.`;
+}
 
 function initialConfig(
   recipe: RecipeMeta | undefined,
@@ -37,6 +163,14 @@ function initialConfig(
       } else {
         values[field.name] = "";
       }
+    } else if (field.kind === "boolean") {
+      if (typeof current === "boolean") {
+        values[field.name] = current ? "true" : "false";
+      } else if (typeof field.defaultValue === "boolean") {
+        values[field.name] = field.defaultValue ? "true" : "false";
+      } else {
+        values[field.name] = "false";
+      }
     } else if (typeof current === "string") {
       values[field.name] = current;
     } else if (typeof field.defaultValue === "string") {
@@ -59,6 +193,9 @@ function fieldValueToConfig(
       .filter((line) => line !== "");
     if (!field.required && items.length === 0) return undefined;
     return items;
+  }
+  if (field.kind === "boolean") {
+    return raw === "true";
   }
   const value = raw.trim();
   if (!field.required && value === "") return undefined;
@@ -112,6 +249,26 @@ export default function BackupJobDrawer({
     return id === builtinLocalId ? "" : id;
   });
   const [enabled, setEnabled] = useState(job?.enabled ?? true);
+  const [keepCount, setKeepCount] = useState(
+    job?.keepCount !== null && job?.keepCount !== undefined
+      ? String(job.keepCount)
+      : ""
+  );
+  const [keepDays, setKeepDays] = useState(
+    job?.keepDays !== null && job?.keepDays !== undefined
+      ? String(job.keepDays)
+      : ""
+  );
+
+  const selectedStack = stacks.find((stack) => stack.id === stackId);
+  const stackDetailQuery = useStackDetail(selectedStack?.name ?? "");
+  const presets = stackDetailQuery.data
+    ? buildRecipePresets({
+        stackName: selectedStack?.name ?? "",
+        services: stackDetailQuery.data.services,
+        containers: stackDetailQuery.data.containers,
+      })
+    : [];
 
   const saveMutation = useSaveBackupJob(job?.id ?? null);
   const recipe = recipes.find((item) => item.kind === recipeKind);
@@ -147,6 +304,15 @@ export default function BackupJobDrawer({
     setConfigValues((prev) => ({ ...prev, [fieldName]: value }));
   }
 
+  function applyPreset(preset: RecipePreset) {
+    const presetRecipe = recipes.find(
+      (item) => item.kind === preset.recipe
+    );
+    if (!presetRecipe) return;
+    setRecipeKind(preset.recipe);
+    setConfigValues(initialConfig(presetRecipe, preset.config));
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!recipe || saveMutation.isPending) return;
@@ -157,6 +323,8 @@ export default function BackupJobDrawer({
       enabled,
       recipe: recipe.kind,
       config: serializeRecipeConfig(recipe, configValues),
+      keepCount: parseRetentionValue(keepCount),
+      keepDays: parseRetentionValue(keepDays),
     };
     saveMutation.mutate(payload, {
       onSuccess: (saved) => onSaved(saved),
@@ -276,6 +444,25 @@ export default function BackupJobDrawer({
                   {recipe.description}
                 </p>
               )}
+              {presets.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-text-muted text-[11px]">
+                    Suggested from this stack&apos;s images
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {presets.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyPreset(preset)}
+                        className="border-border bg-surface-2 hover:bg-surface-3 text-text-primary rounded-md border px-2 py-1 text-xs font-medium active:scale-[0.97]"
+                      >
+                        Use {preset.label} preset
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="border-border space-y-4 border-t pt-4">
@@ -313,6 +500,25 @@ export default function BackupJobDrawer({
                       spellCheck={false}
                       className="w-full font-mono text-xs"
                     />
+                  ) : field.kind === "boolean" ? (
+                    <label
+                      htmlFor={`backup-config-${field.name}`}
+                      className="text-text-secondary flex items-center gap-2 text-xs"
+                    >
+                      <input
+                        id={`backup-config-${field.name}`}
+                        name={field.name}
+                        type="checkbox"
+                        checked={configValues[field.name] === "true"}
+                        onChange={(event) =>
+                          setConfigValue(
+                            field.name,
+                            event.target.checked ? "true" : "false"
+                          )
+                        }
+                      />
+                      {field.label}
+                    </label>
                   ) : (
                     <input
                       id={`backup-config-${field.name}`}
@@ -378,6 +584,60 @@ export default function BackupJobDrawer({
                 />
                 Enabled
               </label>
+            </div>
+
+            <div className="border-border space-y-3 border-t pt-4">
+              <h3 className="text-text-secondary text-xs font-medium">
+                Retention
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="backup-job-keep-count"
+                    className="text-text-secondary text-xs"
+                  >
+                    Keep last runs
+                  </label>
+                  <input
+                    id="backup-job-keep-count"
+                    name="keepCount"
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={keepCount}
+                    onChange={(event) => setKeepCount(event.target.value)}
+                    placeholder="Unlimited"
+                    className="w-full text-sm tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="backup-job-keep-days"
+                    className="text-text-secondary text-xs"
+                  >
+                    Keep days
+                  </label>
+                  <input
+                    id="backup-job-keep-days"
+                    name="keepDays"
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={keepDays}
+                    onChange={(event) => setKeepDays(event.target.value)}
+                    placeholder="Unlimited"
+                    className="w-full text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-text-muted text-[11px]">
+                {retentionReadout(
+                  parseRetentionValue(keepCount),
+                  parseRetentionValue(keepDays)
+                )}
+              </p>
             </div>
 
             <MutationNotice

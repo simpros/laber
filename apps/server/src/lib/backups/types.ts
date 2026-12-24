@@ -42,7 +42,7 @@ export type BackupRecipeOutput = {
   imageRefs?: string[];
 };
 
-export type RecipeFieldKind = "text" | "string-list";
+export type RecipeFieldKind = "text" | "string-list" | "boolean";
 
 export type RecipeFieldMeta = {
   name: string;
@@ -51,7 +51,7 @@ export type RecipeFieldMeta = {
   required: boolean;
   placeholder?: string;
   help?: string;
-  defaultValue?: string | string[];
+  defaultValue?: string | string[] | boolean;
 };
 
 export type RecipeMeta = {
@@ -65,4 +65,5 @@ export type BackupRecipe = RecipeMeta & {
   parseConfig: (input: unknown) => unknown;
   backup: (ctx: BackupRecipeContext) => Promise<BackupRecipeOutput>;
   restore?: (ctx: BackupRecipeContext) => Promise<void>;
+  redactConfig?: (config: unknown) => unknown;
 };
