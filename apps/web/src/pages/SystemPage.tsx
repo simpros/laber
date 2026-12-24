@@ -3,6 +3,7 @@ import type { VersionStatus } from "@laber/api-client";
 import { Button, Card, CardHeader } from "@laber/ui";
 import QueryStatus from "@/components/QueryStatus";
 import StableLabel from "@/components/StableLabel";
+import SystemUpdate from "@/components/SystemUpdate";
 import { toErrorMessage } from "@/lib/queries/actions";
 import {
   useCheckForUpdates,
@@ -110,6 +111,8 @@ export default function SystemPage() {
               )}
             </p>
           </Card>
+
+          <SystemUpdate version={status} />
         </div>
       )}
     </QueryStatus>

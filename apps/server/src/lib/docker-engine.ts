@@ -50,6 +50,29 @@ export async function listContainers(
   return containers.map(mapContainer);
 }
 
+export function inspectContainer(
+  containerId: string
+): Promise<Docker.ContainerInspectInfo> {
+  return getDocker().getContainer(containerId).inspect();
+}
+
+export async function pullImage(image: string): Promise<void> {
+  const engine = getDocker();
+  const stream = await engine.pull(image);
+  await new Promise<void>((resolve, reject) => {
+    engine.modem.followProgress(
+      stream,
+      (error: Error | null, events: Array<{ error?: string }>) => {
+        // Docker answers 200 first and reports later failures in the stream.
+        const failure = events.find((event) => event.error)?.error;
+        if (error) reject(error);
+        else if (failure) reject(new Error(failure));
+        else resolve();
+      }
+    );
+  });
+}
+
 // Read paths see "unknown" (empty); commit gates must use hard listContainers.
 export async function listContainersSoft(
   projectLabel?: string

@@ -11,7 +11,7 @@ import {
 
 export type DockerExecResult = { exitCode: number; output: string };
 
-async function spawnDocker(
+export async function spawnDocker(
   args: string[],
   signal?: AbortSignal
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {

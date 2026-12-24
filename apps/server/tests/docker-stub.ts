@@ -1,3 +1,4 @@
+import type { ContainerInspectInfo } from "dockerode";
 import type { ContainerInfo } from "../src/lib/types";
 
 const unavailable = () => {
@@ -88,6 +89,14 @@ const defaults = {
     },
     _signal?: AbortSignal
   ): Promise<void> => {},
+  inspectContainer: unavailable as (
+    _containerId: string
+  ) => Promise<ContainerInspectInfo>,
+  pullImage: unavailable as (_image: string) => Promise<void>,
+  spawnDocker: unavailable as (
+    _args: string[],
+    _signal?: AbortSignal
+  ) => Promise<{ exitCode: number; stdout: string; stderr: string }>,
   removeContainer: async (_containerId: string): Promise<void> => {},
   downProject: async (_options: {
     projectName: string;

@@ -53,9 +53,14 @@ mock.module("../src/lib/docker-engine.ts", () => ({
   },
   removeContainer: (containerId: string) =>
     dockerStub.removeContainer(containerId),
+  inspectContainer: async (containerId: string) =>
+    dockerStub.inspectContainer(containerId),
+  pullImage: async (image: string) => dockerStub.pullImage(image),
 }));
 
 mock.module("../src/lib/backups/docker-cli.ts", () => ({
+  spawnDocker: async (args: string[], signal?: AbortSignal) =>
+    dockerStub.spawnDocker(args, signal),
   execInContainer: (
     options: { container: string; argv: string[]; user?: string },
     signal?: AbortSignal
