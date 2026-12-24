@@ -47,7 +47,7 @@ const NAV_ICONS: Record<NavIconName, ReactNode> = {
 const nav: Array<{ to: string; label: string; icon: NavIconName }> = [
   { to: "/", label: "Dashboard", icon: "grid" },
   { to: "/stacks", label: "Stacks", icon: "layers" },
-  { to: "/core", label: "Core Services", icon: "cpu" },
+  { to: "/core", label: "Traefik", icon: "cpu" },
   { to: "/backups", label: "Backups", icon: "backup" },
 ];
 

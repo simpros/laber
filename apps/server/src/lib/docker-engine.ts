@@ -155,7 +155,7 @@ export async function connectTraefikToNetwork(
 
   if (!traefik) {
     throw new Error(
-      "Traefik container not found. Is the core stack running?"
+      "Traefik container not found. Is the Traefik stack running?"
     );
   }
 

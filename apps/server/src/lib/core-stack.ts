@@ -152,10 +152,10 @@ export async function deployCore() {
   const { compose, envVars } = buildCoreCompose(config);
 
   return runLoggedDeploy({
-    title: "Deploying core services",
+    title: "Deploying Traefik",
     action: "deploy",
     identity: { kind: "core" },
-    failureMessage: "Deploying core services failed",
+    failureMessage: "Deploying Traefik failed",
     deploy: {
       composePath,
       composeBytes: stringify(compose),
