@@ -21,8 +21,12 @@ optional destination. Running a job writes one gzip tar archive per run.
 
 Recipes live in `apps/server/src/lib/backups/recipes/`; adding one is a module
 plus one registry line in `recipes/index.ts`. Every recipe validates its config
-with valibot, logs each step, and returns staged files (`{ name, bytes }`) that
-the service packs into the archive.
+with valibot, logs each step, and returns staged files as in-memory
+`{ name, bytes }` or on-disk `{ name, path }` entries that the service packs
+into the archive. `container-files`, `exec-export`, and `volume-archive` store
+Docker's raw tar stream as a nested `.tar` member
+(`files/<container path>.tar` or `volumes/<volume>.tar`), preserving entry
+metadata and links.
 
 | Kind              | Captures                                                                                                                                                                                          |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -41,6 +45,9 @@ sqlite archive contains credentials. Every archive contains `manifest.json`
 linked to a stack, recipe and redacted config, createdAt, image refs, file list
 with sizes/checksums, laber version) alongside the recipe files. `exec-export`
 argv is redacted in the manifest and only the executable is logged. Docker
-commands are argv-only; archives use `Bun.Archive` and checksums use
-`Bun.CryptoHasher`. Scheduling, retention pruning, S3, and restore flows are
-deferred to LABER-99/100.
+commands are argv-only. Archives are written with a streaming custom tar writer
+plus Node's `zlib` gzip pipeline instead of `Bun.Archive`; this is a deliberate
+deviation from LABER-98's acceptance criteria so file-backed and nested tar
+payloads stream to disk with abort support while preserving Docker metadata.
+Checksums use `Bun.CryptoHasher`. Scheduling, retention pruning, S3, and restore
+flows are deferred to LABER-99/100.

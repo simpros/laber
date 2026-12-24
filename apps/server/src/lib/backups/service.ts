@@ -77,6 +77,15 @@ function isDockerNotModified(error: unknown): boolean {
   );
 }
 
+function isDockerNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    (error as { statusCode?: unknown }).statusCode === 404
+  );
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -671,6 +680,12 @@ async function executeBackupRun(
     }
     writeFileSync(stoppedStatePath, JSON.stringify(stoppedContainers));
   };
+  const removeStopped = (container: string) => {
+    stoppedContainers = stoppedContainers.filter(
+      (candidate) => candidate !== container
+    );
+    persistStopped();
+  };
   const abort = new AbortController();
   let scratchPath: string | null = null;
   let finalPath: string | null = null;
@@ -709,14 +724,14 @@ async function executeBackupRun(
           try {
             stopped = (await stopContainer(container)) !== false;
           } catch (error) {
-            if (!isDockerNotModified(error)) throw error;
+            if (!isDockerNotModified(error)) {
+              if (isDockerNotFound(error)) removeStopped(container);
+              throw error;
+            }
             stopped = false;
           }
           if (!stopped) {
-            stoppedContainers = stoppedContainers.filter(
-              (candidate) => candidate !== container
-            );
-            persistStopped();
+            removeStopped(container);
             return false;
           }
           return true;
@@ -726,12 +741,12 @@ async function executeBackupRun(
           try {
             await startContainer(container);
           } catch (error) {
-            if (!isDockerNotModified(error)) throw error;
+            if (!isDockerNotModified(error)) {
+              if (isDockerNotFound(error)) removeStopped(container);
+              throw error;
+            }
           }
-          stoppedContainers = stoppedContainers.filter(
-            (candidate) => candidate !== container
-          );
-          persistStopped();
+          removeStopped(container);
         },
       },
     });
@@ -1052,6 +1067,14 @@ async function restartRecordedContainers(containers: string[]): Promise<{
     } catch (error) {
       if (isDockerNotModified(error)) {
         restarted.push(container);
+        continue;
+      }
+      if (isDockerNotFound(error)) {
+        failed.push(`${container} (${errorMessage(error)})`);
+        logger.warn(
+          "Container {container} no longer exists; dropping restart state",
+          { container }
+        );
         continue;
       }
       failed.push(`${container} (${errorMessage(error)})`);

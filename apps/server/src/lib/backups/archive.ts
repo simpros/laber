@@ -341,7 +341,11 @@ async function scanTar(
         : "";
     const name = prefix ? `${prefix}/${nameField}` : nameField;
     const normalized = name.replace(/^(\.\/)+/, "").replace(/^\/+/, "");
-    if (normalized !== "" && normalized !== ".") entries += 1;
+    // Directories (including the captured root itself) are not captured files:
+    // an empty output directory from Docker is a tar containing only a
+    // directory entry, which must not count as captured output.
+    if (type !== "5" && normalized !== "" && normalized !== ".")
+      entries += 1;
     const nextOffset = dataOffset + roundUpTarSize(size);
     offset = nextOffset > offset ? nextOffset : offset + TAR_BLOCK_SIZE;
   }

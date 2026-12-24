@@ -20,7 +20,7 @@ export const queryKeys = {
 
 export function toErrorMessage(
   e: unknown,
-  fallback = "Unknown error"
+  fallback = "Unknown error",
 ): string {
   return e instanceof Error ? e.message : fallback;
 }

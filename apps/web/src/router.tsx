@@ -62,7 +62,7 @@ type GateKind = "login" | "setup" | "app";
 
 function gateRedirect(
   kind: GateKind,
-  gate: { needsSetup: boolean; user: unknown }
+  gate: { needsSetup: boolean; user: unknown },
 ): "/setup" | "/login" | "/" | null {
   if (kind === "login") {
     if (gate.needsSetup) return "/setup";

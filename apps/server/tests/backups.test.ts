@@ -690,6 +690,40 @@ describe("backup runs", () => {
     ]);
   });
 
+  it("fails exec-export when the command exits 0 but leaves the created output directory empty", async () => {
+    const execCalls: string[][] = [];
+    dockerStub.execInContainer = async (options) => {
+      execCalls.push(options.argv);
+      return { exitCode: 0, output: "" };
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "export/", type: "5", mode: 0o755 }])
+      );
+    };
+    const job = await createJob({
+      name: "exec-empty-dir",
+      recipe: "exec-export",
+      config: {
+        container: "exporter-1",
+        argv: ["exporter", "/tmp/export"],
+        outputPaths: ["/tmp/export"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("error");
+    expect(finished.error).toContain("produced no files");
+    expect(finished.artifacts).toEqual([]);
+    expect(execCalls).toEqual([
+      ["mkdir", "-p", "--", "/tmp/export"],
+      ["exporter", "/tmp/export"],
+      ["rm", "-rf", "--", "/tmp/export"],
+    ]);
+  });
+
   it("keeps the archive when exec-export cleanup fails after capture", async () => {
     const execCalls: string[][] = [];
     dockerStub.execInContainer = async (options) => {
@@ -1012,7 +1046,10 @@ describe("backup runs", () => {
 
     dockerStub.getContainerArchive = async ({ destPath }) => {
       if (!destPath) throw new Error("missing destPath");
-      writeFileSync(destPath, buildTar([]));
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "empty/", type: "5", mode: 0o755 }])
+      );
     };
     const containerJob = await createJob({
       name: "empty-container",
@@ -1075,6 +1112,61 @@ describe("backup runs", () => {
     expect(started).toEqual(["db-1"]);
     expect(existsSync(workDir)).toBe(false);
     expect(existsSync(partial)).toBe(false);
+  });
+
+  it("drops stopped-container state and temp files when stop returns 404", async () => {
+    const events: string[] = [];
+    dockerStub.stopContainer = async (container) => {
+      events.push(`stop:${container}`);
+      throw Object.assign(new Error("No such container"), {
+        statusCode: 404,
+      });
+    };
+    const job = await createJob({
+      name: "missing-stop-container",
+      recipe: "container-files",
+      config: {
+        container: "demo-1",
+        paths: ["/data"],
+        stop: ["missing-1"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("error");
+    expect(finished.error).toContain("No such container");
+    expect(finished.artifacts).toEqual([]);
+    expect(events).toEqual(["stop:missing-1"]);
+    expect(readdirSync(getBackupsTmpRoot())).toEqual([]);
+  });
+
+  it("keeps stop state for ambiguous stop failures such as timeouts", async () => {
+    dockerStub.stopContainer = async () => {
+      throw Object.assign(new Error("Docker stop timed out"), {
+        code: "ETIMEDOUT",
+      });
+    };
+    const job = await createJob({
+      name: "stop-timeout-container",
+      recipe: "container-files",
+      config: {
+        container: "demo-1",
+        paths: ["/data"],
+        stop: ["slow-1"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("error");
+    expect(finished.error).toContain("Docker stop timed out");
+    const workDir = join(getBackupsTmpRoot(), `backup-run-${finished.id}`);
+    expect(existsSync(workDir)).toBe(true);
+    expect(
+      readFileSync(join(workDir, "stopped-containers.json"), "utf-8")
+    ).toBe('["slow-1"]');
+    dockerStub.startContainer = async () => {};
+    await recoverInterruptedBackupRuns();
+    expect(existsSync(workDir)).toBe(false);
   });
 
   it("records stop intent before stopping so a crash still restarts the container", async () => {
@@ -1160,6 +1252,53 @@ describe("backup runs", () => {
     started.length = 0;
     await recoverInterruptedBackupRuns();
     expect(started).toEqual(["cache-1"]);
+    expect(existsSync(workDir)).toBe(false);
+  });
+
+  it("drops missing containers from recovery state when restart returns 404", async () => {
+    const job = await createJob({
+      name: "recover-missing-container",
+      recipe: "sqlite",
+      config: {},
+    });
+    const [run] = await db
+      .insert(backupRuns)
+      .values({
+        jobId: job.id,
+        trigger: "manual",
+        status: "running",
+        log: "before crash\n",
+        startedAt: new Date(),
+      })
+      .returning();
+    const workDir = join(getBackupsTmpRoot(), `backup-run-${run.id}`);
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(
+      join(workDir, "stopped-containers.json"),
+      JSON.stringify(["missing-1", "db-1"])
+    );
+    const started: string[] = [];
+    dockerStub.startContainer = async (container) => {
+      started.push(container);
+      if (container === "missing-1") {
+        throw Object.assign(new Error("No such container"), {
+          statusCode: 404,
+        });
+      }
+    };
+
+    await recoverInterruptedBackupRuns();
+
+    const [updated] = await db
+      .select()
+      .from(backupRuns)
+      .where(eq(backupRuns.id, run.id));
+    expect(updated.status).toBe("error");
+    expect(updated.error).toContain("restarted container(s): db-1");
+    expect(updated.error).toContain(
+      "failed to restart container(s): missing-1"
+    );
+    expect(started).toEqual(["missing-1", "db-1"]);
     expect(existsSync(workDir)).toBe(false);
   });
 

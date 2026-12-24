@@ -77,7 +77,7 @@ export const execExportRecipe: BackupRecipe = {
       kind: "boolean",
       required: false,
       defaultValue: true,
-      help: "Creates each output path as the configured user before running the command. Turn off only when the exporter requires the path to be absent.",
+      help: "Creates each output path as a directory before running the command. Turn off when an output path is a file or must be absent (for example pg_dump -f /tmp/dump.sql).",
     },
   ],
   parseConfig: (input) =>

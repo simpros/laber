@@ -133,12 +133,12 @@ export function retentionReadout(
     return "No retention limit configured — archives are kept until removed manually.";
   }
   if (keepCount !== null && keepDays !== null) {
-    return `Keeps the last ${keepCount} run${keepCount === 1 ? "" : "s"} and archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old.`;
+    return `Saves limits of the last ${keepCount} run${keepCount === 1 ? "" : "s"} and archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old — retention is not enforced yet.`;
   }
   if (keepCount !== null) {
-    return `Keeps the last ${keepCount} run${keepCount === 1 ? "" : "s"}.`;
+    return `Saves a limit of the last ${keepCount} run${keepCount === 1 ? "" : "s"} — retention is not enforced yet.`;
   }
-  return `Keeps archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old.`;
+  return `Saves a limit of archives up to ${keepDays} day${keepDays === 1 ? "" : "s"} old — retention is not enforced yet.`;
 }
 
 function initialConfig(
