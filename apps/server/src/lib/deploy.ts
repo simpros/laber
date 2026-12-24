@@ -76,6 +76,41 @@ function writeEnvFile(envVars: Record<string, string>): string {
   return envPath;
 }
 
+function removeEnvFile(envPath: string): void {
+  try {
+    unlinkSync(envPath);
+  } catch {
+    // Cleanup must not mask the compose error.
+  }
+}
+
+export async function withEnvFile<T>(
+  envVars: Record<string, string>,
+  run: (envArgs: string[]) => Promise<T>
+): Promise<T> {
+  const envPath = writeEnvFile(envVars);
+  try {
+    return await run(["--env-file", envPath]);
+  } finally {
+    removeEnvFile(envPath);
+  }
+}
+
+export async function ensureNetworks(
+  networks: readonly string[],
+  onOutput?: (chunk: string) => void
+): Promise<void> {
+  const networkNames = [...new Set(networks)];
+  const created = await Promise.all(
+    networkNames.map((networkName) => ensureNetwork(networkName))
+  );
+  networkNames.forEach((networkName, index) => {
+    if (created[index]) {
+      onOutput?.(`Created network ${networkName}\n`);
+    }
+  });
+}
+
 function stageSecretFiles(
   files: SecretFile[],
   staged: StagedSecretFile[]
@@ -158,15 +193,7 @@ export async function deployStack(
             envArgs.push("--env-file", envFilePath);
           }
 
-          const networkNames = [...new Set(options.networks ?? [])];
-          const created = await Promise.all(
-            networkNames.map((networkName) => ensureNetwork(networkName))
-          );
-          networkNames.forEach((networkName, index) => {
-            if (created[index]) {
-              options.onOutput?.(`Created network ${networkName}\n`);
-            }
-          });
+          await ensureNetworks(options.networks ?? [], options.onOutput);
 
           const { output: base } = await runComposeCommand(
             composePath,
@@ -223,13 +250,7 @@ export async function deployStack(
       { alwaysSnapshot: true, managedPaths }
     );
   } finally {
-    if (envFilePath) {
-      try {
-        unlinkSync(envFilePath);
-      } catch {
-        // Cleanup must not mask the deploy error.
-      }
-    }
+    if (envFilePath) removeEnvFile(envFilePath);
   }
 }
 

@@ -1,12 +1,26 @@
 import "./setup";
-import { describe, it, expect, beforeAll, afterEach } from "bun:test";
-import { readFileSync, existsSync } from "fs";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "bun:test";
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { db, coreConfig, deploymentLogs } from "@laber/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { app } from "../src/app";
 import type { CoreConfigEntry, CoreKey } from "../src/lib/core-keys";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { ActionFailedError } from "../src/lib/errors";
+import type { ContainerInfo } from "../src/lib/types";
 import { getCoreComposePath } from "../src/lib/core-identity";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 import { parse } from "yaml";
@@ -303,5 +317,301 @@ describe("POST /api/core/deploy|stop|restart", () => {
     expect(
       logs.some((l) => (l.output ?? "").includes("core blew up"))
     ).toBe(true);
+  });
+});
+
+describe("POST /api/core/start|pull", () => {
+  const COMPOSE = "services: {} # as deployed\n";
+  let calls: Array<{
+    composePath: string;
+    command: string[];
+    projectName?: string;
+    env?: string;
+  }> = [];
+
+  const post = (action: "start" | "pull") =>
+    app.handle(jsonReq(`/api/core/${action}`, "POST", {}, cookie));
+  const configure = () =>
+    app.handle(
+      jsonReq(
+        "/api/core/config",
+        "PUT",
+        {
+          ROOT_DOMAIN: "example.com",
+          CF_DNS_API_TOKEN: "tok",
+          HTTP_TIMEOUT: "60",
+        },
+        cookie
+      )
+    );
+  const coreLogs = (action: string) =>
+    db
+      .select()
+      .from(deploymentLogs)
+      .where(
+        and(
+          eq(deploymentLogs.isCore, true),
+          eq(deploymentLogs.action, action)
+        )
+      );
+
+  beforeEach(async () => {
+    calls = [];
+    await db.delete(deploymentLogs);
+    writeFileSync(getCoreComposePath(), COMPOSE);
+    dockerStub.runComposeCommand = async (
+      composePath,
+      command,
+      projectName
+    ) => {
+      const flag = command.indexOf("--env-file");
+      calls.push({
+        composePath,
+        command,
+        projectName,
+        env:
+          flag >= 0
+            ? readFileSync(command[flag + 1]!, "utf-8")
+            : undefined,
+      });
+      return { output: "compose ok" };
+    };
+  });
+
+  it("starts from the existing compose file with the generated env", async () => {
+    await configure();
+    const before = statSync(getCoreComposePath()).mtimeMs;
+    const res = await post("start");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { output: string }).output).toBe(
+      "compose ok"
+    );
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0]!;
+    const envPath = call.command[1]!;
+    expect(call.composePath).toBe(getCoreComposePath());
+    expect(call.projectName).toBe("laber-core");
+    expect(call.command).toEqual(["--env-file", envPath, "up", "-d"]);
+    expect(call.env?.split("\n")).toEqual([
+      "CF_DNS_API_TOKEN=tok",
+      "HTTP_TIMEOUT=60",
+    ]);
+    expect(existsSync(envPath)).toBe(false);
+    expect(readFileSync(getCoreComposePath(), "utf-8")).toBe(COMPOSE);
+    expect(statSync(getCoreComposePath()).mtimeMs).toBe(before);
+    expect(await coreLogs("start")).toMatchObject([
+      { status: "success", output: "compose ok" },
+    ]);
+  });
+
+  it("ensures the deployed networks exist before starting", async () => {
+    await configure();
+    writeFileSync(
+      getCoreComposePath(),
+      "networks:\n  main: { external: true }\n  auth: { external: true }\n"
+    );
+    const events: string[] = [];
+    dockerStub.ensureNetwork = async (networkName) => {
+      events.push(networkName);
+      return true;
+    };
+    dockerStub.runComposeCommand = async () => {
+      events.push("up");
+      return { output: "compose ok" };
+    };
+    expect((await post("start")).status).toBe(200);
+    expect(events).toEqual(["main", "auth", "up"]);
+  });
+
+  it("logs a failed start and removes the env file", async () => {
+    await configure();
+    let envPath = "";
+    dockerStub.runComposeCommand = async (_path, command) => {
+      envPath = command[1]!;
+      throw new ActionFailedError("port is already allocated");
+    };
+    const res = await post("start");
+    expect(res.status).toBe(500);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "Starting Traefik failed"
+    );
+    expect(envPath).not.toBe("");
+    expect(existsSync(envPath)).toBe(false);
+    const [log] = await coreLogs("start");
+    expect(log?.status).toBe("error");
+    expect(log?.output).toContain("port is already allocated");
+  });
+
+  it("validates the config before starting", async () => {
+    const res = await post("start");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "required"
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("pulls the core project image and logs it", async () => {
+    const res = await post("pull");
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([
+      {
+        composePath: getCoreComposePath(),
+        command: ["pull"],
+        projectName: "laber-core",
+        env: undefined,
+      },
+    ]);
+    expect(await coreLogs("pull")).toMatchObject([{ status: "success" }]);
+  });
+
+  it("asks for a deploy when no compose file exists", async () => {
+    await configure();
+    rmSync(getCoreComposePath());
+    for (const action of ["start", "pull"] as const) {
+      const res = await post(action);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toContain(
+        "Deploy Traefik first"
+      );
+    }
+    expect(calls).toEqual([]);
+
+    const hasComposeFile = async () => {
+      const overview = await app.handle(
+        req("/api/core", { headers: { cookie } })
+      );
+      return ((await overview.json()) as { hasComposeFile: boolean })
+        .hasComposeFile;
+    };
+    expect(await hasComposeFile()).toBe(false);
+    writeFileSync(getCoreComposePath(), COMPOSE);
+    expect(await hasComposeFile()).toBe(true);
+  });
+});
+
+describe("GET /api/core/logs", () => {
+  const container = (
+    id: string,
+    name: string,
+    state = "running",
+    service = "reverse-proxy"
+  ): ContainerInfo => ({
+    id,
+    name,
+    image: "traefik:v3.8.2",
+    state,
+    status: "",
+    ports: [],
+    labels: { "com.docker.compose.service": service },
+    networks: [],
+    createdAt: new Date().toISOString(),
+  });
+  const old = container("old", "main-reverse-proxy-1");
+  const laber = container("laber", "laber-reverse-proxy");
+  const get = (query = "") =>
+    app.handle(req(`/api/core/logs${query}`, { headers: { cookie } }));
+
+  it("requires a session", async () => {
+    const res = await app.handle(req("/api/core/logs"));
+    expect(res.status).toBe(401);
+  });
+
+  it("returns a snapshot of the laber container across all projects", async () => {
+    let label: string | undefined = "unset";
+    dockerStub.listContainers = async (projectLabel) => {
+      label = projectLabel;
+      return [container("web", "web-1", "running", "web"), old, laber];
+    };
+    dockerStub.getContainerLogs = async ({ containerId, tail }) =>
+      `${containerId}:${tail}`;
+    const res = await get("?tail=50");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ logs: "laber:50" });
+    expect(label).toBeUndefined();
+    expect(await (await get()).json()).toEqual({ logs: "laber:100" });
+  });
+
+  it("uses a pre-laber Traefik when laber's own is not running", async () => {
+    dockerStub.listContainers = async () => [
+      container("laber", "laber-reverse-proxy", "exited"),
+      old,
+    ];
+    dockerStub.getContainerLogs = async ({ containerId }) => containerId;
+    expect(await (await get()).json()).toEqual({ logs: "old" });
+  });
+
+  it.each(["restarting", "exited"])(
+    "serves snapshot and follow for a %s laber container",
+    async (state) => {
+      dockerStub.listContainers = async () => [
+        container("web", "web-1", "running", "web"),
+        container("old", "main-reverse-proxy-1", "exited"),
+        container("laber", "laber-reverse-proxy", state),
+      ];
+      dockerStub.getContainerLogs = async ({ containerId }) => containerId;
+      dockerStub.followContainerLogs = async ({ containerId }) =>
+        new ReadableStream<string>({
+          start(controller) {
+            controller.enqueue(containerId);
+            controller.close();
+          },
+        });
+
+      const snapshot = await get();
+      expect(snapshot.status).toBe(200);
+      expect(await snapshot.json()).toEqual({ logs: "laber" });
+
+      const follow = await get("?follow=true");
+      expect(follow.status).toBe(200);
+      // Resolves only because the response ends after the tail.
+      expect(await follow.text()).toBe('data: "laber"\n\n');
+    }
+  );
+
+  it("returns 404 for snapshot and follow without a Traefik container", async () => {
+    dockerStub.listContainers = async () => [
+      container("web", "web-1", "running", "web"),
+    ];
+    for (const query of ["", "?follow=true"]) {
+      const res = await get(query);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({
+        error: "No Traefik container found",
+      });
+    }
+  });
+
+  it("rejects duplicate query params", async () => {
+    dockerStub.listContainers = async () => [laber];
+    expect((await get("?tail=1&tail=2")).status).toBe(400);
+  });
+
+  it("streams JSON string frames and cancels the source on disconnect", async () => {
+    let cancelled = false;
+    dockerStub.listContainers = async () => [laber];
+    dockerStub.followContainerLogs = async ({ containerId, tail }) => {
+      expect({ containerId, tail }).toEqual({
+        containerId: "laber",
+        tail: 20,
+      });
+      return new ReadableStream<string>({
+        start(controller) {
+          controller.enqueue("line\n");
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+    };
+    const res = await get("?follow=true&tail=20");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toBe('data: "line\\n"\n\n');
+    await reader.cancel();
+    expect(cancelled).toBe(true);
   });
 });

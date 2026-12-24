@@ -1,12 +1,20 @@
+import { readFileSync } from "fs";
 import { sql } from "drizzle-orm";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { ValidationError } from "./errors";
 import { db, coreConfig } from "@laber/db";
 import { listContainersSoft } from "./docker-engine";
-import { runLoggedDeploy } from "./deploy";
+import { runComposeCommand } from "./compose-cli";
+import { ensureNetworks, runLoggedDeploy, withEnvFile } from "./deploy";
+import { runLoggedAction } from "./logged-action";
 import { type ConfigValue } from "./config";
-import { CORE_PROJECT, getCoreComposePath } from "./core-identity";
-import { buildCoreCompose } from "./core-compose";
+import {
+  CORE_PROJECT,
+  getCoreComposePath,
+  hasCoreComposeFile,
+  requireCoreComposePath,
+} from "./core-identity";
+import { buildCoreCompose, type CoreCompose } from "./core-compose";
 import {
   CORE_KEYS,
   type CoreConfigEntry,
@@ -116,6 +124,7 @@ export async function getCoreOverview() {
     config: configMap,
     coreServices: snapshot.services,
     isConfigured: snapshot.configured,
+    hasComposeFile: hasCoreComposeFile(),
   };
 }
 
@@ -163,6 +172,39 @@ export async function deployCore() {
       envVars,
       projectName: CORE_PROJECT,
       networks: Object.keys(compose.networks),
+    },
+  });
+}
+
+// The saved config may have changed since the deploy, so the file decides.
+function deployedNetworks(composePath: string): string[] {
+  const compose = parse(
+    readFileSync(composePath, "utf-8")
+  ) as Partial<CoreCompose> | null;
+  return Object.keys(compose?.networks ?? {});
+}
+
+// Stop removes the containers, so this needs `up`, not `compose start`. The
+// compose file on disk keeps ${VAR} placeholders; their values are passed here.
+export async function startCore() {
+  const { envVars } = buildCoreCompose(await loadCoreConfig());
+  const composePath = requireCoreComposePath();
+
+  return runLoggedAction({
+    title: "Starting Traefik",
+    action: "start",
+    identity: { kind: "core" },
+    failureMessage: "Starting Traefik failed",
+    run: async (onOutput) => {
+      await ensureNetworks(deployedNetworks(composePath), onOutput);
+      return withEnvFile(envVars, (envArgs) =>
+        runComposeCommand(
+          composePath,
+          [...envArgs, "up", "-d"],
+          CORE_PROJECT,
+          onOutput
+        )
+      );
     },
   });
 }

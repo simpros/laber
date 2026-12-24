@@ -25,7 +25,7 @@ export function LifecycleToolbar<TAction extends string>({
           variant={item.variant ?? "secondary"}
           size={size}
           className="max-sm:min-h-11"
-          disabled={disabled || isPending}
+          disabled={disabled || item.disabled || isPending}
           onClick={() => onAction(item.action)}
         >
           <StableLabel

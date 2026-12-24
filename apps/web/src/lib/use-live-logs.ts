@@ -1,30 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getLogger } from "@laber/logging";
 
-const logger = getLogger("web", "stack-logs");
+const logger = getLogger("web", "live-logs");
 
-export type StackLogsStatus = "connecting" | "streaming" | "closed";
+export type LiveLogsStatus = "connecting" | "streaming" | "closed";
 
 const MAX_LOG_CHARS = 64_000;
-const DEFAULT_TAIL = 100;
+export const LOG_TAIL = 100;
 
-export function stackLogsUrl(name: string, tail = DEFAULT_TAIL): string {
-  return `/api/stacks/${encodeURIComponent(name)}/logs?follow=true&tail=${tail}`;
+export const LIVE_LOGS_PLACEHOLDER: Record<LiveLogsStatus, string> = {
+  connecting: "Connecting to live logs...",
+  streaming: "Waiting for log output...",
+  closed: "Live stream closed",
+};
+
+export function stackLogsUrl(name: string): string {
+  return `/api/stacks/${encodeURIComponent(name)}/logs?follow=true&tail=${LOG_TAIL}`;
 }
 
-export interface StackLogsState {
+export const CORE_LOGS_URL = `/api/core/logs?follow=true&tail=${LOG_TAIL}`;
+
+export interface LiveLogsState {
   output: string;
-  status: StackLogsStatus;
+  status: LiveLogsStatus;
   unavailable: boolean;
   retry: () => void;
 }
 
-export function useStackLogs(
-  name: string,
-  { enabled, tail = DEFAULT_TAIL }: { enabled: boolean; tail?: number }
-): StackLogsState {
+export function useLiveLogs(
+  url: string,
+  { enabled }: { enabled: boolean }
+): LiveLogsState {
   const [output, setOutput] = useState("");
-  const [status, setStatus] = useState<StackLogsStatus>("closed");
+  const [status, setStatus] = useState<LiveLogsStatus>("closed");
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const pendingRef = useRef("");
@@ -44,7 +52,7 @@ export function useStackLogs(
     }
 
     let stopped = false;
-    const source = new EventSource(stackLogsUrl(name, tail));
+    const source = new EventSource(url);
 
     const cancelFrame = () => {
       if (frameRef.current === null) return;
@@ -83,13 +91,13 @@ export function useStackLogs(
       try {
         parsed = JSON.parse(String(event.data));
       } catch {
-        logger.warn("Ignoring malformed stack log frame: {data}", {
+        logger.warn("Ignoring malformed log frame: {data}", {
           data: event.data,
         });
         return;
       }
       if (typeof parsed !== "string") {
-        logger.warn("Ignoring non-string stack log frame: {data}", {
+        logger.warn("Ignoring non-string log frame: {data}", {
           data: event.data,
         });
         return;
@@ -122,7 +130,7 @@ export function useStackLogs(
       pendingRef.current = "";
       source.close();
     };
-  }, [name, enabled, tail, attempt]);
+  }, [url, enabled, attempt]);
 
   const retry = useCallback(() => {
     setAttempt((n) => n + 1);

@@ -7,7 +7,11 @@ import {
   assertStackName,
   withLockedStack,
 } from "./stack-context";
-import { CORE_PROJECT, getCoreComposePath } from "./core-identity";
+import {
+  CORE_PROJECT,
+  getCoreComposePath,
+  requireCoreComposePath,
+} from "./core-identity";
 import { loadCompose } from "./compose-parse";
 import { withStackComposeSnapshot } from "./stack-secret-files";
 import { pruneUnreferencedPinTrees } from "./stack-pins";
@@ -179,15 +183,16 @@ export async function runStackOp(
   });
 }
 
-type CoreOp = "stop" | "restart";
-
-export function runCoreOp(op: CoreOp): Promise<{ output: string }> {
+export async function runCoreOp(
+  op: LifecycleOp
+): Promise<{ output: string }> {
   return runLifecycleOp(
     op,
     { kind: "core" },
     {
       projectName: CORE_PROJECT,
-      composePath: getCoreComposePath(),
+      composePath:
+        op === "pull" ? requireCoreComposePath() : getCoreComposePath(),
       label: "Traefik",
     }
   );

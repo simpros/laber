@@ -9,6 +9,8 @@ import { unwrap } from "@/lib/api";
 export const queryKeys = {
   dashboard: ["dashboard"] as const,
   core: ["core"] as const,
+  // Outside the "core" prefix so lifecycle actions do not refetch it.
+  coreLogs: ["core-logs"] as const,
   coreDynamic: ["core", "dynamic"] as const,
   // Kept outside the "core" prefix so no invalidation refetches an open or
   // just-deleted file.
@@ -37,6 +39,7 @@ export type LifecycleActionItem<TAction extends string> = {
   label: string;
   pendingLabel: string;
   variant?: "primary" | "secondary" | "danger";
+  disabled?: boolean;
 };
 
 export function useApiMutation<TData, TVariables>(opts: {
