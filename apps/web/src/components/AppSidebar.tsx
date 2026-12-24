@@ -12,7 +12,8 @@ type NavIconName =
   | "cpu"
   | "server"
   | "repository"
-  | "backup";
+  | "backup"
+  | "system";
 
 const NAV_ICONS: Record<NavIconName, ReactNode> = {
   grid: (
@@ -55,6 +56,13 @@ const NAV_ICONS: Record<NavIconName, ReactNode> = {
       <path d="M3 6.5v7h10v-7M6.5 9.5h3" />
     </>
   ),
+  system: (
+    <>
+      <path d="M1.5 5H8M12 5h2.5M1.5 11H4M8 11h6.5" />
+      <circle cx="10" cy="5" r="2" />
+      <circle cx="6" cy="11" r="2" />
+    </>
+  ),
 };
 
 const nav: Array<{ to: string; label: string; icon: NavIconName }> = [
@@ -72,6 +80,7 @@ const bottomNav: Array<{ to: string; label: string; icon: NavIconName }> =
       label: "Repository",
       icon: "repository",
     },
+    { to: "/settings/system", label: "System", icon: "system" },
   ];
 
 function useIsActive(href: string) {

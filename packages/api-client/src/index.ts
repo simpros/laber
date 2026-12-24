@@ -28,6 +28,7 @@ export type {
   StackEnvVarWire,
   StackStatus,
   StackWire,
+  VersionStatus,
 } from "@laber/server/api-type";
 
 export type ApiClientOptions = {

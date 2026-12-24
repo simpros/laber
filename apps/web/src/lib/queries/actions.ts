@@ -20,6 +20,7 @@ export const queryKeys = {
   stack: (name: string) => ["stack", name] as const,
   hosts: ["hosts"] as const,
   repositories: ["repositories"] as const,
+  systemVersion: ["system", "version"] as const,
   backupsJobs: ["backups", "jobs"] as const,
   backupsRuns: ["backups", "runs"] as const,
   backupsDestinations: ["backups", "destinations"] as const,

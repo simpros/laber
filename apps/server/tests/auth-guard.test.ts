@@ -13,6 +13,7 @@ describe("session guard", () => {
       "/api/repositories",
       "/api/activity/stream",
       "/api/stacks/demo/logs",
+      "/api/system/version",
     ];
     for (const path of paths) {
       const res = await app.handle(req(path));

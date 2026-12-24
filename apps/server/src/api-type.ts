@@ -27,4 +27,5 @@ export type {
   RecipeFieldKind,
   RecipeMeta,
 } from "./lib/backups/types";
+export type { VersionStatus } from "./lib/update-check";
 export type { StackStatus } from "@laber/db";
