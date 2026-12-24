@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -1148,6 +1149,7 @@ async function executeBackupRun(
         const { pruned } = await pruneRetainedArtifacts({
           job,
           activeRunId: run.id,
+          destinationIds: uploaded.map((item) => item.destination.id),
           now: getBackupSchedulerNow(),
         });
         append(
@@ -1540,10 +1542,10 @@ export async function startBackupRestore(
   });
   const tmpRoot = getBackupsTmpRoot();
   ensurePrivateDir(tmpRoot);
-  const workRoot = join(tmpRoot, `restore-${crypto.randomUUID()}`);
+  let workRoot = join(tmpRoot, `restore-${crypto.randomUUID()}`);
   ensurePrivateDir(workRoot);
   const archivePath = join(workRoot, "archive.tar.gz");
-  const contentsDir = join(workRoot, "contents");
+  let contentsDir = join(workRoot, "contents");
   let workRootCreated = true;
   try {
     try {
@@ -1682,6 +1684,27 @@ export async function startBackupRestore(
         startedAt: new Date(),
       })
       .returning();
+    const restoreWorkRoot = join(tmpRoot, `restore-${restore.id}`);
+    if (restoreWorkRoot !== workRoot) {
+      renameSync(workRoot, restoreWorkRoot);
+      workRoot = restoreWorkRoot;
+      contentsDir = join(workRoot, "contents");
+    }
+    const stoppedStatePath = join(workRoot, "stopped-containers.json");
+    let stoppedContainers: string[] = [];
+    const persistStopped = () => {
+      if (stoppedContainers.length === 0) {
+        rmSync(stoppedStatePath, { force: true });
+        return;
+      }
+      writeFileSync(stoppedStatePath, JSON.stringify(stoppedContainers));
+    };
+    const removeStopped = (container: string) => {
+      stoppedContainers = stoppedContainers.filter(
+        (candidate) => candidate !== container
+      );
+      persistStopped();
+    };
     const activity = createActivity(`Restore ${job.name}`);
     const state = { chunks: [] as string[] };
     const append = (chunk: string) => {
@@ -1748,19 +1771,40 @@ export async function startBackupRestore(
                 abort.signal
               ),
             stop: async (container) => {
-              try {
-                return (await stopContainer(container)) !== false;
-              } catch (error) {
-                if (isDockerNotModified(error)) return false;
-                throw error;
+              if (!stoppedContainers.includes(container)) {
+                // Persist the intent before stopping so a crash during the
+                // stop grace period still leaves a record to restart this
+                // container.
+                stoppedContainers.push(container);
+                persistStopped();
               }
+              let stopped: boolean;
+              try {
+                stopped = (await stopContainer(container)) !== false;
+              } catch (error) {
+                if (!isDockerNotModified(error)) {
+                  if (isDockerNotFound(error)) removeStopped(container);
+                  throw error;
+                }
+                stopped = false;
+              }
+              if (!stopped) {
+                removeStopped(container);
+                return false;
+              }
+              return true;
             },
             start: async (container) => {
+              if (!stoppedContainers.includes(container)) return;
               try {
                 await startContainer(container);
               } catch (error) {
-                if (!isDockerNotModified(error)) throw error;
+                if (!isDockerNotModified(error)) {
+                  if (isDockerNotFound(error)) removeStopped(container);
+                  throw error;
+                }
               }
+              removeStopped(container);
             },
           },
         };
@@ -1809,7 +1853,7 @@ export async function startBackupRestore(
       })
       .finally(() => {
         activeRestores.delete(lockKey);
-        rmSync(workRoot, { recursive: true, force: true });
+        cleanupWorkDir(workRoot, stoppedContainers.length > 0);
         workRootCreated = false;
       });
     return { restore: toWireBackupRestore(restore) };
@@ -1976,12 +2020,17 @@ async function restartRecordedContainers(containers: string[]): Promise<{
 export async function recoverInterruptedBackupRuns(): Promise<void> {
   const tmpRoot = getBackupsTmpRoot();
   const workDirs = new Map<string, string>();
+  const restoreWorkDirs = new Map<string, string>();
   if (existsSync(tmpRoot)) {
     for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      if (!entry.name.startsWith("backup-run-")) continue;
-      const runId = entry.name.slice("backup-run-".length);
-      workDirs.set(runId, join(tmpRoot, entry.name));
+      if (entry.name.startsWith("backup-run-")) {
+        const runId = entry.name.slice("backup-run-".length);
+        workDirs.set(runId, join(tmpRoot, entry.name));
+      } else if (entry.name.startsWith("restore-")) {
+        const restoreId = entry.name.slice("restore-".length);
+        restoreWorkDirs.set(restoreId, join(tmpRoot, entry.name));
+      }
     }
   }
   const stoppedByRun = new Map<string, string[]>();
@@ -1990,6 +2039,13 @@ export async function recoverInterruptedBackupRuns(): Promise<void> {
       join(workDir, "stopped-containers.json")
     );
     if (stopped.length > 0) stoppedByRun.set(runId, stopped);
+  }
+  const stoppedByRestore = new Map<string, string[]>();
+  for (const [restoreId, workDir] of restoreWorkDirs) {
+    const stopped = readStoppedContainers(
+      join(workDir, "stopped-containers.json")
+    );
+    if (stopped.length > 0) stoppedByRestore.set(restoreId, stopped);
   }
 
   const runningRuns = await db
@@ -2045,6 +2101,94 @@ export async function recoverInterruptedBackupRuns(): Promise<void> {
 
   for (const [runId, workDir] of workDirs) {
     const remaining = restartFailedByRun.get(runId);
+    if (remaining && remaining.length > 0) {
+      writeFileSync(
+        join(workDir, "stopped-containers.json"),
+        JSON.stringify(remaining)
+      );
+      cleanupWorkDir(workDir, true);
+    } else {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+
+  const runningRestores = await db
+    .select()
+    .from(backupRestores)
+    .where(eq(backupRestores.status, "running"));
+  const runningRestoreIds = new Set(
+    runningRestores.map((restore) => restore.id)
+  );
+  const restartFailedByRestore = new Map<string, string[]>();
+  const assignedRestoreDirs = new Set<string>();
+  for (const restore of runningRestores) {
+    let stopped = stoppedByRestore.get(restore.id);
+    if (!stopped && runningRestores.length === 1) {
+      const candidate = [...stoppedByRestore.entries()].find(
+        ([id]) =>
+          !runningRestoreIds.has(id) && !assignedRestoreDirs.has(id)
+      );
+      if (candidate) {
+        stopped = candidate[1];
+        assignedRestoreDirs.add(candidate[0]);
+      }
+    }
+    const { restarted, failed, remaining } =
+      await restartRecordedContainers(stopped ?? []);
+    if (remaining.length > 0) {
+      restartFailedByRestore.set(restore.id, remaining);
+      for (const directoryId of assignedRestoreDirs) {
+        const dirStopped = stoppedByRestore.get(directoryId);
+        if (dirStopped === stopped) {
+          restartFailedByRestore.set(directoryId, remaining);
+        }
+      }
+    }
+    const messageParts = ["Interrupted by restart"];
+    if (restarted.length > 0) {
+      messageParts.push(`restarted container(s): ${restarted.join(", ")}`);
+    }
+    if (failed.length > 0) {
+      messageParts.push(
+        `failed to restart container(s): ${failed.join(", ")}`
+      );
+    }
+    const message = messageParts.join("; ");
+    const note = `Restore interrupted by restart.\n${message}\n`;
+    const log = `${restore.log ?? ""}${restore.log ? "\n" : ""}${note}`;
+    await db
+      .update(backupRestores)
+      .set({
+        status: "error",
+        error: message,
+        log,
+        finishedAt: new Date(),
+      })
+      .where(eq(backupRestores.id, restore.id));
+  }
+
+  for (const [restoreId, stopped] of stoppedByRestore) {
+    if (runningRestoreIds.has(restoreId)) continue;
+    if (assignedRestoreDirs.has(restoreId)) continue;
+    const { restarted, failed, remaining } =
+      await restartRecordedContainers(stopped);
+    if (remaining.length > 0) {
+      restartFailedByRestore.set(restoreId, remaining);
+    }
+    if (restarted.length > 0 || failed.length > 0) {
+      logger.warn(
+        "Recovered leftover restore temp state for restore {restoreId}: restarted={restarted} failed={failed}",
+        {
+          restoreId,
+          restarted: restarted.join(","),
+          failed: failed.join(","),
+        }
+      );
+    }
+  }
+
+  for (const [restoreId, workDir] of restoreWorkDirs) {
+    const remaining = restartFailedByRestore.get(restoreId);
     if (remaining && remaining.length > 0) {
       writeFileSync(
         join(workDir, "stopped-containers.json"),

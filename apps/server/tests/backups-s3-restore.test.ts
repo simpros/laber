@@ -21,12 +21,17 @@ import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
 import { dockerStub, resetDockerStub } from "./docker-stub";
-import { getBackupsRoot, getRepoDir } from "../src/lib/config";
+import {
+  getBackupsRoot,
+  getBackupsTmpRoot,
+  getRepoDir,
+} from "../src/lib/config";
 import {
   buildDockerPutArchiveArgv,
   buildVolumeRestoreArgv,
 } from "../src/lib/backups/docker-argv";
 import type { ContainerInfo } from "../src/lib/types";
+import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
 
 let cookie = "";
 let baseUrl = "";
@@ -497,6 +502,52 @@ describe("multi-destination runs and retention", () => {
       .where(eq(backupArtifacts.runId, first.id));
     expect(rows).toHaveLength(0);
   });
+
+  it("does not prune a destination whose upload failed", async () => {
+    const s3 = await api("/api/backups/destinations", "POST", {
+      name: "s3-retention-fail",
+      kind: "s3",
+      config: s3Config({ prefix: "retfail" }),
+    });
+    expect(s3.status).toBe(201);
+    const destinations = await api("/api/backups/destinations");
+    const local = destinations.json.destinations.find(
+      (d: { name: string }) => d.name === "local"
+    );
+    const job = await createJob({
+      name: "retention-s3-failure",
+      recipe: "sqlite",
+      config: {},
+      destinationIds: [local.id, s3.json.destination.id],
+      keepDays: 7,
+    });
+    const first = await runJob(job.id);
+    expect(first.status).toBe("success");
+    const oldLocal = first.artifacts.find(
+      (a: { destinationKind: string }) => a.destinationKind === "local"
+    )!;
+    const oldS3 = first.artifacts.find(
+      (a: { destinationKind: string }) => a.destinationKind === "s3"
+    )!;
+    const oldDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    for (const artifact of [oldLocal, oldS3]) {
+      await db
+        .update(backupArtifacts)
+        .set({ createdAt: oldDate })
+        .where(eq(backupArtifacts.id, artifact.id));
+    }
+    failPuts = true;
+    const second = await runJob(job.id);
+    expect(second.status).toBe("error");
+    expect(second.artifacts).toHaveLength(1);
+    expect(existsSync(join(getBackupsRoot(), oldLocal.key))).toBe(false);
+    expect(objects.has(`test-bucket/${oldS3.key}`)).toBe(true);
+    const oldS3Rows = await db
+      .select()
+      .from(backupArtifacts)
+      .where(eq(backupArtifacts.id, oldS3.id));
+    expect(oldS3Rows).toHaveLength(1);
+  });
 });
 
 describe("restore flows", () => {
@@ -806,6 +857,49 @@ describe("restore flows", () => {
       .from(backupRestores)
       .where(eq(backupRestores.jobId, job.id));
     expect(restores).toHaveLength(1);
+  });
+
+  it("recovers an interrupted restore by restarting containers and closing the row", async () => {
+    const job = await createJob({
+      name: "interrupted-restore-job",
+      recipe: "sqlite",
+      config: {},
+    });
+    const run = await runJob(job.id);
+    const [restore] = await db
+      .insert(backupRestores)
+      .values({
+        artifactId: run.artifacts[0].id,
+        jobId: job.id,
+        status: "running",
+        log: "before crash\n",
+        startedAt: new Date(),
+      })
+      .returning();
+    const workDir = join(getBackupsTmpRoot(), `restore-${restore!.id}`);
+    mkdirSync(join(workDir, "contents"), { recursive: true });
+    writeFileSync(join(workDir, "contents", "manifest.json"), "{}");
+    writeFileSync(
+      join(workDir, "stopped-containers.json"),
+      JSON.stringify(["app-1"])
+    );
+    const started: string[] = [];
+    dockerStub.startContainer = async (container) => {
+      started.push(container);
+    };
+
+    await recoverInterruptedBackupRuns();
+
+    const [updated] = await db
+      .select()
+      .from(backupRestores)
+      .where(eq(backupRestores.id, restore!.id));
+    expect(updated.status).toBe("error");
+    expect(updated.error).toContain("Interrupted by restart");
+    expect(updated.error).toContain("restarted container(s): app-1");
+    expect(updated.finishedAt).not.toBeNull();
+    expect(started).toEqual(["app-1"]);
+    expect(existsSync(workDir)).toBe(false);
   });
 });
 

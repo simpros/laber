@@ -284,8 +284,8 @@ export default function BackupJobDrawer({
         job?.config
       )
   );
-  const [destinationIds, setDestinationIds] = useState<string[]>(() =>
-    (job?.destinationIds ?? []).filter((id) => id !== builtinLocalId)
+  const [destinationIds, setDestinationIds] = useState<string[]>(
+    () => job?.destinationIds ?? []
   );
   const [enabled, setEnabled] = useState(job?.enabled ?? true);
   const [schedule, setSchedule] = useState(job?.schedule ?? "");

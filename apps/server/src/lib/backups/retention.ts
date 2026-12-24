@@ -6,12 +6,15 @@ import {
   backupRuns,
   db,
 } from "@laber/db";
+import { errorMessage, getLogger } from "@laber/logging";
 import { desc, eq, sql } from "drizzle-orm";
 import { getBackupsRoot } from "../config";
 import { ValidationError } from "../errors";
 import { isWithin } from "../path-confinement";
 import type { BackupJobRow } from "./types";
 import { deleteFromDestination } from "./destinations";
+
+const logger = getLogger("server", "backups", "retention");
 
 type ArtifactRow = typeof backupArtifacts.$inferSelect;
 type DestinationRow = typeof backupDestinations.$inferSelect;
@@ -66,6 +69,7 @@ export type PrunedArtifact = { id: string; key: string };
 export async function pruneRetainedArtifacts(options: {
   job: Pick<BackupJobRow, "id" | "keepCount" | "keepDays">;
   activeRunId?: string | null;
+  destinationIds?: string[];
   now?: Date;
 }): Promise<{ pruned: PrunedArtifact[] }> {
   const { job } = options;
@@ -118,9 +122,17 @@ export async function pruneRetainedArtifacts(options: {
 
   const protectedRuns = new Set<string>();
   if (options.activeRunId) protectedRuns.add(options.activeRunId);
+  const allowedDestinations =
+    options.destinationIds !== undefined
+      ? new Set(options.destinationIds)
+      : null;
 
   const pruned: PrunedArtifact[] = [];
-  for (const entries of byDestination.values()) {
+  const failures: unknown[] = [];
+  for (const [destinationId, entries] of byDestination) {
+    if (allowedDestinations && !allowedDestinations.has(destinationId)) {
+      continue;
+    }
     const runOrder: string[] = [];
     const artifactsByRun = new Map<string, Entry[]>();
     for (const entry of entries) {
@@ -141,13 +153,31 @@ export async function pruneRetainedArtifacts(options: {
         const tooOld =
           cutoff !== null && entry.artifact.createdAt.getTime() < cutoff;
         if (!overCount && !tooOld) continue;
-        await deleteArtifactBlob(entry.destination, entry.artifact);
-        await db
-          .delete(backupArtifacts)
-          .where(eq(backupArtifacts.id, entry.artifact.id));
-        pruned.push({ id: entry.artifact.id, key: entry.artifact.key });
+        try {
+          await deleteArtifactBlob(entry.destination, entry.artifact);
+          await db
+            .delete(backupArtifacts)
+            .where(eq(backupArtifacts.id, entry.artifact.id));
+          pruned.push({ id: entry.artifact.id, key: entry.artifact.key });
+        } catch (error) {
+          failures.push(error);
+          logger.warn(
+            "Failed to prune backup artifact {key} from destination {destination}: {error}",
+            {
+              key: entry.artifact.key,
+              destination: entry.destination.name,
+              error: errorMessage(error),
+            }
+          );
+        }
       }
     }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    throw new Error(
+      failures.map((error) => errorMessage(error)).join("; ")
+    );
   }
   return { pruned };
 }

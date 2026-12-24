@@ -588,4 +588,69 @@ describe("BackupJobDrawer destinations", () => {
     const put = requests.find((request) => request.method === "PUT");
     expect(put?.body?.destinationIds).toEqual(["dest-a", "dest-b"]);
   });
+
+  it("keeps local and S3 destinations when saving an edited job", async () => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    const destinations = [
+      {
+        id: "dest-local",
+        kind: "local" as const,
+        name: "local",
+        config: {},
+        hasSecret: false,
+        hasSessionToken: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-a",
+        kind: "s3" as const,
+        name: "offsite-a",
+        config: {},
+        hasSecret: true,
+        hasSessionToken: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    render(
+      <QueryClientProvider client={client}>
+        <BackupJobDrawer
+          job={{
+            ...baseJob,
+            destinationIds: ["dest-local", "dest-a"],
+          }}
+          recipes={recipes}
+          destinations={destinations}
+          stacks={[]}
+          onClose={() => {}}
+          onSaved={() => {}}
+        />
+      </QueryClientProvider>
+    );
+    expect(
+      (screen.getByRole("checkbox", { name: "local" }) as HTMLInputElement)
+        .checked
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "offsite-a",
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(requests.some((request) => request.method === "PUT")).toBe(
+        true
+      )
+    );
+    const put = requests.find((request) => request.method === "PUT");
+    expect(put?.body?.destinationIds).toEqual(["dest-local", "dest-a"]);
+  });
 });
