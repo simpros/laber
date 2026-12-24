@@ -21,6 +21,14 @@ export function getPinsRoot() {
   return resolve(DATA_DIR, "pins");
 }
 
+export function getBackupsRoot() {
+  return resolve(DATA_DIR, "backups");
+}
+
+export function getBackupsTmpRoot() {
+  return resolve(DATA_DIR, "tmp");
+}
+
 export function getRepoPinsDir(repoId: string) {
   const root = getPinsRoot();
   const dir = resolve(root, repoId);

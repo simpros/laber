@@ -10,10 +10,11 @@ export function useStacks() {
   });
 }
 
-export function useStackDetail(name: string) {
+export function useStackDetail(name: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.stack(name),
     queryFn: async () => unwrap(await api.api.stacks({ name }).get()),
+    enabled: enabled && name !== "",
   });
 }
 

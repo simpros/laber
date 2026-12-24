@@ -3,7 +3,7 @@ import { toErrorMessage } from "@/lib/queries/actions";
 import { useActivity } from "@/lib/activity";
 
 type NoticeMutation = {
-  data: string | null | undefined;
+  data: unknown;
   error: unknown;
   isPending: boolean;
   isError: boolean;
@@ -16,7 +16,9 @@ export function noticeFor(
   | { kind: "success"; text: string }
   | { kind: "error"; error: unknown } {
   if (mutation.isPending) return { kind: "hidden" };
-  if (mutation.data) return { kind: "success", text: mutation.data };
+  if (typeof mutation.data === "string" && mutation.data !== "") {
+    return { kind: "success", text: mutation.data };
+  }
   if (mutation.isError) return { kind: "error", error: mutation.error };
   return { kind: "hidden" };
 }

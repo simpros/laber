@@ -12,6 +12,10 @@ export const queryKeys = {
   stacks: ["stacks"] as const,
   stack: (name: string) => ["stack", name] as const,
   repositories: ["repositories"] as const,
+  backupsJobs: ["backups", "jobs"] as const,
+  backupsRuns: ["backups", "runs"] as const,
+  backupsDestinations: ["backups", "destinations"] as const,
+  backupsRecipes: ["backups", "recipes"] as const,
 };
 
 export function toErrorMessage(

@@ -1,3 +1,5 @@
+import { chmodSync, createWriteStream, rmSync } from "fs";
+import { pipeline } from "stream/promises";
 import Docker from "dockerode";
 import type { ContainerInfo } from "./types";
 import {
@@ -160,8 +162,53 @@ export async function connectTraefikToNetwork(
   await connectContainerToNetwork(traefik.Id, networkName);
 }
 
-export async function stopContainer(containerId: string): Promise<void> {
-  await getDocker().getContainer(containerId).stop();
+function isDockerNotModified(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    (error as { statusCode?: unknown }).statusCode === 304
+  );
+}
+
+export async function stopContainer(
+  containerId: string
+): Promise<boolean> {
+  try {
+    await getDocker().getContainer(containerId).stop();
+    return true;
+  } catch (error) {
+    if (isDockerNotModified(error)) return false;
+    throw error;
+  }
+}
+
+export async function startContainer(containerId: string): Promise<void> {
+  try {
+    await getDocker().getContainer(containerId).start();
+  } catch (error) {
+    if (!isDockerNotModified(error)) throw error;
+  }
+}
+
+export async function getContainerArchive(options: {
+  container: string;
+  path: string;
+  destPath: string;
+}): Promise<void> {
+  const stream = await getDocker()
+    .getContainer(options.container)
+    .getArchive({ path: options.path });
+  try {
+    await pipeline(
+      stream,
+      createWriteStream(options.destPath, { mode: 0o600 })
+    );
+    chmodSync(options.destPath, 0o600);
+  } catch (error) {
+    rmSync(options.destPath, { force: true });
+    throw error;
+  }
 }
 
 export async function removeContainer(containerId: string): Promise<void> {

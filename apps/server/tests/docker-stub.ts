@@ -43,7 +43,35 @@ const defaults = {
   connectTraefikToNetwork: async (
     _networkName: string
   ): Promise<void> => {},
-  stopContainer: async (_containerId: string): Promise<void> => {},
+  stopContainer: async (_containerId: string): Promise<boolean | void> =>
+    true,
+  startContainer: async (_containerId: string): Promise<void> => {},
+  getContainerArchive: unavailable as (_options: {
+    container: string;
+    path: string;
+    destPath?: string;
+  }) => Promise<Uint8Array | void>,
+  execInContainer: async (
+    _options: { container: string; argv: string[]; user?: string },
+    _signal?: AbortSignal
+  ): Promise<{ exitCode: number; output: string }> => ({
+    exitCode: 0,
+    output: "",
+  }),
+  volumeExists: async (
+    _volume: string,
+    _signal?: AbortSignal
+  ): Promise<boolean> => true,
+  captureVolumeArchive: async (
+    _options: {
+      volume: string;
+      helperImage: string;
+      destPath?: string;
+    },
+    _signal?: AbortSignal
+  ): Promise<Uint8Array | void> => {
+    throw new Error("Docker is not available in tests");
+  },
   removeContainer: async (_containerId: string): Promise<void> => {},
   downProject: async (_options: {
     projectName: string;

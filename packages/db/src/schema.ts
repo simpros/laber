@@ -153,3 +153,86 @@ export const deploymentLogs = sqliteTable("deployment_logs", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+export const backupDestinations = sqliteTable("backup_destinations", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => nanoid()),
+  kind: text("kind", { enum: ["local"] })
+    .notNull()
+    .default("local"),
+  name: text("name").notNull().unique(),
+  config: text("config").notNull().default("{}"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const backupJobs = sqliteTable("backup_jobs", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => nanoid()),
+  stackId: text("stack_id").references(() => stacks.id, {
+    onDelete: "set null",
+  }),
+  destinationId: text("destination_id").references(
+    () => backupDestinations.id,
+    { onDelete: "set null" }
+  ),
+  name: text("name").notNull().unique(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  schedule: text("schedule"),
+  recipe: text("recipe").notNull(),
+  config: text("config").notNull().default("{}"),
+  keepCount: integer("keep_count"),
+  keepDays: integer("keep_days"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const backupRuns = sqliteTable("backup_runs", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => nanoid()),
+  jobId: text("job_id")
+    .notNull()
+    .references(() => backupJobs.id, { onDelete: "cascade" }),
+  trigger: text("trigger", { enum: ["manual"] })
+    .notNull()
+    .default("manual"),
+  status: text("status", { enum: ["running", "success", "error"] })
+    .notNull()
+    .default("running"),
+  log: text("log").notNull().default(""),
+  error: text("error"),
+  startedAt: integer("started_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+});
+
+export const backupArtifacts = sqliteTable("backup_artifacts", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => nanoid()),
+  runId: text("run_id")
+    .notNull()
+    .references(() => backupRuns.id, { onDelete: "cascade" }),
+  destinationId: text("destination_id")
+    .notNull()
+    .references(() => backupDestinations.id, { onDelete: "restrict" }),
+  key: text("key").notNull(),
+  bytes: integer("bytes").notNull(),
+  sha256: text("sha256").notNull(),
+  manifest: text("manifest").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
