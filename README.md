@@ -112,6 +112,7 @@ docker compose -f docker-compose.prod.yml up -d
   `ghcr.io/simpros/laber:<version>`, `DATA_DIR` bind-mounted from the same host
   path, and no variables other than `ROOT_DOMAIN`, `BETTER_AUTH_SECRET` and
   `LABER_DATA_DIR`, including variables passed through by name without a value.
+  The laber service must not use `env_file`.
   Other setups, including `docker-compose.prod.yml` with its `latest` tag and
   named volume, are updated on the host. The pin edit is not committed for you.
   The log is in `<DATA_DIR>/system/update.log`.

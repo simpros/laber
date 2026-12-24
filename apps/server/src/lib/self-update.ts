@@ -275,6 +275,10 @@ function analyzeCompose(content: string, path: string, service: string) {
   if (include !== undefined || definition.extends !== undefined) {
     throw hostSideError(`${path} pulls in other compose files`);
   }
+  // Entries in these files can take their values from variables too.
+  if (definition.env_file !== undefined) {
+    throw hostSideError(`service "${service}" in ${path} uses env_file`);
+  }
   const { image } = definition;
   if (
     !image?.startsWith(`${IMAGE}:`) ||

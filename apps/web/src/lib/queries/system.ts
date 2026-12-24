@@ -1,14 +1,32 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useEffectEvent } from "react";
 import type { UpdateState, VersionStatus } from "@laber/api-client";
 import { api, ApiError, unwrap } from "@/lib/api";
 import { queryKeys, useApiMutation } from "./actions";
 
+const systemVersionQuery = queryOptions({
+  queryKey: queryKeys.systemVersion,
+  queryFn: async () => unwrap(await api.api.system.version.get()),
+});
+
 export function useSystemVersion() {
-  return useQuery({
-    queryKey: queryKeys.systemVersion,
-    queryFn: async () => unwrap(await api.api.system.version.get()),
+  return useQuery(systemVersionQuery);
+}
+
+export function useReloadOnVersion(expected: string | null) {
+  const { data } = useQuery({
+    ...systemVersionQuery,
+    enabled: expected !== null,
+    refetchInterval: updatePolling.intervalMs,
   });
+  const isUp = expected !== null && data?.current === expected;
+  useEffect(() => {
+    if (isUp) window.location.reload();
+  }, [isUp]);
 }
 
 export function useCheckForUpdates() {

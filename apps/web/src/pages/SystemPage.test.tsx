@@ -309,6 +309,21 @@ describe("updating laber", () => {
     expect((await updateButton()).disabled).toBe(false);
   });
 
+  it("reloads when the new version comes up after the timeout", async () => {
+    updatePolling.timeoutMs = 50;
+    update = state();
+    renderPage();
+    await screen.findByText("laber 0.10.0 has not come up yet");
+
+    update = state({ status: "succeeded" });
+    await screen.findByText("Last known state: finished.");
+    expect((await updateButton()).disabled).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+
+    respond = () => version({ current: "0.10.0", latest: "0.10.0" });
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
   it("does not run out of time while the image is pulled", async () => {
     updatePolling.timeoutMs = 30;
     update = state({ status: "pulling" });

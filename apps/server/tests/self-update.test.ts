@@ -499,6 +499,22 @@ describe("POST /api/system/update", () => {
       "pulls in other compose files",
     ],
     [
+      "an env_file",
+      () => {
+        compose =
+          "services:\n  laber:\n    image: ghcr.io/simpros/laber:0.9.0\n    env_file: app.env\n";
+      },
+      "uses env_file",
+    ],
+    [
+      "a merged env_file",
+      () => {
+        compose =
+          "x-env: &env\n  env_file: [app.env]\nservices:\n  laber:\n    <<: *env\n    image: ghcr.io/simpros/laber:0.9.0\n";
+      },
+      "uses env_file",
+    ],
+    [
       "a variable it cannot derive",
       () => {
         compose = `${COMPOSE}    name: \${NETWORK:-main}\n`;

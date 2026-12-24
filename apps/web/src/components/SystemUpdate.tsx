@@ -6,6 +6,7 @@ import { toErrorMessage } from "@/lib/queries/actions";
 import {
   isUpdateInFlight,
   isUpdateRejection,
+  useReloadOnVersion,
   useStartUpdate,
   useSystemUpdate,
   useUpdateProgress,
@@ -80,6 +81,12 @@ export default function SystemUpdate({
       setAttempt(null);
     },
   });
+
+  const finishedLate =
+    timedOut !== null &&
+    update?.to === timedOut &&
+    update.status === "succeeded";
+  useReloadOnVersion(finishedLate ? timedOut : null);
 
   function confirm(to: string) {
     setConfirming(null);
@@ -176,7 +183,7 @@ export default function SystemUpdate({
             <Button
               size="sm"
               variant="primary"
-              disabled={watched !== null || inFlight}
+              disabled={watched !== null || inFlight || finishedLate}
               onClick={() => setConfirming(target)}
             >
               Update to {target}
