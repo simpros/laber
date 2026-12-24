@@ -121,7 +121,7 @@ export function coreStatusActions(core: {
   const actions: LifecycleActionItem<CoreAction>[] = [
     {
       action: "pull",
-      label: "Pull",
+      label: "Pull image",
       pendingLabel: "Pulling...",
       disabled: !core.hasComposeFile,
     },

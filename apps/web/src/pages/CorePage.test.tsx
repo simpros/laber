@@ -108,48 +108,48 @@ const button = (name: string) =>
 const has = (name: string) =>
   screen.queryByRole("button", { name }) !== null;
 const visible = () =>
-  ["Pull", "Start", "Restart", "Stop"].filter((name) => has(name));
+  ["Pull image", "Start", "Restart", "Stop"].filter((name) => has(name));
 
 describe("CorePage status actions", () => {
   it("hides Start while Traefik is running", async () => {
     await renderPage();
-    expect(visible()).toEqual(["Pull", "Restart", "Stop"]);
+    expect(visible()).toEqual(["Pull image", "Restart", "Stop"]);
   });
 
   it("keeps a crash-looping container stoppable", async () => {
     state = "restarting";
     await renderPage();
-    expect(visible()).toEqual(["Pull", "Start", "Restart", "Stop"]);
+    expect(visible()).toEqual(["Pull image", "Start", "Restart", "Stop"]);
   });
 
   it("starts a stopped stack and refreshes the status", async () => {
     state = null;
     await renderPage();
-    expect(visible()).toEqual(["Pull", "Start"]);
+    expect(visible()).toEqual(["Pull image", "Start"]);
     expect(screen.getByText("No Traefik container found")).toBeTruthy();
 
     fireEvent.click(button("Start"));
     await waitFor(() => expect(posts).toEqual(["/api/core/start"]));
     expect(button("Starting...").disabled).toBe(true);
-    expect(button("Pull").disabled).toBe(true);
+    expect(button("Pull image").disabled).toBe(true);
     expect(button("Deploy Traefik").disabled).toBe(true);
     expect(button("View logs").disabled).toBe(false);
 
     state = "running";
     act(() => finishPost());
     await screen.findByText("laber-reverse-proxy");
-    expect(visible()).toEqual(["Pull", "Restart", "Stop"]);
+    expect(visible()).toEqual(["Pull image", "Restart", "Stop"]);
   });
 
   it("shows Pull as pending", async () => {
     await renderPage();
-    fireEvent.click(button("Pull"));
+    fireEvent.click(button("Pull image"));
     await waitFor(() => expect(posts).toEqual(["/api/core/pull"]));
     expect(button("Pulling...").disabled).toBe(true);
     expect(button("Stop").disabled).toBe(true);
     act(() => finishPost());
     await screen.findByText(/Pull finished/);
-    expect(button("Pull").disabled).toBe(false);
+    expect(button("Pull image").disabled).toBe(false);
   });
 
   it("disables Start and Pull before the first deploy", async () => {
@@ -158,7 +158,7 @@ describe("CorePage status actions", () => {
     await renderPage();
     expect(screen.getByText("Traefik is not deployed yet")).toBeTruthy();
     expect(button("Start").disabled).toBe(true);
-    expect(button("Pull").disabled).toBe(true);
+    expect(button("Pull image").disabled).toBe(true);
     expect(button("Deploy Traefik").disabled).toBe(false);
   });
 
@@ -167,7 +167,7 @@ describe("CorePage status actions", () => {
     isConfigured = false;
     await renderPage();
     expect(button("Start").disabled).toBe(true);
-    expect(button("Pull").disabled).toBe(false);
+    expect(button("Pull image").disabled).toBe(false);
   });
 });
 
@@ -210,15 +210,15 @@ describe("CorePage logs", () => {
     expect(has("Retry live logs")).toBe(false);
   });
 
-  it("explains when no Traefik container is running", async () => {
+  it("explains when no Traefik container exists", async () => {
     snapshot = () =>
       Response.json(
-        { error: "No running Traefik container found" },
+        { error: "No Traefik container found" },
         { status: 404 }
       );
     const { dialog, output, source } = await openLogs();
     act(() => source.onerror?.());
-    await within(dialog).findByText("No running Traefik container found");
+    await within(dialog).findByText("No Traefik container found");
     expect(output()).toBe("No log output");
   });
 });

@@ -405,6 +405,25 @@ describe("POST /api/core/start|pull", () => {
     ]);
   });
 
+  it("ensures the deployed networks exist before starting", async () => {
+    await configure();
+    writeFileSync(
+      getCoreComposePath(),
+      "networks:\n  main: { external: true }\n  auth: { external: true }\n"
+    );
+    const events: string[] = [];
+    dockerStub.ensureNetwork = async (networkName) => {
+      events.push(networkName);
+      return true;
+    };
+    dockerStub.runComposeCommand = async () => {
+      events.push("up");
+      return { output: "compose ok" };
+    };
+    expect((await post("start")).status).toBe(200);
+    expect(events).toEqual(["main", "auth", "up"]);
+  });
+
   it("logs a failed start and removes the env file", async () => {
     await configure();
     let envPath = "";
@@ -523,15 +542,43 @@ describe("GET /api/core/logs", () => {
     expect(await (await get()).json()).toEqual({ logs: "old" });
   });
 
-  it("returns 404 for snapshot and follow without a running Traefik", async () => {
+  it.each(["restarting", "exited"])(
+    "serves snapshot and follow for a %s laber container",
+    async (state) => {
+      dockerStub.listContainers = async () => [
+        container("web", "web-1", "running", "web"),
+        container("old", "main-reverse-proxy-1", "exited"),
+        container("laber", "laber-reverse-proxy", state),
+      ];
+      dockerStub.getContainerLogs = async ({ containerId }) => containerId;
+      dockerStub.followContainerLogs = async ({ containerId }) =>
+        new ReadableStream<string>({
+          start(controller) {
+            controller.enqueue(containerId);
+            controller.close();
+          },
+        });
+
+      const snapshot = await get();
+      expect(snapshot.status).toBe(200);
+      expect(await snapshot.json()).toEqual({ logs: "laber" });
+
+      const follow = await get("?follow=true");
+      expect(follow.status).toBe(200);
+      // Resolves only because the response ends after the tail.
+      expect(await follow.text()).toBe('data: "laber"\n\n');
+    }
+  );
+
+  it("returns 404 for snapshot and follow without a Traefik container", async () => {
     dockerStub.listContainers = async () => [
-      container("laber", "laber-reverse-proxy", "exited"),
+      container("web", "web-1", "running", "web"),
     ];
     for (const query of ["", "?follow=true"]) {
       const res = await get(query);
       expect(res.status).toBe(404);
       expect(await res.json()).toMatchObject({
-        error: "No running Traefik container found",
+        error: "No Traefik container found",
       });
     }
   });

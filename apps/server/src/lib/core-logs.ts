@@ -3,6 +3,7 @@ import {
   followContainerLogs,
   listContainers,
 } from "./docker-engine";
+import { TRAEFIK_CONTAINER } from "./core-identity";
 import { NotFoundError } from "./errors";
 import { selectTraefikContainer } from "./traefik-container";
 
@@ -17,10 +18,12 @@ async function resolveTraefikContainerId(): Promise<string> {
       Labels: c.labels,
     }))
   );
-  if (!traefik) {
-    throw new NotFoundError("No running Traefik container found");
-  }
-  return traefik.Id;
+  if (traefik) return traefik.Id;
+
+  // Docker keeps the logs of a crash-looping or exited container.
+  const stopped = containers.find((c) => c.name === TRAEFIK_CONTAINER);
+  if (!stopped) throw new NotFoundError("No Traefik container found");
+  return stopped.id;
 }
 
 export async function getCoreLogSnapshot(

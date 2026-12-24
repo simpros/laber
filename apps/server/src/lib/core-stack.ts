@@ -1,10 +1,11 @@
+import { readFileSync } from "fs";
 import { sql } from "drizzle-orm";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { ValidationError } from "./errors";
 import { db, coreConfig } from "@laber/db";
 import { listContainersSoft } from "./docker-engine";
 import { runComposeCommand } from "./compose-cli";
-import { runLoggedDeploy, withEnvFile } from "./deploy";
+import { ensureNetworks, runLoggedDeploy, withEnvFile } from "./deploy";
 import { runLoggedAction } from "./logged-action";
 import { type ConfigValue } from "./config";
 import {
@@ -13,7 +14,7 @@ import {
   hasCoreComposeFile,
   requireCoreComposePath,
 } from "./core-identity";
-import { buildCoreCompose } from "./core-compose";
+import { buildCoreCompose, type CoreCompose } from "./core-compose";
 import {
   CORE_KEYS,
   type CoreConfigEntry,
@@ -175,6 +176,14 @@ export async function deployCore() {
   });
 }
 
+// The saved config may have changed since the deploy, so the file decides.
+function deployedNetworks(composePath: string): string[] {
+  const compose = parse(
+    readFileSync(composePath, "utf-8")
+  ) as Partial<CoreCompose> | null;
+  return Object.keys(compose?.networks ?? {});
+}
+
 // Stop removes the containers, so this needs `up`, not `compose start`. The
 // compose file on disk keeps ${VAR} placeholders; their values are passed here.
 export async function startCore() {
@@ -186,14 +195,16 @@ export async function startCore() {
     action: "start",
     identity: { kind: "core" },
     failureMessage: "Starting Traefik failed",
-    run: (onOutput) =>
-      withEnvFile(envVars, (envArgs) =>
+    run: async (onOutput) => {
+      await ensureNetworks(deployedNetworks(composePath), onOutput);
+      return withEnvFile(envVars, (envArgs) =>
         runComposeCommand(
           composePath,
           [...envArgs, "up", "-d"],
           CORE_PROJECT,
           onOutput
         )
-      ),
+      );
+    },
   });
 }

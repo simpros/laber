@@ -96,6 +96,21 @@ export async function withEnvFile<T>(
   }
 }
 
+export async function ensureNetworks(
+  networks: readonly string[],
+  onOutput?: (chunk: string) => void
+): Promise<void> {
+  const networkNames = [...new Set(networks)];
+  const created = await Promise.all(
+    networkNames.map((networkName) => ensureNetwork(networkName))
+  );
+  networkNames.forEach((networkName, index) => {
+    if (created[index]) {
+      onOutput?.(`Created network ${networkName}\n`);
+    }
+  });
+}
+
 function stageSecretFiles(
   files: SecretFile[],
   staged: StagedSecretFile[]
@@ -178,15 +193,7 @@ export async function deployStack(
             envArgs.push("--env-file", envFilePath);
           }
 
-          const networkNames = [...new Set(options.networks ?? [])];
-          const created = await Promise.all(
-            networkNames.map((networkName) => ensureNetwork(networkName))
-          );
-          networkNames.forEach((networkName, index) => {
-            if (created[index]) {
-              options.onOutput?.(`Created network ${networkName}\n`);
-            }
-          });
+          await ensureNetworks(options.networks ?? [], options.onOutput);
 
           const { output: base } = await runComposeCommand(
             composePath,
