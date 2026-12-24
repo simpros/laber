@@ -75,7 +75,9 @@ const baseJob: BackupJobWire = {
   id: "job-1",
   stackId: "stack-1",
   stackName: "demo",
-  destinationId: null,
+  destinationIds: [],
+  destinations: [],
+  destinationNames: [],
   name: "nightly-documents",
   enabled: true,
   schedule: null,
@@ -229,6 +231,81 @@ describe("BackupJobDrawer helpers", () => {
       "No retention limit configured — archives are kept until removed manually."
     );
     expect(retentionReadout(5, null)).not.toContain("not enforced");
+  });
+
+  it("serializes nested restore config fields", () => {
+    const recipe: RecipeMeta = {
+      kind: "exec-export",
+      label: "Exec export",
+      description: "Runs an exporter.",
+      fields: [
+        {
+          name: "container",
+          label: "Container",
+          kind: "text",
+          required: true,
+        },
+        {
+          name: "argv",
+          label: "Command",
+          kind: "string-list",
+          required: true,
+        },
+        {
+          name: "outputPaths",
+          label: "Output paths",
+          kind: "string-list",
+          required: true,
+        },
+        {
+          name: "restore.argv",
+          label: "Restore command",
+          kind: "string-list",
+          required: false,
+        },
+        {
+          name: "restore.paths",
+          label: "Restore paths",
+          kind: "string-list",
+          required: false,
+        },
+        {
+          name: "restore.user",
+          label: "Restore user",
+          kind: "text",
+          required: false,
+        },
+      ],
+    };
+    expect(
+      serializeRecipeConfig(recipe, {
+        container: "exporter-1",
+        argv: "exporter\n/tmp/export",
+        outputPaths: "/tmp/export",
+        "restore.argv": "importer\n/tmp/import",
+        "restore.paths": "/tmp/import",
+        "restore.user": "importer",
+      })
+    ).toEqual({
+      container: "exporter-1",
+      argv: ["exporter", "/tmp/export"],
+      outputPaths: ["/tmp/export"],
+      restore: {
+        argv: ["importer", "/tmp/import"],
+        paths: ["/tmp/import"],
+        user: "importer",
+      },
+    });
+    expect(
+      serializeRecipeConfig(recipe, {
+        container: "exporter-1",
+        argv: "exporter\n/tmp/export",
+        outputPaths: "/tmp/export",
+        "restore.argv": "",
+        "restore.paths": "",
+        "restore.user": "",
+      })
+    ).not.toHaveProperty("restore");
   });
 
   it("serializes string-list and boolean recipe fields", () => {
@@ -442,5 +519,73 @@ describe("BackupJobDrawer", () => {
       if (originalTz === undefined) delete process.env.TZ;
       else process.env.TZ = originalTz;
     }
+  });
+});
+
+describe("BackupJobDrawer destinations", () => {
+  it("selects multiple destinations and defaults to local when none selected", async () => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    const destinations = [
+      {
+        id: "dest-local",
+        kind: "local" as const,
+        name: "local",
+        config: {},
+        hasSecret: false,
+        hasSessionToken: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-a",
+        kind: "s3" as const,
+        name: "offsite-a",
+        config: {},
+        hasSecret: true,
+        hasSessionToken: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-b",
+        kind: "s3" as const,
+        name: "offsite-b",
+        config: {},
+        hasSecret: true,
+        hasSessionToken: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    render(
+      <QueryClientProvider client={client}>
+        <BackupJobDrawer
+          job={baseJob}
+          recipes={recipes}
+          destinations={destinations}
+          stacks={[]}
+          onClose={() => {}}
+          onSaved={() => {}}
+        />
+      </QueryClientProvider>
+    );
+    expect(screen.getByText(/No destination selected/)).toBeTruthy();
+    const a = screen.getByRole("checkbox", { name: "offsite-a" });
+    const b = screen.getByRole("checkbox", { name: "offsite-b" });
+    fireEvent.click(a);
+    fireEvent.click(b);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(requests.some((request) => request.method === "PUT")).toBe(
+        true
+      )
+    );
+    const put = requests.find((request) => request.method === "PUT");
+    expect(put?.body?.destinationIds).toEqual(["dest-a", "dest-b"]);
   });
 });

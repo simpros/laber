@@ -11,6 +11,8 @@ export type {
   BackupDestinationWire,
   BackupJobLastRunWire,
   BackupJobWire,
+  BackupJobDestinationWire,
+  BackupRestoreWire,
   BackupRecipeWire,
   BackupRunWire,
   ContainerInfo,

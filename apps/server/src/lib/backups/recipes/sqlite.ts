@@ -1,6 +1,7 @@
 import { chmodSync, rmSync, statSync } from "fs";
 import { join } from "path";
 import * as v from "valibot";
+import { ValidationError } from "../../errors";
 import { db, repositories, stacks, coreConfig } from "@laber/db";
 import type { BackupRecipe } from "../types";
 import { parseRecipeConfig } from "./schema";
@@ -9,6 +10,12 @@ const configSchema = v.object({});
 
 const toIso = (value: Date | null) => value?.toISOString() ?? null;
 
+function sqliteRestoreRefusal(): ValidationError {
+  return new ValidationError(
+    "Restoring the sqlite archive through the API is refused: it contains laber's live database (including auth and secret tables). Restore it manually while laber is stopped: extract the archive, replace ${DATA_DIR}/laber.db with db/laber.db, remove laber.db-wal and laber.db-shm, then start laber. See docs/backups.md."
+  );
+}
+
 export const sqliteRecipe: BackupRecipe = {
   kind: "sqlite",
   label: "Laber database",
@@ -16,6 +23,12 @@ export const sqliteRecipe: BackupRecipe = {
     "Creates a full SQLite snapshot via VACUUM INTO plus a config.json summary. The archive contains laber credentials (owner password hash, SSH keys, core secrets, stack env vars and stack secrets); store it securely.",
   fields: [],
   parseConfig: (input) => parseRecipeConfig(configSchema, input, "sqlite"),
+  validateRestore() {
+    throw sqliteRestoreRefusal();
+  },
+  async restore() {
+    throw sqliteRestoreRefusal();
+  },
   async backup(ctx) {
     ctx.log("Snapshotting laber database...\n");
     const snapshotPath = join(ctx.workDir, "laber-snapshot.db");

@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import { join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
@@ -129,5 +130,66 @@ export const containerFilesRecipe: BackupRecipe = {
       }
       return { files };
     });
+  },
+  async restore(ctx) {
+    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const stopList =
+      config.stop.length > 0 ? config.stop : [config.container];
+    if (config.stop.length > 0) {
+      ctx.log(
+        `Stopping configured containers while restoring: ${stopList.join(", ")}\n`
+      );
+    } else {
+      ctx.log(
+        `No stop containers configured; stopping target container ${config.container} while restoring.\n`
+      );
+    }
+    const stopped: string[] = [];
+    let failure: unknown;
+    try {
+      for (const container of stopList) {
+        ctx.log(`Stopping container ${container}...\n`);
+        const wasStopped = await ctx.docker.stop(container);
+        if (wasStopped !== false) stopped.push(container);
+      }
+      for (const containerPath of config.paths) {
+        if (ctx.signal.aborted) throw new Error("Restore aborted");
+        const entry = containerArchiveEntryName(containerPath);
+        const tarPath = join(ctx.workDir, entry);
+        if (!existsSync(tarPath)) {
+          throw new ActionFailedError(
+            `Backup archive is missing ${entry} for ${containerPath}`
+          );
+        }
+        ctx.log(
+          `Restoring ${containerPath} into ${config.container}...\n`
+        );
+        await ctx.docker.putArchive(
+          config.container,
+          containerPath,
+          tarPath
+        );
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      for (const container of stopped.reverse()) {
+        ctx.log(`Starting container ${container}...\n`);
+        try {
+          await ctx.docker.start(container);
+        } catch (error) {
+          if (failure === undefined) {
+            failure = new ActionFailedError(
+              `Failed to restart container ${container}: ${errorMessage(error)}`
+            );
+          } else {
+            ctx.log(
+              `Warning: failed to restart ${container}: ${errorMessage(error)}\n`
+            );
+          }
+        }
+      }
+    }
+    if (failure !== undefined) throw failure;
   },
 };

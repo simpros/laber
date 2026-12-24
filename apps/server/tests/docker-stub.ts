@@ -72,6 +72,22 @@ const defaults = {
   ): Promise<Uint8Array | void> => {
     throw new Error("Docker is not available in tests");
   },
+  putContainerArchive: async (
+    _options: {
+      container: string;
+      containerPath: string;
+      tarPath: string;
+    },
+    _signal?: AbortSignal
+  ): Promise<void> => {},
+  restoreVolumeArchive: async (
+    _options: {
+      volume: string;
+      helperImage: string;
+      tarPath: string;
+    },
+    _signal?: AbortSignal
+  ): Promise<void> => {},
   removeContainer: async (_containerId: string): Promise<void> => {},
   downProject: async (_options: {
     projectName: string;

@@ -3,7 +3,9 @@ import { ActionFailedError } from "../errors";
 import { buildComposeEnv } from "../compose-env";
 import {
   buildDockerExecArgv,
+  buildDockerPutArchiveArgv,
   buildVolumeArchiveArgv,
+  buildVolumeRestoreArgv,
   type DockerExecOptions,
 } from "./docker-argv";
 
@@ -121,4 +123,89 @@ export async function captureVolumeArchive(
     );
   }
   chmodSync(options.destPath, 0o600);
+}
+
+export async function putContainerArchive(
+  options: { container: string; containerPath: string; tarPath: string },
+  signal?: AbortSignal
+): Promise<void> {
+  const parent =
+    options.containerPath.slice(
+      0,
+      options.containerPath.lastIndexOf("/")
+    ) || "/";
+  const proc = Bun.spawn(
+    [
+      "docker",
+      ...buildDockerPutArchiveArgv({
+        container: options.container,
+        destinationPath: parent,
+      }),
+    ],
+    {
+      env: buildComposeEnv(),
+      stdin: Bun.file(options.tarPath),
+      stdout: "pipe",
+      stderr: "pipe",
+    }
+  );
+  const onAbort = () => proc.kill();
+  if (signal) {
+    if (signal.aborted) proc.kill();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (exitCode !== 0) {
+      throw new ActionFailedError(
+        `Could not restore files into ${options.container}: ${(stderr || stdout).trim() || `exit ${exitCode}`}`
+      );
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+export async function restoreVolumeArchive(
+  options: { volume: string; helperImage: string; tarPath: string },
+  signal?: AbortSignal
+): Promise<void> {
+  const proc = Bun.spawn(
+    [
+      "docker",
+      ...buildVolumeRestoreArgv({
+        volume: options.volume,
+        helperImage: options.helperImage,
+      }),
+    ],
+    {
+      env: buildComposeEnv(),
+      stdin: Bun.file(options.tarPath),
+      stdout: "pipe",
+      stderr: "pipe",
+    }
+  );
+  const onAbort = () => proc.kill();
+  if (signal) {
+    if (signal.aborted) proc.kill();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (exitCode !== 0) {
+      throw new ActionFailedError(
+        `Could not restore volume ${options.volume}: ${(stderr || stdout).trim() || `exit ${exitCode}`}`
+      );
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
 }

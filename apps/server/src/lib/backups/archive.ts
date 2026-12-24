@@ -1,14 +1,20 @@
 import {
   chmodSync,
+  copyFileSync,
   createReadStream,
   createWriteStream,
+  mkdirSync,
+  readFileSync,
   statSync,
+  writeFileSync,
 } from "fs";
 import { open } from "fs/promises";
+import { dirname, resolve } from "path";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
 import { createGzip, gunzipSync } from "zlib";
 import { ValidationError } from "../errors";
+import { isWithin } from "../path-confinement";
 
 export type BackupFile =
   | { name: string; bytes: Uint8Array; path?: undefined }
@@ -449,4 +455,104 @@ export async function filesFromVolumeArchive(options: {
       bytes: options.tarBytes,
     },
   ];
+}
+
+export async function sha256File(path: string): Promise<{
+  bytes: number;
+  sha256: string;
+}> {
+  const hasher = new Bun.CryptoHasher("sha256");
+  let bytes = 0;
+  for await (const chunk of createReadStream(path)) {
+    const data =
+      chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    hasher.update(data);
+    bytes += data.length;
+  }
+  return { bytes, sha256: hasher.digest("hex") };
+}
+
+export async function extractBackupArchive(
+  archivePath: string,
+  destDir: string
+): Promise<void> {
+  const root = resolve(destDir);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  chmodSync(root, 0o700);
+  const bytes = new Uint8Array(await Bun.file(archivePath).arrayBuffer());
+  let archive: Bun.Archive;
+  try {
+    archive = new Bun.Archive(bytes);
+  } catch (error) {
+    throw new ValidationError(
+      `Backup archive is not a readable tar.gz archive: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  const files = await archive.files();
+  for (const [rawName, file] of files) {
+    if (rawName.endsWith("/")) continue;
+    const name = assertSafeRelativePath(rawName, "Archive entry");
+    const target = resolve(root, name);
+    if (!isWithin(root, target) || target === root) {
+      throw new ValidationError(
+        `Archive entry escapes the extracted backup directory: ${rawName}`
+      );
+    }
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    const content = new Uint8Array(await file.arrayBuffer());
+    writeFileSync(target, content, { mode: 0o600 });
+    chmodSync(target, 0o600);
+  }
+}
+
+export async function rewriteTarRootName(options: {
+  sourcePath: string;
+  destPath: string;
+  fromRoot: string;
+  toRoot: string;
+}): Promise<void> {
+  if (options.fromRoot === options.toRoot) {
+    copyFileSync(options.sourcePath, options.destPath);
+    chmodSync(options.destPath, 0o600);
+    return;
+  }
+  const bytes = new Uint8Array(readFileSync(options.sourcePath));
+  let offset = 0;
+  const fromPrefix = `${options.fromRoot}`;
+  const encoder = new TextEncoder();
+  while (offset + TAR_BLOCK_SIZE <= bytes.length) {
+    const header = bytes.subarray(offset, offset + TAR_BLOCK_SIZE);
+    if (isZeroBlock(header)) break;
+    const name = parseTarString(header, 0, 100);
+    const type = String.fromCharCode(header[156] || 48);
+    if (
+      (type === "0" || type === "5") &&
+      (name === fromPrefix || name.startsWith(`${fromPrefix}/`))
+    ) {
+      const newName = `${options.toRoot}${name.slice(fromPrefix.length)}`;
+      const encoded = encoder.encode(newName);
+      if (encoded.length > 100) {
+        throw new ValidationError(
+          `Restored path is too long for the archive entry: ${newName}`
+        );
+      }
+      header.fill(0, 0, 100);
+      header.set(encoded, 0);
+      header.fill(32, 148, 156);
+      let checksum = 0;
+      for (let i = 0; i < TAR_BLOCK_SIZE; i++) checksum += header[i]!;
+      const checksumText = checksum.toString(8).padStart(6, "0");
+      for (let i = 0; i < 6; i++) {
+        header[148 + i] = checksumText.charCodeAt(i);
+      }
+      header[154] = 0;
+      header[155] = 32;
+    }
+    const size = parseTarNumber(header, 124, 12);
+    const dataBlocks =
+      type === "0" || type === "7" ? roundUpTarSize(size) : 0;
+    offset += TAR_BLOCK_SIZE + dataBlocks;
+  }
+  writeFileSync(options.destPath, bytes, { mode: 0o600 });
+  chmodSync(options.destPath, 0o600);
 }

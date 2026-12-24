@@ -11,6 +11,7 @@ import { getBackupsRoot } from "../config";
 import { ValidationError } from "../errors";
 import { isWithin } from "../path-confinement";
 import type { BackupJobRow } from "./types";
+import { deleteFromDestination } from "./destinations";
 
 type ArtifactRow = typeof backupArtifacts.$inferSelect;
 type DestinationRow = typeof backupDestinations.$inferSelect;
@@ -43,6 +44,8 @@ function removeLocalArtifact(artifact: ArtifactRow): void {
 
 const blobRemovers: Partial<Record<string, ArtifactBlobRemover>> = {
   local: (_destination, artifact) => removeLocalArtifact(artifact),
+  s3: (destination, artifact) =>
+    deleteFromDestination(destination, artifact.key),
 };
 
 export async function deleteArtifactBlob(

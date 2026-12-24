@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import { join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
@@ -125,5 +126,63 @@ export const volumeArchiveRecipe: BackupRecipe = {
     }
     if (failure !== undefined) throw failure;
     return { files };
+  },
+  async restore(ctx) {
+    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    if (!(await ctx.docker.volumeExists(config.volume))) {
+      throw new ActionFailedError(
+        `Docker volume ${config.volume} does not exist`
+      );
+    }
+    const entry = volumeArchiveEntryName(config.volume);
+    const tarPath = join(ctx.workDir, entry);
+    if (!existsSync(tarPath)) {
+      throw new ActionFailedError(
+        `Backup archive is missing ${entry} for volume ${config.volume}`
+      );
+    }
+    const stopped: string[] = [];
+    let failure: unknown;
+    try {
+      for (const container of config.stop) {
+        ctx.log(`Stopping container ${container}...\n`);
+        const wasStopped = await ctx.docker.stop(container);
+        if (wasStopped !== false) stopped.push(container);
+      }
+      ctx.log(
+        `Restoring volume ${config.volume} using ${config.helperImage}...\n`
+      );
+      try {
+        await ctx.docker.restoreVolume(
+          config.volume,
+          config.helperImage,
+          tarPath
+        );
+      } catch (error) {
+        throw new ActionFailedError(
+          `Could not restore volume ${config.volume}: ${errorMessage(error)}`
+        );
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      for (const container of stopped.reverse()) {
+        ctx.log(`Starting container ${container}...\n`);
+        try {
+          await ctx.docker.start(container);
+        } catch (error) {
+          if (failure === undefined) {
+            failure = new ActionFailedError(
+              `Failed to restart container ${container}: ${errorMessage(error)}`
+            );
+          } else {
+            ctx.log(
+              `Warning: failed to restart ${container}: ${errorMessage(error)}\n`
+            );
+          }
+        }
+      }
+    }
+    if (failure !== undefined) throw failure;
   },
 };
