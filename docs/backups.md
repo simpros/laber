@@ -59,7 +59,10 @@ disabled, cleared, or deleted. Schedules are standard five-field cron
 expressions (`minute hour day month weekday`, plus `@hourly`, `@daily`,
 `@weekly`, `@monthly`, `@yearly` aliases) and are evaluated in the server
 process timezone (the container TZ, UTC by default). Invalid expressions are
-rejected with a validation error at create/update time.
+rejected with a validation error at create/update time. The drawer validates
+schedules and previews the next fire time through the server
+(`GET /api/backups/schedule/preview`) using `Bun.cron.parse` in that same
+server timezone, and labels the readout with the timezone name.
 
 A scheduled fire uses the same run lifecycle as a manual run with trigger
 `schedule`. If the job already has an active run, the fire is skipped and
@@ -85,5 +88,9 @@ sequentially before `deployStackByName` replaces anything, using trigger
 in run history and activity. If a pre-deploy run fails, the deploy is blocked
 with an error naming the job and run id and the failure is recorded in the
 deployment log; setting `backup_continue_on_failure` logs a warning and lets
-the deploy proceed instead. Stacks without matching enabled jobs deploy as
-before. S3 destinations and restore flows remain deferred.
+the deploy proceed instead. If a recipe needs a container that does not exist
+yet (a stack's first deploy or a recovery deploy), the backup fails and blocks
+the deploy unless `backup_continue_on_failure` is enabled. If a manual or
+scheduled run of the same job is already active, the deploy waits for it to
+finish and then runs the pre-deploy snapshot. Stacks without matching enabled
+jobs deploy as before. S3 destinations and restore flows remain deferred.

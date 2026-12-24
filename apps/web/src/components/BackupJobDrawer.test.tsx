@@ -108,6 +108,31 @@ beforeEach(() => {
     init?: RequestInit
   ) => {
     const request = new Request(input, init);
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/api/backups/schedule/preview") {
+      const expression = url.searchParams.get("expression") ?? "";
+      requests.push({
+        url: request.url,
+        method: request.method,
+        body: null,
+      });
+      if (expression === "not a cron") {
+        return Response.json({
+          expression,
+          valid: false,
+          nextRun: null,
+          error: "Invalid cron expression",
+          timezone: "UTC",
+        });
+      }
+      return Response.json({
+        expression,
+        valid: true,
+        nextRun: "2026-12-25T03:00:00.000Z",
+        error: null,
+        timezone: "UTC",
+      });
+    }
     const text = await request.clone().text();
     requests.push({
       url: request.url,
@@ -301,9 +326,14 @@ describe("BackupJobDrawer", () => {
       "backup-job-schedule"
     ) as HTMLInputElement;
     fireEvent.change(schedule, { target: { value: "0 3 * * *" } });
-    expect(screen.getByText(/Next run:/)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText(/Next run:/)).toBeTruthy()
+    );
+    expect(screen.getByText(/Dec 25, 2026, 3:00 AM \(UTC\)/)).toBeTruthy();
     fireEvent.change(schedule, { target: { value: "not a cron" } });
-    expect(screen.getByText(/Invalid schedule:/)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText(/Invalid schedule:/)).toBeTruthy()
+    );
     expect(
       (
         screen.getByRole("button", {
@@ -312,6 +342,15 @@ describe("BackupJobDrawer", () => {
       ).disabled
     ).toBe(true);
     fireEvent.change(schedule, { target: { value: "0 3 * * *" } });
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save changes",
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false)
+    );
 
     const beforeDeploy = document.getElementById(
       "backup-job-before-deploy"
@@ -324,10 +363,13 @@ describe("BackupJobDrawer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(saved).toHaveLength(1));
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.method).toBe("PUT");
-    expect(requests[0]?.url).toContain("/api/backups/jobs/job-1");
-    expect(requests[0]?.body).toMatchObject({
+    const saveRequests = requests.filter((request) =>
+      request.url.includes("/api/backups/jobs/job-1")
+    );
+    expect(saveRequests).toHaveLength(1);
+    expect(saveRequests[0]?.method).toBe("PUT");
+    expect(saveRequests[0]?.url).toContain("/api/backups/jobs/job-1");
+    expect(saveRequests[0]?.body).toMatchObject({
       name: "nightly-documents",
       stackId: "stack-1",
       recipe: "exec-export",
@@ -347,5 +389,58 @@ describe("BackupJobDrawer", () => {
       backupBeforeDeploy: true,
       backupContinueOnFailure: true,
     });
+  });
+
+  it("shows next run in the server timezone and accepts named cron fields", async () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "Europe/Vienna";
+    try {
+      const client = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: Infinity },
+          mutations: { retry: false },
+        },
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <BackupJobDrawer
+            job={{
+              ...baseJob,
+              schedule: "0 3 * * MON-FRI",
+              stackId: null,
+            }}
+            recipes={recipes}
+            destinations={[]}
+            stacks={[]}
+            onClose={() => {}}
+            onSaved={() => {}}
+          />
+        </QueryClientProvider>
+      );
+
+      expect(new Date("2026-12-25T03:00:00.000Z").getHours()).toBe(4);
+      await waitFor(() =>
+        expect(
+          screen.getByText(/Dec 25, 2026, 3:00 AM \(UTC\)/)
+        ).toBeTruthy()
+      );
+      expect(screen.queryByText(/4:00 AM/)).toBeNull();
+      const previewRequest = requests.find((request) =>
+        request.url.includes("/api/backups/schedule/preview")
+      );
+      expect(previewRequest?.url).toContain(
+        encodeURIComponent("0 3 * * MON-FRI")
+      );
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save changes",
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false);
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
   });
 });

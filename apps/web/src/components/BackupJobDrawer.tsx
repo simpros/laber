@@ -9,11 +9,12 @@ import { Button, Icon } from "@laber/ui";
 import MutationNotice from "@/components/MutationNotice";
 import StableLabel from "@/components/StableLabel";
 import {
+  useBackupSchedulePreview,
   useSaveBackupJob,
   type BackupJobPayload,
 } from "@/lib/queries/backups";
 import { useStackDetail } from "@/lib/queries/stacks";
-import { cronScheduleError, nextCronRun } from "@/lib/cron";
+import { formatCronNextRun } from "@/lib/cron";
 
 type StackOption = { id: string; name: string };
 
@@ -281,12 +282,29 @@ export default function BackupJobDrawer({
   const saveMutation = useSaveBackupJob(job?.id ?? null);
   const recipe = recipes.find((item) => item.kind === recipeKind);
   const scheduleTrimmed = schedule.trim();
-  const scheduleError =
-    scheduleTrimmed === "" ? null : cronScheduleError(scheduleTrimmed);
-  const nextRun =
-    scheduleTrimmed !== "" && scheduleError === null
-      ? nextCronRun(scheduleTrimmed)
+  const schedulePreviewQuery = useBackupSchedulePreview(scheduleTrimmed);
+  const schedulePreview =
+    scheduleTrimmed !== "" &&
+    schedulePreviewQuery.data?.expression === scheduleTrimmed
+      ? schedulePreviewQuery.data
       : null;
+  const scheduleChecking =
+    scheduleTrimmed !== "" &&
+    schedulePreview === null &&
+    !schedulePreviewQuery.isError;
+  const scheduleError =
+    scheduleTrimmed === ""
+      ? null
+      : schedulePreview
+        ? schedulePreview.valid
+          ? null
+          : (schedulePreview.error ?? "Invalid schedule")
+        : schedulePreviewQuery.isError
+          ? schedulePreviewQuery.error instanceof Error
+            ? schedulePreviewQuery.error.message
+            : "Could not check schedule"
+          : null;
+  const nextRun = schedulePreview?.valid ? schedulePreview.nextRun : null;
 
   useEffect(() => {
     const previous =
@@ -330,7 +348,12 @@ export default function BackupJobDrawer({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!recipe || scheduleError !== null || saveMutation.isPending) {
+    if (
+      !recipe ||
+      scheduleError !== null ||
+      scheduleChecking ||
+      saveMutation.isPending
+    ) {
       return;
     }
     const payload: BackupJobPayload = {
@@ -643,9 +666,11 @@ export default function BackupJobDrawer({
                     ? "Leave empty to run only manually or before deploys."
                     : scheduleError
                       ? `Invalid schedule: ${scheduleError}`
-                      : nextRun
-                        ? `Next run: ${nextRun.toLocaleString()}`
-                        : "Valid schedule."}
+                      : scheduleChecking
+                        ? "Checking schedule..."
+                        : nextRun
+                          ? `Next run: ${formatCronNextRun(nextRun, schedulePreview!.timezone)}`
+                          : "Valid schedule."}
                 </p>
               </div>
             </div>
@@ -670,7 +695,10 @@ export default function BackupJobDrawer({
               </label>
               <p className="text-text-muted text-[11px]">
                 Runs this job for the stack before compose replaces
-                anything.
+                anything. If a recipe targets a container that does not
+                exist yet (first deploy or recovery), the backup fails and
+                blocks the deploy unless &quot;Continue deploy if backup
+                fails&quot; is enabled.
               </p>
               <label
                 htmlFor="backup-job-continue-on-failure"
@@ -761,7 +789,10 @@ export default function BackupJobDrawer({
               type="submit"
               variant="primary"
               disabled={
-                !recipe || saveMutation.isPending || scheduleError !== null
+                !recipe ||
+                saveMutation.isPending ||
+                scheduleError !== null ||
+                scheduleChecking
               }
             >
               <StableLabel

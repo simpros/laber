@@ -42,6 +42,20 @@ export function useBackupRecipes() {
   });
 }
 
+export function useBackupSchedulePreview(expression: string) {
+  return useQuery({
+    queryKey: queryKeys.backupsSchedulePreview(expression),
+    queryFn: async () =>
+      unwrap(
+        await api.api.backups.schedule.preview.get({
+          query: { expression },
+        })
+      ),
+    enabled: expression !== "",
+    retry: false,
+  });
+}
+
 export type BackupJobPayload = {
   name: string;
   stackId: string | null;

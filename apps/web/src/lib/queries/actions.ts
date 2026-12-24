@@ -16,11 +16,13 @@ export const queryKeys = {
   backupsRuns: ["backups", "runs"] as const,
   backupsDestinations: ["backups", "destinations"] as const,
   backupsRecipes: ["backups", "recipes"] as const,
+  backupsSchedulePreview: (expression: string) =>
+    ["backups", "schedule-preview", expression] as const,
 };
 
 export function toErrorMessage(
   e: unknown,
-  fallback = "Unknown error",
+  fallback = "Unknown error"
 ): string {
   return e instanceof Error ? e.message : fallback;
 }

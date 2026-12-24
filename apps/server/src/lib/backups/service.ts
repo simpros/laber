@@ -902,6 +902,8 @@ async function executeBackupRun(
         .where(eq(backupRuns.id, run.id))
         .run();
     });
+    // The run and archive are committed now; a later error must not delete it.
+    finalPath = null;
     if (job.keepCount !== null || job.keepDays !== null) {
       try {
         const { pruned } = await pruneRetainedArtifacts({
@@ -919,10 +921,17 @@ async function executeBackupRun(
       }
     }
     append("Backup completed successfully.\n");
-    db.update(backupRuns)
-      .set({ log: getLog() })
-      .where(eq(backupRuns.id, run.id))
-      .run();
+    try {
+      db.update(backupRuns)
+        .set({ log: getLog() })
+        .where(eq(backupRuns.id, run.id))
+        .run();
+    } catch (error) {
+      logger.error(
+        "Failed to persist final backup run log for run {runId}: {error}",
+        { runId: run.id, error: errorMessage(error) }
+      );
+    }
   } catch (error) {
     if (scratchPath) rmSync(scratchPath, { force: true });
     if (finalPath) rmSync(finalPath, { force: true });
@@ -1060,7 +1069,23 @@ export async function runBackupJobToCompletion(
   jobId: string,
   trigger: BackupRunTrigger = "manual"
 ): Promise<BackupRunWire> {
-  const started = await beginBackupRun(jobId, trigger);
+  let started: { run: BackupRunWire };
+  for (;;) {
+    if (activeRuns.has(jobId)) {
+      await waitForActiveBackupRun(jobId);
+      continue;
+    }
+    try {
+      started = await beginBackupRun(jobId, trigger);
+      break;
+    } catch (error) {
+      if (error instanceof ConflictError && activeRuns.has(jobId)) {
+        await waitForActiveBackupRun(jobId);
+        continue;
+      }
+      throw error;
+    }
+  }
   await waitForActiveBackupRun(jobId);
   return getBackupRun(started.run.id);
 }

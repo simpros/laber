@@ -50,24 +50,73 @@ export function getScheduledBackupJobIds(): string[] {
   return Array.from(handles.keys());
 }
 
-export function validateCronSchedule(expression: string): string {
+export type CronSchedulePreview = {
+  expression: string;
+  valid: boolean;
+  nextRun: string | null;
+  error: string | null;
+  timezone: string;
+};
+
+export function getServerTimezone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+export function previewCronSchedule(
+  expression: string,
+  from: Date = getBackupSchedulerNow()
+): CronSchedulePreview {
   const trimmed = expression.trim();
+  const timezone = getServerTimezone();
   if (trimmed === "") {
-    throw new ValidationError(
-      `Invalid cron schedule ${JSON.stringify(expression)}: expression is empty`
-    );
+    return {
+      expression: trimmed,
+      valid: false,
+      nextRun: null,
+      error: "expression is empty",
+      timezone,
+    };
   }
-  let handle: CronHandle | null = null;
   try {
-    handle = createNativeCron(trimmed, () => {});
-  } catch (error) {
-    throw new ValidationError(
-      `Invalid cron schedule ${JSON.stringify(expression)}: ${errorMessage(error)}`
+    const next = Bun.cron.parse(
+      trimmed as Parameters<typeof Bun.cron.parse>[0],
+      from
     );
-  } finally {
-    handle?.stop();
+    if (next === null) {
+      return {
+        expression: trimmed,
+        valid: false,
+        nextRun: null,
+        error: "expression has no future occurrences",
+        timezone,
+      };
+    }
+    return {
+      expression: trimmed,
+      valid: true,
+      nextRun: next.toISOString(),
+      error: null,
+      timezone,
+    };
+  } catch (error) {
+    return {
+      expression: trimmed,
+      valid: false,
+      nextRun: null,
+      error: errorMessage(error),
+      timezone,
+    };
   }
-  return trimmed;
+}
+
+export function validateCronSchedule(expression: string): string {
+  const preview = previewCronSchedule(expression);
+  if (!preview.valid) {
+    throw new ValidationError(
+      `Invalid cron schedule ${JSON.stringify(expression)}: ${preview.error ?? "invalid expression"}`
+    );
+  }
+  return preview.expression;
 }
 
 export async function syncJobSchedule(jobId: string): Promise<void> {
