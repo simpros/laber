@@ -46,6 +46,8 @@ test.describe("Hosts", () => {
       });
       expect(added.status()).toBe(201);
 
+      // Activity started by parallel specs opens a panel over this page.
+      await page.route("**/api/activity/stream", (route) => route.abort());
       await page.goto("/hosts");
       await page.getByRole("button", { name: "Add host" }).click();
       const drawer = page.locator("#host-drawer");
