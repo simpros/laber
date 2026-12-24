@@ -152,7 +152,10 @@ async function getUpdate() {
   const res = await app.handle(
     req("/api/system/update", { headers: { cookie } })
   );
-  return (await res.json()) as { update: UpdateState | null };
+  return (await res.json()) as {
+    update: UpdateState | null;
+    logPath: string;
+  };
 }
 
 const seedState = (overrides: Partial<UpdateState> = {}) => {
@@ -339,6 +342,42 @@ describe("POST /api/system/update", () => {
     expect(existsSync(script)).toBe(true);
   });
 
+  it.each<[string, string, string?]>([
+    ["a list entry", "    environment:\n      - BETTER_AUTH_SECRET\n"],
+    ["a null map entry", "    environment:\n      BETTER_AUTH_SECRET:\n"],
+    [
+      "a merged map entry",
+      "    environment:\n      <<: *shared\n",
+      "x-shared: &shared\n  BETTER_AUTH_SECRET:\n",
+    ],
+    [
+      "a secret source",
+      "secrets:\n  auth:\n    environment: BETTER_AUTH_SECRET\n",
+    ],
+    [
+      "a config source",
+      "configs:\n  auth:\n    environment: BETTER_AUTH_SECRET\n",
+    ],
+  ])(
+    "hands over a variable named by %s",
+    async (_name, after, before = "") => {
+      compose = `${before}services:\n  laber:\n    image: ghcr.io/simpros/laber:0.9.0\n${after}`;
+      let env = "";
+      const run = dockerStub.spawnDocker;
+      dockerStub.spawnDocker = async (args) => {
+        if (!isReader(args)) {
+          env = readFileSync(
+            join(SYSTEM_DIR, "update-0.10.0.env"),
+            "utf-8"
+          );
+        }
+        return run(args);
+      };
+      expect((await postUpdate()).status).toBe(202);
+      expect(env).toBe('BETTER_AUTH_SECRET="s3cret=$$x"\n');
+    }
+  );
+
   it("accepts a published version that is not the latest", async () => {
     expect((await postUpdate({ version: "0.9.1" })).body.to).toBe("0.9.1");
   });
@@ -466,6 +505,38 @@ describe("POST /api/system/update", () => {
       },
       "${NETWORK}",
     ],
+    [
+      "a passed-through list entry it cannot derive",
+      () => {
+        compose =
+          "services:\n  laber:\n    image: ghcr.io/simpros/laber:0.9.0\n    environment:\n      - TZ=UTC\n      - SMTP_PASSWORD\n";
+      },
+      "${SMTP_PASSWORD}",
+    ],
+    [
+      "a passed-through map entry it cannot derive",
+      () => {
+        compose = COMPOSE.replace(
+          "      PRICE:",
+          "      SMTP_PASSWORD:\n      PRICE:"
+        );
+      },
+      "${SMTP_PASSWORD}",
+    ],
+    [
+      "a secret source it cannot derive",
+      () => {
+        compose = `${COMPOSE}secrets:\n  smtp:\n    environment: SMTP_PASSWORD\n`;
+      },
+      "${SMTP_PASSWORD}",
+    ],
+    [
+      "a config source it cannot derive",
+      () => {
+        compose = `${COMPOSE}configs:\n  smtp:\n    environment: SMTP_PASSWORD\n`;
+      },
+      "${SMTP_PASSWORD}",
+    ],
   ])(
     "asks for a host-side update on %s",
     async (_name, arrange, reason) => {
@@ -533,12 +604,15 @@ describe("POST /api/system/update", () => {
 
 describe("GET /api/system/update", () => {
   it("reports no update before the first one", async () => {
-    expect(await getUpdate()).toEqual({ update: null });
+    expect(await getUpdate()).toEqual({
+      update: null,
+      logPath: join(SYSTEM_DIR, "update.log"),
+    });
   });
 
   it("keeps an update in flight while its helper runs", async () => {
     const state = seedState();
-    expect(await getUpdate()).toEqual({ update: state });
+    expect((await getUpdate()).update).toEqual(state);
     expect(calls).toEqual([`inspect ${state.helper}`]);
     expect((await postUpdate()).status).toBe(409);
   });
@@ -548,7 +622,7 @@ describe("GET /api/system/update", () => {
     dockerStub.inspectContainer = async () => {
       throw new Error("socket unavailable");
     };
-    expect(await getUpdate()).toEqual({ update: state });
+    expect((await getUpdate()).update).toEqual(state);
   });
 
   it.each(["pulling", "restarting"] as const)(
@@ -609,7 +683,7 @@ describe("applyUpdate", () => {
     ];
     expect(commands).toEqual([
       [...base, "config", "--quiet"],
-      [...base, "up", "-d", "laber"],
+      [...base, "up", "-d", "--no-deps", "laber"],
     ]);
     expect(readState()).toMatchObject({
       status: "succeeded",

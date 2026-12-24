@@ -31,6 +31,7 @@ import {
 } from "./update-check";
 import {
   rewriteImagePin,
+  updateLogPath,
   updateStatePath,
   writeUpdateState,
   type UpdatePlan,
@@ -44,6 +45,8 @@ const IMAGE = "ghcr.io/simpros/laber";
 const DOCKER_SOCKET = "/var/run/docker.sock";
 const READ_TIMEOUT_MS = 30_000;
 const SYSTEM_DIR = join(DATA_DIR, "system");
+// Self-update requires DATA_DIR to be the same path on the host.
+export const UPDATE_LOG_PATH = updateLogPath(SYSTEM_DIR);
 const HELPER_SOURCE = fileURLToPath(
   new URL("./update-helper.ts", import.meta.url).href
 );
@@ -144,6 +147,32 @@ export function collectInterpolationKeys(node: unknown): string[] {
   return [...keys];
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Compose also reads variables that are only named, without a `$`:
+// `environment` entries without a value, and secrets or configs with an
+// `environment` source.
+function collectPassThroughKeys(
+  environment: unknown,
+  ...sources: unknown[]
+): string[] {
+  const keys: unknown[] = Array.isArray(environment)
+    ? environment.filter((entry) => !String(entry).includes("="))
+    : isRecord(environment)
+      ? Object.keys(environment).filter((key) => environment[key] === null)
+      : [];
+  for (const source of sources) {
+    if (!isRecord(source)) continue;
+    for (const entry of Object.values(source)) {
+      if (isRecord(entry) && entry.environment !== undefined) {
+        keys.push(entry.environment);
+      }
+    }
+  }
+  return keys.map(String);
+}
+
 export function deriveInterpolationEnv(
   keys: readonly string[],
   containerEnv: Readonly<Record<string, string | undefined>>
@@ -226,7 +255,8 @@ async function readHostFile(path: string, image: string): Promise<string> {
 function analyzeCompose(content: string, path: string, service: string) {
   let document: unknown;
   try {
-    document = parse(content);
+    // Compose applies `<<` merges, which can add variables or `extends`.
+    document = parse(content, { merge: true });
   } catch (e) {
     throw hostSideError(`${path} is not valid YAML (${errorMessage(e)})`);
   }
@@ -254,13 +284,16 @@ function analyzeCompose(content: string, path: string, service: string) {
       `service "${service}" in ${path} is not pinned to ${IMAGE}:<version>`
     );
   }
-  return collectInterpolationKeys([
-    definition,
-    networks,
-    volumes,
-    configs,
-    secrets,
-  ]);
+  return [
+    ...collectInterpolationKeys([
+      definition,
+      networks,
+      volumes,
+      configs,
+      secrets,
+    ]),
+    ...collectPassThroughKeys(definition.environment, configs, secrets),
+  ];
 }
 
 async function discoverDeployment(target: string): Promise<Deployment> {

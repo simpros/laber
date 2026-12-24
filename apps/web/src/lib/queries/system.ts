@@ -24,13 +24,21 @@ export function useCheckForUpdates() {
   });
 }
 
-type SystemUpdate = { update: UpdateState | null };
+type SystemUpdate = { update: UpdateState | null; logPath: string };
 
-export function useSystemUpdate() {
+export function useSystemUpdate({
+  pollInFlight,
+}: {
+  pollInFlight: boolean;
+}) {
   return useQuery({
     queryKey: queryKeys.systemUpdate,
     queryFn: async (): Promise<SystemUpdate> =>
       unwrap(await api.api.system.update.get()),
+    refetchInterval: (query) =>
+      pollInFlight && isUpdateInFlight(query.state.data?.update)
+        ? updatePolling.intervalMs
+        : false,
   });
 }
 
@@ -106,9 +114,10 @@ export function useUpdateProgress(
 
       const update = state?.data?.update;
       if (update?.to === to && update.startedAt !== previousStartedAt) {
-        queryClient.setQueryData<SystemUpdate>(queryKeys.systemUpdate, {
-          update,
-        });
+        queryClient.setQueryData<SystemUpdate>(
+          queryKeys.systemUpdate,
+          state?.data ?? undefined
+        );
         if (update.status === "failed") return onFailed();
         // A slow pull is progress; only the restart is on the clock.
         if (update.status === "pulling") {

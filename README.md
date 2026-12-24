@@ -107,13 +107,14 @@ docker compose -f docker-compose.prod.yml up -d
   credentials. If the registry is unreachable, only that check fails.
 - The System page can also install that version: laber pulls the image, then a
   detached `laber-update-<version>-<timestamp>` container rewrites the image
-  pin in laber's compose file and runs `docker compose up -d` for the service.
-  This needs a single compose file that pins `ghcr.io/simpros/laber:<version>`,
-  `DATA_DIR` bind-mounted from the same host path, and no variables other than
-  `ROOT_DOMAIN`, `BETTER_AUTH_SECRET` and `LABER_DATA_DIR`. Other setups,
-  including `docker-compose.prod.yml` with its `latest` tag and named volume,
-  are updated on the host. The pin edit is not committed for you. The log is in
-  `<DATA_DIR>/system/update.log`.
+  pin in laber's compose file and runs `docker compose up -d --no-deps` for the
+  service. This needs a single compose file that pins
+  `ghcr.io/simpros/laber:<version>`, `DATA_DIR` bind-mounted from the same host
+  path, and no variables other than `ROOT_DOMAIN`, `BETTER_AUTH_SECRET` and
+  `LABER_DATA_DIR`, including variables passed through by name without a value.
+  Other setups, including `docker-compose.prod.yml` with its `latest` tag and
+  named volume, are updated on the host. The pin edit is not committed for you.
+  The log is in `<DATA_DIR>/system/update.log`.
 - Set `HOST_DATA_DIR` to the host path holding your Traefik dynamic config
   (`<HOST_DATA_DIR>/core/dynamic` is mounted into the core proxy); the default
   is `/data`, which must exist on the Docker host rather than only inside the

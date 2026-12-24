@@ -49,7 +49,12 @@ beforeEach(() => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (url.pathname === "/api/system/update") {
-      if (request.method === "GET") return Response.json({ update });
+      if (request.method === "GET") {
+        return Response.json({
+          update,
+          logPath: "/opt/laber/data/system/update.log",
+        });
+      }
       posted.push(await request.json());
       return respondUpdate();
     }
@@ -287,9 +292,21 @@ describe("updating laber", () => {
     ).toBeTruthy();
     const commands = screen.getByText(/docker logs/).textContent;
     expect(commands).toBe(
-      "docker logs laber-update-0.10.0-2\ncat $LABER_DATA_DIR/system/update.log"
+      "docker logs laber-update-0.10.0-2\ncat /opt/laber/data/system/update.log"
     );
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("allows a retry when the update fails after the timeout", async () => {
+    updatePolling.timeoutMs = 50;
+    update = state();
+    renderPage();
+    await screen.findByText("laber 0.10.0 has not come up yet");
+    expect((await updateButton()).disabled).toBe(true);
+
+    update = state({ status: "failed", error: "Too late" });
+    await screen.findByText("Last known state: failed (Too late).");
+    expect((await updateButton()).disabled).toBe(false);
   });
 
   it("does not run out of time while the image is pulled", async () => {

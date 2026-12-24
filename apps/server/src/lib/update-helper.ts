@@ -95,6 +95,9 @@ export function rewriteImagePin(
 export const updateStatePath = (systemDir: string) =>
   join(systemDir, "update-state.json");
 
+export const updateLogPath = (systemDir: string) =>
+  join(systemDir, "update.log");
+
 export function writeUpdateState(
   systemDir: string,
   state: UpdateState
@@ -137,7 +140,7 @@ export async function applyUpdate(
   const { composePath, systemDir } = plan;
   const log = (text: string) => {
     process.stdout.write(text);
-    appendFileSync(join(systemDir, "update.log"), text);
+    appendFileSync(updateLogPath(systemDir), text);
   };
   const compose = async (...command: string[]) => {
     log(`$ docker compose ${command.join(" ")}\n`);
@@ -183,7 +186,9 @@ export async function applyUpdate(
         plan.to
       )
     );
-    await compose("up", "-d", plan.service);
+    // Only this service's variables were checked; reconciling a dependency
+    // could recreate it with blank ones.
+    await compose("up", "-d", "--no-deps", plan.service);
     finish({ status: "succeeded" });
     return true;
   } catch (e) {

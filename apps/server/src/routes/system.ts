@@ -1,6 +1,10 @@
 import { Elysia, status } from "elysia";
 import * as v from "valibot";
-import { getUpdateState, startUpdate } from "../lib/self-update";
+import {
+  getUpdateState,
+  startUpdate,
+  UPDATE_LOG_PATH,
+} from "../lib/self-update";
 import { getVersionStatus } from "../lib/update-check";
 
 const versionQuerySchema = v.object({
@@ -20,7 +24,7 @@ export const systemRoutes = new Elysia()
     }
   )
   .get("/api/system/update", async () => {
-    return { update: await getUpdateState() };
+    return { update: await getUpdateState(), logPath: UPDATE_LOG_PATH };
   })
   .post(
     "/api/system/update",

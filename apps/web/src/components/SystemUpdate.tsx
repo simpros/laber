@@ -27,10 +27,12 @@ function HostChecks({
   title,
   detail,
   helper,
+  logPath,
 }: {
   title: string;
   detail: string;
   helper?: string;
+  logPath?: string;
 }) {
   return (
     <div role="alert" className="space-y-2">
@@ -44,7 +46,7 @@ function HostChecks({
         {helper
           ? `docker logs ${helper}`
           : "docker ps --filter name=laber-update-"}
-        {"\ncat $LABER_DATA_DIR/system/update.log"}
+        {logPath && `\ncat ${logPath}`}
       </pre>
     </div>
   );
@@ -55,11 +57,13 @@ export default function SystemUpdate({
 }: {
   version: VersionStatus;
 }) {
-  const update = useSystemUpdate().data?.update;
   const start = useStartUpdate();
   const [confirming, setConfirming] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<UpdateAttempt | null>(null);
   const [timedOut, setTimedOut] = useState<string | null>(null);
+  // After the timeout nothing else notices that the update ended.
+  const { data } = useSystemUpdate({ pollInFlight: timedOut !== null });
+  const update = data?.update;
 
   const inFlight = isUpdateInFlight(update);
   // An update started before this page was opened is followed as well.
@@ -125,6 +129,7 @@ export default function SystemUpdate({
               : "laber did not report the state of the update."
           }
           helper={known?.helper}
+          logPath={data?.logPath}
         />
       );
     }
@@ -141,6 +146,7 @@ export default function SystemUpdate({
           title={`The update to ${failed.to} failed`}
           detail={failed.error ?? "No reason was recorded."}
           helper={failed.helper}
+          logPath={data?.logPath}
         />
       );
     }
