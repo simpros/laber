@@ -44,6 +44,9 @@ export function previewFetcher(mode: string | null) {
       networkName: null,
       pinnedCommit: null,
       presentInMain: true,
+      hostId: null,
+      hostName: "Local",
+      hostIsLocal: true,
       status: statuses[i % statuses.length],
     };
     return {

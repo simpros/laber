@@ -119,3 +119,6 @@ export const TEST_DATABASE_PATH = process.env.DATABASE_PATH;
 
 const { runMigrations } = await import("@laber/db");
 runMigrations();
+
+const { rejectSsh } = await import("./ssh-stub");
+rejectSsh();

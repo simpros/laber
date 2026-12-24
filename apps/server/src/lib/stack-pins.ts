@@ -24,6 +24,7 @@ import {
 } from "./git";
 import { NotFoundError, ValidationError } from "./errors";
 import { withRepoLock } from "./repo-lock";
+import { findStackHost } from "./hosts";
 import { toWireStack, type StackWire } from "./wire";
 
 const logger = getLogger("server", "pins");
@@ -50,14 +51,14 @@ async function findStackAndRepo(
   return { stack, repo };
 }
 
-async function getStackRow(id: string): Promise<StackRow> {
+async function getStackWire(id: string): Promise<StackWire> {
   const [row] = await db
     .select()
     .from(stacks)
     .where(eq(stacks.id, id))
     .limit(1);
   if (!row) throw new NotFoundError("Stack not found");
-  return row;
+  return toWireStack(row, await findStackHost(row.name));
 }
 
 export async function ensurePinnedTreeForStack(
@@ -262,7 +263,7 @@ export async function setStackPin(
         .where(eq(stacks.id, stack.id))
         .run();
       await pruneUnreferencedPinTrees(repo.id, warn);
-      return toWireStack(await getStackRow(stack.id));
+      return getStackWire(stack.id);
     }
 
     const sha = assertCommitSha(commit);
@@ -304,7 +305,7 @@ export async function setStackPin(
       throw e;
     }
     await pruneUnreferencedPinTrees(repo.id, warn);
-    return toWireStack(await getStackRow(stack.id));
+    return getStackWire(stack.id);
   });
 }
 

@@ -1,9 +1,6 @@
 import { Elysia } from "elysia";
 import * as v from "valibot";
-import {
-  listStacks,
-  getStackDetail,
-} from "../lib/stacks";
+import { listStacks, getStackDetail } from "../lib/stacks";
 import { deployStackByName } from "../lib/stack-deploy";
 import { runStackOp } from "../lib/compose-actions";
 import {
@@ -11,6 +8,7 @@ import {
   replaceStackSecrets,
   saveComposeContent,
 } from "../lib/stack-config";
+import { setStackHost } from "../lib/hosts";
 import { listStackCommits, setStackPin } from "../lib/stack-pins";
 
 const saveEnvBodySchema = v.object({
@@ -43,6 +41,10 @@ const pinBodySchema = v.object({
   commit: v.nullable(v.string()),
 });
 
+const hostBodySchema = v.object({
+  hostId: v.nullable(v.string()),
+});
+
 export const stackRoutes = new Elysia()
   .get("/api/stacks", async () => {
     return listStacks();
@@ -70,6 +72,13 @@ export const stackRoutes = new Elysia()
     { body: pinBodySchema },
     async ({ params, body }) => {
       return setStackPin(params.name, body.commit);
+    }
+  )
+  .put(
+    "/api/stacks/:name/host",
+    { body: hostBodySchema },
+    async ({ params, body }) => {
+      return setStackHost(params.name, body.hostId);
     }
   )
   .put(

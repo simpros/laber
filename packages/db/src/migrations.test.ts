@@ -15,13 +15,60 @@ function applyMigration(db: Database, sql: string): void {
   }
 }
 
+function readMigration(folder: string): string {
+  return readFileSync(
+    join(migrationsDir, folder, "migration.sql"),
+    "utf8"
+  );
+}
+
+describe("hosts migration", () => {
+  it("keeps existing stacks local and refuses deleting a referenced host", () => {
+    const folders = readdirSync(migrationsDir).sort();
+    const target = folders.findIndex((folder) =>
+      readMigration(folder).includes("CREATE TABLE `hosts`")
+    );
+    expect(target).toBeGreaterThan(0);
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys = ON");
+    for (const folder of folders.slice(0, target)) {
+      applyMigration(db, readMigration(folder));
+    }
+    db.run(
+      "INSERT INTO repositories (id, name, url, created_at, updated_at) VALUES ('r1','repo','https://example.com/x.git',1,1)"
+    );
+    db.run(
+      "INSERT INTO stacks (id, repository_id, name, relative_path, created_at, updated_at) VALUES ('s1','r1','web','stacks/web',1,1)"
+    );
+    applyMigration(db, readMigration(folders[target]!));
+
+    expect(db.query("SELECT id, host_id FROM stacks").all()).toEqual([
+      { id: "s1", host_id: null },
+    ]);
+    db.run(
+      "INSERT INTO hosts (id, name, ssh_host, ssh_user, created_at, updated_at) VALUES ('h1','box','10.0.0.2','deploy',1,1)"
+    );
+    expect(
+      db.query("SELECT ssh_port, remote_root FROM hosts").all()
+    ).toEqual([{ ssh_port: 22, remote_root: "/opt/laber" }]);
+    db.run("UPDATE stacks SET host_id = 'h1' WHERE id = 's1'");
+    expect(() => db.run("DELETE FROM hosts WHERE id = 'h1'")).toThrow(
+      /FOREIGN KEY/
+    );
+    db.close();
+  });
+});
+
 describe("backup migration", () => {
   it("backfills job destinations, preserves runs and artifacts, and drops destination_id", () => {
     const folders = readdirSync(migrationsDir).sort();
-    expect(folders.length).toBeGreaterThan(1);
+    const target = folders.findIndex((folder) =>
+      readMigration(folder).includes("CREATE TABLE `backup_restores`")
+    );
+    expect(target).toBeGreaterThan(0);
     const db = new Database(":memory:");
     db.run("PRAGMA foreign_keys = ON");
-    for (const folder of folders.slice(0, -1)) {
+    for (const folder of folders.slice(0, target)) {
       applyMigration(
         db,
         readFileSync(join(migrationsDir, folder, "migration.sql"), "utf8")
@@ -48,7 +95,7 @@ describe("backup migration", () => {
     db.run(
       "INSERT INTO backup_artifacts (id, run_id, destination_id, key, bytes, sha256, manifest, created_at) VALUES ('a1','r1','d-local','job1/k.tar.gz',5,'abc','{}',300)"
     );
-    const latest = folders[folders.length - 1]!;
+    const latest = folders[target]!;
     db.run("BEGIN");
     try {
       applyMigration(

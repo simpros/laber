@@ -13,6 +13,13 @@ import {
   requireCoreComposePath,
 } from "./core-identity";
 import { loadCompose } from "./compose-parse";
+import { resolveStackInterpolationEnv } from "./compose-interpolation";
+import {
+  downRemoteStack,
+  runRemoteStackCompose,
+  trackedStackFiles,
+} from "./remote-stack";
+import type { HostRow } from "./ssh-host";
 import { withStackComposeSnapshot } from "./stack-secret-files";
 import { pruneUnreferencedPinTrees } from "./stack-pins";
 import {
@@ -94,7 +101,8 @@ const OPS: Record<LifecycleOp, OpDef> = {
 function runLifecycleOp(
   op: LifecycleOp,
   identity: ActionIdentity,
-  ctx: OpCtx & { label: string }
+  ctx: OpCtx & { label: string },
+  run: OpDef["run"] = OPS[op].run
 ): Promise<{ output: string }> {
   const def = OPS[op];
   return runLoggedAction({
@@ -103,7 +111,7 @@ function runLifecycleOp(
     identity,
     failureMessage: def.failureMessage(ctx.label),
     run: async (onOutput) =>
-      def.run(
+      run(
         { projectName: ctx.projectName, composePath: ctx.composePath },
         onOutput
       ),
@@ -116,13 +124,39 @@ async function runActionWithSecretSnapshot(
   stack: Awaited<ReturnType<typeof getStackAndRepo>>["stack"],
   composePath: string,
   repoDir: string,
+  host: HostRow | null,
   missing: "empty" | "error"
 ): Promise<{ output: string }> {
-  const secretValues = await secretValuesFor(stack.id);
   const loaded =
     missing === "empty"
       ? loadCompose(composePath, { missing: "empty", rootDir: repoDir })
       : loadCompose(composePath, { missing: "error", rootDir: repoDir });
+  if (host) {
+    const envVars = await resolveStackInterpolationEnv(stack);
+    const trackedFiles = await trackedStackFiles(stack);
+    return runLifecycleOp(
+      op,
+      def.stackIdentity(stack.id),
+      { projectName: stack.name, composePath, label: stack.name },
+      (ctx, onOutput) => {
+        const input = {
+          ...ctx,
+          host,
+          repoDir,
+          trackedFiles,
+          stackId: stack.id,
+          raw: loaded.raw,
+          secrets: loaded.secrets,
+          envVars,
+          onOutput,
+        };
+        return op === "stop"
+          ? downRemoteStack(input)
+          : runRemoteStackCompose(input, [op]);
+      }
+    );
+  }
+  const secretValues = await secretValuesFor(stack.id);
   await migrateStackSecretsForStackSafe(
     stack,
     repoDir,
@@ -149,23 +183,27 @@ export async function runStackOp(
   assertStackName(name);
   const def = OPS[op];
   if (!def.holdsRepoLock) {
-    const { stack, composePath, repoDir } = await getStackAndRepo(name);
+    const { stack, host, composePath, repoDir } =
+      await getStackAndRepo(name);
     return runActionWithSecretSnapshot(
       op,
       def,
       stack,
       composePath,
       repoDir,
+      host,
       "error"
     );
   }
-  return withLockedStack(name, async ({ stack, composePath, repoDir }) => {
+  return withLockedStack(name, async (ctx) => {
+    const { stack, host, composePath, repoDir } = ctx;
     const result = await runActionWithSecretSnapshot(
       op,
       def,
       stack,
       composePath,
       repoDir,
+      host,
       "empty"
     );
     if (op === "stop") {

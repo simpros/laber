@@ -449,14 +449,19 @@ export type BackupJobInput = {
   backupContinueOnFailure?: boolean;
 };
 
-async function assertStackExists(stackId: string | null | undefined) {
+async function assertStackBackupable(stackId: string | null | undefined) {
   if (!stackId) return;
   const [stack] = await db
-    .select({ id: stacks.id })
+    .select({ name: stacks.name, hostId: stacks.hostId })
     .from(stacks)
     .where(eq(stacks.id, stackId))
     .limit(1);
   if (!stack) throw new ValidationError("Stack not found");
+  if (stack.hostId !== null) {
+    throw new ValidationError(
+      `Cannot back up stack ${stack.name}: it runs on an external host, and backups only support stacks on the local host`
+    );
+  }
 }
 
 function destinationIdsFromInput(
@@ -613,7 +618,7 @@ export async function createBackupJob(
     input.schedule === undefined || input.schedule === null
       ? null
       : validateCronSchedule(input.schedule);
-  await assertStackExists(input.stackId);
+  await assertStackBackupable(input.stackId);
   const destinationIds = await validateDestinationIds(
     destinationIdsFromInput(input) ?? []
   );
@@ -691,7 +696,9 @@ export async function updateBackupJob(
       : input.schedule === null
         ? null
         : validateCronSchedule(input.schedule);
-  if (input.stackId !== undefined) await assertStackExists(input.stackId);
+  await assertStackBackupable(
+    input.stackId !== undefined ? input.stackId : existing.stackId
+  );
   const nextDestinationIdsRaw = destinationIdsFromInput(input);
   const nextDestinationIds =
     nextDestinationIdsRaw !== undefined

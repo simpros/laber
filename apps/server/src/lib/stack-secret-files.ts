@@ -117,7 +117,7 @@ function isManagedSecretPath(path: string): boolean {
   return isWithin(STACK_SECRETS_ROOT, path);
 }
 
-function safeSegment(value: string, label: string): string {
+export function safeSegment(value: string, label: string): string {
   if (
     value === "" ||
     value === "." ||
@@ -132,7 +132,7 @@ function safeSegment(value: string, label: string): string {
   return value;
 }
 
-function secretFileName(name: string): string {
+export function secretFileName(name: string): string {
   return encodeURIComponent(safeSegment(name, "secret name"));
 }
 
@@ -262,10 +262,11 @@ export function rewriteComposeSecretFiles(
 
 export function managedSecretPathsFor(
   stackId: string,
-  secretNames: readonly string[]
+  secretNames: readonly string[],
+  pathFor: (stackId: string, name: string) => string = getManagedSecretPath
 ): Array<{ name: string; filePath: string }> {
   return secretNames.map((name) => ({
     name,
-    filePath: getManagedSecretPath(stackId, name),
+    filePath: pathFor(stackId, name),
   }));
 }

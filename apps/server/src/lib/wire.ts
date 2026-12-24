@@ -8,6 +8,7 @@ import type {
   backupRestores,
   backupRuns,
   deploymentLogs,
+  hosts,
   repositories,
   stacks,
   stackEnvVars,
@@ -22,6 +23,7 @@ import {
 } from "./backups/destinations";
 
 type RepositoryRow = typeof repositories.$inferSelect;
+type HostRow = typeof hosts.$inferSelect;
 type StackRow = typeof stacks.$inferSelect;
 type StackEnvVarRow = typeof stackEnvVars.$inferSelect;
 type JobRow = typeof backupJobs.$inferSelect;
@@ -52,6 +54,31 @@ export type StackWire = {
   networkName: string | null;
   pinnedCommit: string | null;
   presentInMain: boolean;
+  hostId: string | null;
+  hostName: string;
+  hostIsLocal: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const LOCAL_HOST_NAME = "Local";
+
+export type LocalHostWire = {
+  id: "local";
+  name: string;
+  isLocal: true;
+};
+
+export type HostWire = {
+  id: string;
+  name: string;
+  isLocal: false;
+  sshHost: string;
+  sshPort: number;
+  sshUser: string;
+  remoteRoot: string;
+  hasPrivateKey: boolean;
+  stackCount: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -72,7 +99,27 @@ export const toWireLog = (row: typeof deploymentLogs.$inferSelect) => ({
   createdAt: row.createdAt.toISOString(),
 });
 
-export const toWireStack = (row: StackRow): StackWire => ({
+export const toWireHost = (
+  row: HostRow,
+  stackCount: number
+): HostWire => ({
+  id: row.id,
+  name: row.name,
+  isLocal: false,
+  sshHost: row.sshHost,
+  sshPort: row.sshPort,
+  sshUser: row.sshUser,
+  remoteRoot: row.remoteRoot,
+  hasPrivateKey: Boolean(row.sshPrivateKey),
+  stackCount,
+  createdAt: row.createdAt.toISOString(),
+  updatedAt: row.updatedAt.toISOString(),
+});
+
+export const toWireStack = (
+  row: StackRow,
+  host: Pick<HostRow, "name"> | null
+): StackWire => ({
   id: row.id,
   repositoryId: row.repositoryId,
   name: row.name,
@@ -88,6 +135,9 @@ export const toWireStack = (row: StackRow): StackWire => ({
           getRepoDir(row.repositoryId),
           row.relativePath
         ),
+  hostId: row.hostId,
+  hostName: host?.name ?? LOCAL_HOST_NAME,
+  hostIsLocal: row.hostId === null,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });

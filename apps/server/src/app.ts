@@ -17,6 +17,7 @@ import { stackRoutes } from "./routes/stacks";
 import { coreRoutes } from "./routes/core";
 import { repositoryRoutes } from "./routes/repositories";
 import { activityRoutes } from "./routes/activity";
+import { hostRoutes } from "./routes/hosts";
 import { logRoutes } from "./routes/logs";
 import { backupRoutes } from "./routes/backups";
 
@@ -73,6 +74,7 @@ export function createApp(options: { webRoot?: string } = {}) {
         .use(repositoryRoutes)
         .use(activityRoutes)
         .use(logRoutes)
+        .use(hostRoutes)
         .use(backupRoutes)
     )
     .use(autoHead());

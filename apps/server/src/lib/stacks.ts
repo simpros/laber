@@ -6,9 +6,10 @@ import {
   stackSecrets,
   repositories,
   deploymentLogs,
+  hosts,
 } from "@laber/db";
 import { eq, desc, count } from "drizzle-orm";
-import { listContainersSoft } from "./docker-engine";
+import { listHostContainersSoft } from "./host-containers";
 import { loadCompose } from "./compose-parse";
 import { extractServices, envVarNamesIn } from "./compose-services";
 import { getStackAndRepo } from "./stack-context";
@@ -32,13 +33,16 @@ export async function listStacks() {
         pinnedCommit: stacks.pinnedCommit,
         deployedPinCommit: stacks.deployedPinCommit,
         repositoryId: stacks.repositoryId,
+        hostId: stacks.hostId,
+        hostName: hosts.name,
         createdAt: stacks.createdAt,
         updatedAt: stacks.updatedAt,
         repoName: repositories.name,
         repoUrl: repositories.url,
       })
       .from(stacks)
-      .leftJoin(repositories, eq(stacks.repositoryId, repositories.id)),
+      .leftJoin(repositories, eq(stacks.repositoryId, repositories.id))
+      .leftJoin(hosts, eq(stacks.hostId, hosts.id)),
     db
       .select({ stackId: stackEnvVars.stackId, count: count() })
       .from(stackEnvVars)
@@ -49,7 +53,10 @@ export async function listStacks() {
   );
 
   return allStacks.map((stack) => ({
-    ...toWireStack(stack),
+    ...toWireStack(
+      stack,
+      stack.hostName === null ? null : { name: stack.hostName }
+    ),
     repoName: stack.repoName,
     repoUrl: stack.repoUrl,
     envVarCount: countByStackId.get(stack.id) ?? 0,
@@ -91,7 +98,7 @@ function resolveRouteHost(
 }
 
 export async function getStackDetail(name: string) {
-  const { stack, repo, composePath, repoDir } =
+  const { stack, repo, host, composePath, repoDir } =
     await getStackAndRepo(name);
   const pin = await getPinInfo(stack, repo);
 
@@ -110,7 +117,7 @@ export async function getStackDetail(name: string) {
       .where(eq(deploymentLogs.stackId, stack.id))
       .orderBy(desc(deploymentLogs.createdAt))
       .limit(20),
-    listContainersSoft(stack.name),
+    listHostContainersSoft(host, stack.name),
   ]);
 
   const {
@@ -141,7 +148,7 @@ export async function getStackDetail(name: string) {
   const secretsByName = new Map(secrets.map((s) => [s.name, s]));
 
   return {
-    stack: toWireStack(stack),
+    stack: toWireStack(stack, host),
     pin,
     envVars: envVars.map((ev) =>
       toWireEnvVar(ev, { maskValue: ev.isSecret })

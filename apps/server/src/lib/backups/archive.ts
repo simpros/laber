@@ -102,6 +102,8 @@ export type ArchiveEntryInput = {
   name: string;
   bytes?: Uint8Array;
   path?: string;
+  linkTarget?: string;
+  mode?: number;
 };
 
 const TAR_BLOCK_SIZE = 512;
@@ -140,6 +142,7 @@ function buildTarHeader(options: {
   size: number;
   typeflag: string;
   mode?: number;
+  linkBytes?: Uint8Array;
 }): Uint8Array {
   const header = new Uint8Array(TAR_BLOCK_SIZE);
   const nameLength = Math.min(options.nameBytes.length, 100);
@@ -151,6 +154,9 @@ function buildTarHeader(options: {
   writeOctal(header, 136, 12, Math.floor(Date.now() / 1000));
   header.fill(32, 148, 156);
   header[156] = options.typeflag.charCodeAt(0);
+  if (options.linkBytes) {
+    header.set(options.linkBytes.subarray(0, 100), 157);
+  }
   const magic = textEncoder.encode("ustar");
   header.set(magic, 257);
   header[262] = 0;
@@ -169,45 +175,71 @@ function buildTarHeader(options: {
   return header;
 }
 
-async function* tarChunks(
-  entries: ArchiveEntryInput[],
+// GNU long-name records carry names and link targets over the 100-byte field.
+function* longFieldChunks(
+  bytes: Uint8Array,
+  typeflag: "L" | "K"
+): Generator<Uint8Array> {
+  if (bytes.length <= 100) return;
+  const size = bytes.length + 1;
+  yield buildTarHeader({
+    nameBytes: textEncoder.encode("././@LongLink"),
+    size,
+    typeflag,
+    mode: 0o600,
+  });
+  const padded = new Uint8Array(roundUpTarSize(size));
+  padded.set(bytes, 0);
+  yield padded;
+}
+
+export async function* tarChunks(
+  entries: Iterable<ArchiveEntryInput>,
   signal?: AbortSignal
 ): AsyncGenerator<Uint8Array> {
   const zeroBlock = new Uint8Array(TAR_BLOCK_SIZE);
   for (const entry of entries) {
     if (signal?.aborted) throw new Error("Backup aborted");
+    const nameBytes = textEncoder.encode(entry.name);
+    if (entry.linkTarget !== undefined) {
+      const linkBytes = textEncoder.encode(entry.linkTarget);
+      yield* longFieldChunks(linkBytes, "K");
+      yield* longFieldChunks(nameBytes, "L");
+      yield buildTarHeader({
+        nameBytes,
+        size: 0,
+        typeflag: "2",
+        mode: 0o777,
+        linkBytes,
+      });
+      continue;
+    }
     const size =
       entry.bytes !== undefined
         ? entry.bytes.length
         : statSync(entry.path!).size;
-    const nameBytes = textEncoder.encode(entry.name);
-    if (nameBytes.length > 100) {
-      const longName = new Uint8Array(nameBytes.length + 1);
-      longName.set(nameBytes, 0);
-      yield buildTarHeader({
-        nameBytes: textEncoder.encode("././@LongLink"),
-        size: longName.length,
-        typeflag: "L",
-        mode: 0o600,
-      });
-      yield longName;
-      const longPad = roundUpTarSize(longName.length) - longName.length;
-      if (longPad > 0) yield new Uint8Array(longPad);
-    }
+    yield* longFieldChunks(nameBytes, "L");
     yield buildTarHeader({
       nameBytes,
       size,
       typeflag: "0",
-      mode: 0o600,
+      mode: entry.mode ?? 0o600,
     });
     if (entry.bytes !== undefined) {
       if (entry.bytes.length > 0) yield entry.bytes;
     } else {
+      let written = 0;
       for await (const chunk of createReadStream(entry.path!)) {
         if (signal?.aborted) throw new Error("Backup aborted");
         const data =
           chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        written += data.length;
+        // A size that disagrees with the header corrupts every later entry.
+        if (written > size) break;
         yield data;
+      }
+      if (written !== size) {
+        throw new Error(`File changed while archiving: ${entry.name}`);
       }
     }
     const pad = roundUpTarSize(size) - size;

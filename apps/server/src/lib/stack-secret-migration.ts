@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from "fs";
 import { relative, resolve } from "path";
 import { db, stacks, stackSecrets } from "@laber/db";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   getComposePathInDir,
   getRepoDir,
@@ -33,7 +33,9 @@ export type LoadedStackCompose = {
 type TrackedFiles = ReadonlySet<string> | null;
 type TrackedFilesLoader = () => Promise<TrackedFiles>;
 
-async function listTrackedFiles(repoDir: string): Promise<TrackedFiles> {
+export async function listTrackedFiles(
+  repoDir: string
+): Promise<TrackedFiles> {
   try {
     const proc = Bun.spawn(["git", "-C", repoDir, "ls-files", "-z"], {
       env: buildGitEnv(),
@@ -202,7 +204,7 @@ export async function migrateStackSecretsForRepo(
   const repoStacks = await db
     .select()
     .from(stacks)
-    .where(eq(stacks.repositoryId, repoId));
+    .where(and(eq(stacks.repositoryId, repoId), isNull(stacks.hostId)));
   const secretValuesByStack = await secretValuesForStacks(
     repoStacks.map((stack) => stack.id)
   );
@@ -231,7 +233,10 @@ export async function migrateStackSecretsForRepo(
 export async function migrateAllStackSecrets(
   onWarning?: WarningSink
 ): Promise<void> {
-  const allStacks = await db.select().from(stacks);
+  const allStacks = await db
+    .select()
+    .from(stacks)
+    .where(isNull(stacks.hostId));
   const secretValuesByStack = await secretValuesForStacks(
     allStacks.map((stack) => stack.id)
   );

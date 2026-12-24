@@ -56,6 +56,30 @@ expires after 30 days. It is restored automatically only when a stack returns
 at the same relative path; renaming a stack directory archives the config
 under the old path and does not migrate it to the new path.
 
+## External hosts
+
+A stack runs on the machine laber runs on unless it is assigned to an external
+host (`/api/hosts`, `PUT /api/stacks/:name/host`). laber then deploys and
+controls it over SSH: no agent runs on the host, and repositories stay cloned
+in laber. The host needs:
+
+- SSH key authentication for the configured user (IPv4 address or DNS name).
+- `docker` and `docker compose` usable by that user without `sudo`.
+- A POSIX `sh`, coreutils and `tar` on the user's `PATH`.
+- A remote root (default `/opt/laber`) that the user can write to, e.g.
+  `sudo install -d -o deploy -g deploy /opt/laber`.
+- Any `external: true` network the stack uses: `docker network create <name>`.
+
+Under the remote root, `stacks/<name>` holds the stack's tracked repository
+files and `secrets/<stack id>` its secret files. Deploy, pull, restart and stop
+copy the repository files again; files that laber did not copy, such as data in
+relative bind mounts, are left alone. If a deploy fails after compose starts,
+laber restores the previous secret files and runs `docker compose down`.
+
+Traefik routing and backups do not cover external hosts; reach those stacks
+through their published ports. The host key is stored on first connection in
+`<DATA_DIR>/ssh/known_hosts`; remove its line there after reinstalling a host.
+
 ## Verification
 
 ```sh
