@@ -17,6 +17,7 @@ import StackDetailPage, { type StackTab } from "@/pages/StackDetailPage";
 import CorePage from "@/pages/CorePage";
 import HostsPage from "@/pages/HostsPage";
 import RepositoryPage from "@/pages/RepositoryPage";
+import SystemPage from "@/pages/SystemPage";
 import BackupsPage from "@/pages/BackupsPage";
 import LoginPage from "@/pages/LoginPage";
 import SetupPage from "@/pages/SetupPage";
@@ -210,6 +211,12 @@ const repositoryRoute = createRoute({
   component: RepositoryPage,
 });
 
+const systemRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/system",
+  component: SystemPage,
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   setupRoute,
@@ -221,6 +228,7 @@ const routeTree = rootRoute.addChildren([
     backupsRoute,
     hostsRoute,
     repositoryRoute,
+    systemRoute,
   ]),
 ]);
 

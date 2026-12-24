@@ -20,6 +20,7 @@ import { activityRoutes } from "./routes/activity";
 import { hostRoutes } from "./routes/hosts";
 import { logRoutes } from "./routes/logs";
 import { backupRoutes } from "./routes/backups";
+import { systemRoutes } from "./routes/system";
 
 async function requireOwner({ request }: { request: Request }) {
   if (request.method === "OPTIONS") return;
@@ -76,6 +77,7 @@ export function createApp(options: { webRoot?: string } = {}) {
         .use(logRoutes)
         .use(hostRoutes)
         .use(backupRoutes)
+        .use(systemRoutes)
     )
     .use(autoHead());
 

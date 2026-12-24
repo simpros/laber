@@ -1,0 +1,131 @@
+import { errorMessage, getLogger } from "@laber/logging";
+import * as v from "valibot";
+import { getLaberVersion } from "./version";
+
+const logger = getLogger("server", "update-check");
+
+const TOKEN_URL =
+  "https://ghcr.io/token?service=ghcr.io&scope=repository:simpros/laber:pull";
+// The registry returns 100 tags per page unless asked for more.
+const TAGS_URL = "https://ghcr.io/v2/simpros/laber/tags/list?n=1000";
+const TIMEOUT_MS = 5_000;
+const CACHE_TTL_MS = 10 * 60_000;
+const RELEASE_TAG = /^\d+\.\d+\.\d+$/;
+
+const tokenSchema = v.object({ token: v.string() });
+const tagsSchema = v.object({ tags: v.array(v.string()) });
+
+type RegistryCheck = {
+  latest: string | null;
+  checkedAt: number;
+  error?: string;
+};
+
+export type VersionStatus = RegistryCheck & {
+  current: string;
+  updateAvailable: boolean;
+};
+
+class RegistryError extends Error {}
+
+export function pickLatestRelease(tags: string[]): string | null {
+  return (
+    tags
+      .filter((tag) => RELEASE_TAG.test(tag))
+      .sort(Bun.semver.order)
+      .at(-1) ?? null
+  );
+}
+
+async function fetchJson(url: string, init: RequestInit) {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    throw new RegistryError(`Registry responded with ${res.status}`);
+  }
+  return res.json() as Promise<unknown>;
+}
+
+async function fetchLatestRelease(): Promise<string> {
+  // One signal for both requests, so the whole check stays within the limit.
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const { token } = v.parse(
+    tokenSchema,
+    await fetchJson(TOKEN_URL, { signal })
+  );
+  const { tags } = v.parse(
+    tagsSchema,
+    await fetchJson(TAGS_URL, {
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  );
+  const latest = pickLatestRelease(tags);
+  if (!latest) throw new RegistryError("No published release found");
+  return latest;
+}
+
+function describeFailure(e: unknown): string {
+  if (e instanceof RegistryError) return e.message;
+  if (e instanceof SyntaxError || e instanceof v.ValiError) {
+    return "Registry sent an unexpected response";
+  }
+  if (e instanceof Error && e.name === "TimeoutError") {
+    return "Registry did not respond in time";
+  }
+  return "Could not reach the registry";
+}
+
+async function checkRegistry(): Promise<RegistryCheck> {
+  try {
+    const latest = await fetchLatestRelease();
+    return { latest, checkedAt: Date.now() };
+  } catch (e) {
+    logger.warn("Update check failed: {error}", {
+      error: errorMessage(e),
+    });
+    return {
+      latest: null,
+      checkedAt: Date.now(),
+      error: describeFailure(e),
+    };
+  }
+}
+
+// Failures are cached too, so an offline install does not wait for the
+// timeout on every page load.
+let cached: RegistryCheck | null = null;
+let pending: Promise<RegistryCheck> | null = null;
+
+async function getRegistryCheck(refresh: boolean): Promise<RegistryCheck> {
+  if (!refresh && cached && Date.now() - cached.checkedAt < CACHE_TTL_MS) {
+    return cached;
+  }
+  pending ??= checkRegistry().finally(() => {
+    pending = null;
+  });
+  cached = await pending;
+  return cached;
+}
+
+export async function getVersionStatus(
+  options: { refresh?: boolean } = {}
+): Promise<VersionStatus> {
+  const current = getLaberVersion();
+  const check = await getRegistryCheck(options.refresh ?? false);
+  if (!check.latest) return { ...check, current, updateAvailable: false };
+  try {
+    return {
+      ...check,
+      current,
+      updateAvailable: Bun.semver.order(check.latest, current) > 0,
+    };
+  } catch {
+    // LABER_VERSION can hold any string, which semver ordering rejects.
+    return {
+      ...check,
+      current,
+      updateAvailable: false,
+      error: "The running version is not a release version",
+    };
+  }
+}

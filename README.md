@@ -103,6 +103,8 @@ docker compose -f docker-compose.prod.yml up -d
 - SQLite lives in the `laber_data` volume (`/data/laber.db`); the server runs
   migrations automatically, so an empty volume is the normal first boot.
 - The server needs `/var/run/docker.sock` to manage stacks.
+- The System page asks `ghcr.io` for the latest published version, without
+  credentials. If the registry is unreachable, only that check fails.
 - Set `HOST_DATA_DIR` to the host path holding your Traefik dynamic config
   (`<HOST_DATA_DIR>/core/dynamic` is mounted into the core proxy); the default
   is `/data`, which must exist on the Docker host rather than only inside the
