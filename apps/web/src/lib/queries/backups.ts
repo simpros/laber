@@ -47,10 +47,13 @@ export type BackupJobPayload = {
   stackId: string | null;
   destinationId: string | null;
   enabled: boolean;
+  schedule: string | null;
   recipe: string;
   config: Record<string, unknown>;
   keepCount: number | null;
   keepDays: number | null;
+  backupBeforeDeploy: boolean;
+  backupContinueOnFailure: boolean;
 };
 
 export function useSaveBackupJob(jobId: string | null) {

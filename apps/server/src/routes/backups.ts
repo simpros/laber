@@ -32,6 +32,8 @@ const createJobSchema = v.object({
   config: v.optional(v.unknown()),
   keepCount: nullablePositiveInt,
   keepDays: nullablePositiveInt,
+  backupBeforeDeploy: v.optional(v.boolean(), false),
+  backupContinueOnFailure: v.optional(v.boolean(), false),
 });
 
 const updateJobSchema = v.object({
@@ -48,6 +50,8 @@ const updateJobSchema = v.object({
   config: v.optional(v.unknown()),
   keepCount: nullablePositiveInt,
   keepDays: nullablePositiveInt,
+  backupBeforeDeploy: v.optional(v.boolean()),
+  backupContinueOnFailure: v.optional(v.boolean()),
 });
 
 const createDestinationSchema = v.object({

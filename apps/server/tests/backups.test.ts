@@ -26,6 +26,7 @@ import {
   stackEnvVars,
   stackSecrets,
   stackConfigArchive,
+  deploymentLogs,
 } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
@@ -37,6 +38,13 @@ import {
   getRepoDir,
 } from "../src/lib/config";
 import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
+import {
+  resetBackupSchedulerRuntime,
+  setBackupSchedulerRuntime,
+  startBackupScheduler,
+  stopAllBackupSchedules,
+  getScheduledBackupJobIds,
+} from "../src/lib/backups/scheduler";
 import { writeGzipArchiveToFile } from "../src/lib/backups/archive";
 import {
   buildDockerExecArgv,
@@ -136,6 +144,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   resetDockerStub();
+  resetBackupSchedulerRuntime();
 });
 
 async function api(
@@ -1489,5 +1498,486 @@ describe("backup archive writer", () => {
     } finally {
       clearTimeout(timer!);
     }
+  });
+});
+
+type FakeCronEntry = {
+  expression: string;
+  callback: () => void;
+  stopped: boolean;
+};
+
+function makeFakeScheduler(now: Date = new Date()) {
+  const entries: FakeCronEntry[] = [];
+  setBackupSchedulerRuntime({
+    cron: (expression, callback) => {
+      const entry: FakeCronEntry = {
+        expression,
+        callback,
+        stopped: false,
+      };
+      entries.push(entry);
+      return {
+        stop: () => {
+          entry.stopped = true;
+        },
+      };
+    },
+    now: () => now,
+  });
+  return {
+    entries,
+    active: () => entries.filter((entry) => !entry.stopped),
+  };
+}
+
+async function waitForRuns(
+  jobId: string,
+  predicate: (runs: Array<{ status: string; trigger: string }>) => boolean
+): Promise<
+  Array<{
+    id: string;
+    status: string;
+    trigger: string;
+    log: string;
+    error: string | null;
+    artifacts: Array<{ id: string; key: string }>;
+  }>
+> {
+  for (let i = 0; i < 300; i++) {
+    const res = await api(`/api/backups/runs?jobId=${jobId}`);
+    expect(res.status).toBe(200);
+    if (predicate(res.json.runs)) return res.json.runs;
+    await Bun.sleep(15);
+  }
+  throw new Error("backup runs did not reach expected state");
+}
+
+describe("backup scheduling", () => {
+  it("validates cron expressions and syncs only the changed job handle", async () => {
+    const fake = makeFakeScheduler();
+    const a = await createJob({
+      name: "schedule-a",
+      recipe: "sqlite",
+      config: {},
+      schedule: "0 3 * * *",
+    });
+    const b = await createJob({
+      name: "schedule-b",
+      recipe: "sqlite",
+      config: {},
+      schedule: "15 2 * * *",
+    });
+    expect(
+      fake
+        .active()
+        .map((entry) => entry.expression)
+        .sort()
+    ).toEqual(["0 3 * * *", "15 2 * * *"]);
+
+    const invalidCreate = await api("/api/backups/jobs", "POST", {
+      name: "schedule-invalid",
+      recipe: "sqlite",
+      config: {},
+      schedule: "bad cron",
+    });
+    expect(invalidCreate.status).toBe(400);
+    expect(invalidCreate.json.error).toContain("bad cron");
+    expect(fake.active()).toHaveLength(2);
+
+    const aHandle = fake.entries.find(
+      (entry) => entry.expression === "0 3 * * *"
+    )!;
+    const updated = await api(`/api/backups/jobs/${a.id}`, "PUT", {
+      schedule: "*/5 * * * *",
+    });
+    expect(updated.status).toBe(200);
+    expect(aHandle.stopped).toBe(true);
+    expect(
+      fake
+        .active()
+        .map((entry) => entry.expression)
+        .sort()
+    ).toEqual(["*/5 * * * *", "15 2 * * *"]);
+
+    const invalidUpdate = await api(`/api/backups/jobs/${b.id}`, "PUT", {
+      schedule: "61 * * * *",
+    });
+    expect(invalidUpdate.status).toBe(400);
+    expect(invalidUpdate.json.error).toContain("61 * * * *");
+    expect(
+      fake
+        .active()
+        .map((entry) => entry.expression)
+        .sort()
+    ).toEqual(["*/5 * * * *", "15 2 * * *"]);
+
+    const disabled = await api(`/api/backups/jobs/${a.id}`, "PUT", {
+      enabled: false,
+    });
+    expect(disabled.status).toBe(200);
+    expect(fake.active().map((entry) => entry.expression)).toEqual([
+      "15 2 * * *",
+    ]);
+
+    const enabled = await api(`/api/backups/jobs/${a.id}`, "PUT", {
+      enabled: true,
+    });
+    expect(enabled.status).toBe(200);
+    expect(fake.active()).toHaveLength(2);
+
+    const cleared = await api(`/api/backups/jobs/${b.id}`, "PUT", {
+      schedule: null,
+    });
+    expect(cleared.status).toBe(200);
+    expect(fake.active().map((entry) => entry.expression)).toEqual([
+      "*/5 * * * *",
+    ]);
+
+    const removed = await api(`/api/backups/jobs/${a.id}`, "DELETE");
+    expect(removed.status).toBe(200);
+    expect(fake.active()).toEqual([]);
+    expect(fake.entries.every((entry) => entry.stopped)).toBe(true);
+    expect(getScheduledBackupJobIds()).toEqual([]);
+  });
+
+  it("registers only enabled scheduled jobs on boot", async () => {
+    const fake = makeFakeScheduler();
+    const [enabled] = await db
+      .insert(backupJobs)
+      .values({
+        name: "boot-enabled",
+        recipe: "sqlite",
+        config: "{}",
+        enabled: true,
+        schedule: "0 1 * * *",
+      })
+      .returning();
+    await db.insert(backupJobs).values([
+      {
+        name: "boot-disabled",
+        recipe: "sqlite",
+        config: "{}",
+        enabled: false,
+        schedule: "0 2 * * *",
+      },
+      {
+        name: "boot-unscheduled",
+        recipe: "sqlite",
+        config: "{}",
+        enabled: true,
+        schedule: null,
+      },
+    ]);
+    await startBackupScheduler();
+    expect(fake.active().map((entry) => entry.expression)).toEqual([
+      "0 1 * * *",
+    ]);
+    expect(getScheduledBackupJobIds()).toEqual([enabled!.id]);
+    stopAllBackupSchedules();
+    expect(fake.active()).toEqual([]);
+  });
+
+  it("skips scheduled fires while a run is active and records scheduled triggers", async () => {
+    const fake = makeFakeScheduler();
+    let releaseExec!: (value: {
+      exitCode: number;
+      output: string;
+    }) => void;
+    const gate = new Promise<{ exitCode: number; output: string }>(
+      (resolve) => {
+        releaseExec = resolve;
+      }
+    );
+    let calls = 0;
+    dockerStub.execInContainer = async (options) => {
+      if (options.argv[0] === "mkdir" || options.argv[0] === "rm") {
+        return { exitCode: 0, output: "" };
+      }
+      calls += 1;
+      if (calls === 1) return gate;
+      return { exitCode: 0, output: "" };
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "export/x.txt", content: "x" }])
+      );
+    };
+
+    const job = await createJob({
+      name: "scheduled-overlap",
+      recipe: "exec-export",
+      config: {
+        container: "slow-1",
+        argv: ["exporter", "/tmp/export"],
+        outputPaths: ["/tmp/export"],
+      },
+      schedule: "* * * * *",
+    });
+    const handle = fake.entries.find(
+      (entry) => entry.expression === "* * * * *"
+    )!;
+
+    const manual = await runJob(job.id);
+    handle.callback();
+    await Bun.sleep(50);
+    let runs = await waitForRuns(job.id, (list) => list.length === 1);
+    expect(runs).toHaveLength(1);
+    releaseExec({ exitCode: 0, output: "done" });
+    const finishedManual = await waitRun(manual.id);
+    expect(finishedManual.status).toBe("success");
+    await Bun.sleep(50);
+    const runCount = await db
+      .select()
+      .from(backupRuns)
+      .where(eq(backupRuns.jobId, job.id));
+    expect(runCount).toHaveLength(1);
+
+    handle.callback();
+    runs = await waitForRuns(
+      job.id,
+      (list) =>
+        list.length === 2 && list.every((run) => run.status !== "running")
+    );
+    const scheduled = runs.find((run) => run.id !== manual.id)!;
+    expect(scheduled.trigger).toBe("schedule");
+    expect(scheduled.status).toBe("success");
+  });
+});
+
+describe("backup retention", () => {
+  it("prunes older archives by count and days and removes rows and files", async () => {
+    const job = await createJob({
+      name: "retention-count",
+      recipe: "sqlite",
+      config: {},
+      keepCount: 2,
+    });
+    const runs = [];
+    for (let i = 0; i < 3; i++) {
+      const started = await runJob(job.id);
+      const finished = await waitRun(started.id);
+      expect(finished.status).toBe("success");
+      runs.push(finished);
+    }
+    const allRuns = await api(`/api/backups/runs?jobId=${job.id}`);
+    expect(allRuns.json.runs).toHaveLength(3);
+    const artifacts = await db.select().from(backupArtifacts);
+    const jobArtifactKeys = artifacts
+      .map((artifact) => artifact.key)
+      .filter((key) => key.startsWith("retention-count/"));
+    expect(jobArtifactKeys).toHaveLength(2);
+    const newestKey = runs[2].artifacts[0].key;
+    const middleKey = runs[1].artifacts[0].key;
+    const oldestKey = runs[0].artifacts[0].key;
+    expect(jobArtifactKeys.sort()).toEqual([newestKey, middleKey].sort());
+    expect(existsSync(join(getBackupsRoot(), oldestKey))).toBe(false);
+    expect(existsSync(join(getBackupsRoot(), newestKey))).toBe(true);
+    expect(runs[2].log).toContain("Retention: pruned 1 archive(s)");
+    expect(runs[2].log).toContain(oldestKey);
+    const jobDir = join(getBackupsRoot(), "retention-count");
+    expect(readdirSync(jobDir).length).toBe(2);
+
+    const daysJob = await createJob({
+      name: "retention-days",
+      recipe: "sqlite",
+      config: {},
+      keepDays: 7,
+    });
+    await api("/api/backups/destinations");
+    const oldDate = new Date(Date.now() - 30 * 86400000);
+    const [oldRun] = await db
+      .insert(backupRuns)
+      .values({
+        jobId: daysJob.id,
+        trigger: "manual",
+        status: "success",
+        log: "",
+        startedAt: oldDate,
+        finishedAt: oldDate,
+      })
+      .returning();
+    const oldKey = `retention-days/old-${oldRun.id}/old.tar.gz`;
+    const oldPath = join(getBackupsRoot(), oldKey);
+    mkdirSync(dirname(oldPath), { recursive: true });
+    writeFileSync(oldPath, "old");
+    const [destination] = await db
+      .select()
+      .from(backupDestinations)
+      .limit(1);
+    await db.insert(backupArtifacts).values({
+      runId: oldRun.id,
+      destinationId: destination!.id,
+      key: oldKey,
+      bytes: 3,
+      sha256: "a".repeat(64),
+      manifest: "{}",
+      createdAt: oldDate,
+    });
+    const fresh = await runJob(daysJob.id);
+    const freshFinished = await waitRun(fresh.id);
+    expect(freshFinished.status).toBe("success");
+    expect(freshFinished.log).toContain("Retention: pruned 1 archive(s)");
+    expect(freshFinished.log).toContain(oldKey);
+    expect(existsSync(oldPath)).toBe(false);
+    expect(
+      existsSync(join(getBackupsRoot(), freshFinished.artifacts[0].key))
+    ).toBe(true);
+    const remainingOld = await db
+      .select()
+      .from(backupArtifacts)
+      .where(eq(backupArtifacts.runId, oldRun.id));
+    expect(remainingOld).toEqual([]);
+  });
+});
+
+describe("pre-deploy backups", () => {
+  async function createDeployableStack(name: string) {
+    const [repo] = await db
+      .insert(repositories)
+      .values({
+        name: `${name}-repo`,
+        url: `https://example.com/${name}.git`,
+      })
+      .returning();
+    const [stack] = await db
+      .insert(stacks)
+      .values({
+        repositoryId: repo.id,
+        name,
+        relativePath: `stacks/${name}`,
+      })
+      .returning();
+    const stackDir = join(getRepoDir(repo.id), "stacks", name);
+    mkdirSync(stackDir, { recursive: true });
+    writeFileSync(
+      join(stackDir, "docker-compose.yaml"),
+      "services:\n  app:\n    image: example/app:1.0\n"
+    );
+    return stack!;
+  }
+
+  it("runs a pre-deploy backup before compose and keeps the deploy working without jobs", async () => {
+    const order: string[] = [];
+    dockerStub.runComposeCommand = async (_path, command) => {
+      order.push(`compose:${command.join(" ")}`);
+      return { output: "deployed\n" };
+    };
+    const stack = await createDeployableStack("predeploy-ok");
+    const job = await createJob({
+      name: "predeploy-ok-backup",
+      stackId: stack.id,
+      recipe: "sqlite",
+      config: {},
+      backupBeforeDeploy: true,
+    });
+    const deploy = await api(`/api/stacks/${stack.name}/deploy`, "POST");
+    expect(deploy.status).toBe(200);
+    expect(order.some((entry) => entry.startsWith("compose:up"))).toBe(
+      true
+    );
+    const runs = await api(`/api/backups/runs?jobId=${job.id}`);
+    expect(runs.json.runs).toHaveLength(1);
+    expect(runs.json.runs[0].trigger).toBe("pre-deploy");
+    expect(runs.json.runs[0].status).toBe("success");
+
+    order.length = 0;
+    const plainStack = await createDeployableStack("predeploy-none");
+    const plainDeploy = await api(
+      `/api/stacks/${plainStack.name}/deploy`,
+      "POST"
+    );
+    expect(plainDeploy.status).toBe(200);
+    expect(order.some((entry) => entry.startsWith("compose:up"))).toBe(
+      true
+    );
+  });
+
+  it("blocks deploy on pre-deploy failure and names the job and run id", async () => {
+    let composeCalled = false;
+    dockerStub.runComposeCommand = async () => {
+      composeCalled = true;
+      return { output: "deployed\n" };
+    };
+    dockerStub.execInContainer = async (options) => {
+      if (options.argv[0] === "mkdir" || options.argv[0] === "rm") {
+        return { exitCode: 0, output: "" };
+      }
+      return { exitCode: 1, output: "export broke\n" };
+    };
+    const stack = await createDeployableStack("predeploy-fail");
+    const job = await createJob({
+      name: "predeploy-fail-backup",
+      stackId: stack.id,
+      recipe: "exec-export",
+      config: {
+        container: "app-1",
+        argv: ["exporter", "/tmp/export"],
+        outputPaths: ["/tmp/export"],
+      },
+      backupBeforeDeploy: true,
+    });
+    const deploy = await api(`/api/stacks/${stack.name}/deploy`, "POST");
+    expect(deploy.status).toBeGreaterThanOrEqual(400);
+    expect(composeCalled).toBe(false);
+    const runs = await api(`/api/backups/runs?jobId=${job.id}`);
+    expect(runs.json.runs).toHaveLength(1);
+    const run = runs.json.runs[0];
+    expect(run.trigger).toBe("pre-deploy");
+    expect(run.status).toBe("error");
+    expect(deploy.json.error).toContain("predeploy-fail-backup");
+    expect(deploy.json.error).toContain(run.id);
+    const logs = await db
+      .select()
+      .from(deploymentLogs)
+      .where(eq(deploymentLogs.stackId, stack.id));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.status).toBe("error");
+    expect(logs[0]!.output).toContain("predeploy-fail-backup");
+    expect(logs[0]!.output).toContain(run.id);
+  });
+
+  it("continues deploy on failure when backupContinueOnFailure is set", async () => {
+    let composeCalled = false;
+    dockerStub.runComposeCommand = async (_path, command) => {
+      if (command.includes("up")) composeCalled = true;
+      return { output: "deployed\n" };
+    };
+    dockerStub.execInContainer = async (options) => {
+      if (options.argv[0] === "mkdir" || options.argv[0] === "rm") {
+        return { exitCode: 0, output: "" };
+      }
+      return { exitCode: 1, output: "export broke\n" };
+    };
+    const stack = await createDeployableStack("predeploy-continue");
+    const job = await createJob({
+      name: "predeploy-continue-backup",
+      stackId: stack.id,
+      recipe: "exec-export",
+      config: {
+        container: "app-1",
+        argv: ["exporter", "/tmp/export"],
+        outputPaths: ["/tmp/export"],
+      },
+      backupBeforeDeploy: true,
+      backupContinueOnFailure: true,
+    });
+    const deploy = await api(`/api/stacks/${stack.name}/deploy`, "POST");
+    expect(deploy.status).toBe(200);
+    expect(composeCalled).toBe(true);
+    const runs = await api(`/api/backups/runs?jobId=${job.id}`);
+    expect(runs.json.runs).toHaveLength(1);
+    expect(runs.json.runs[0].trigger).toBe("pre-deploy");
+    expect(runs.json.runs[0].status).toBe("error");
+    const logs = await db
+      .select()
+      .from(deploymentLogs)
+      .where(eq(deploymentLogs.stackId, stack.id));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.status).toBe("success");
+    expect(logs[0]!.output).toContain("predeploy-continue-backup");
+    expect(logs[0]!.output).toContain("continuing deploy");
   });
 });

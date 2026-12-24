@@ -86,6 +86,8 @@ const baseJob: BackupJobWire = {
   },
   keepCount: null,
   keepDays: null,
+  backupBeforeDeploy: false,
+  backupContinueOnFailure: false,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   lastRun: null,
@@ -183,25 +185,25 @@ describe("BackupJobDrawer helpers", () => {
     expect(fallback[0]?.config.container).toBe("homelab-tsdb-1");
   });
 
-  it("parses retention inputs and reports limits are not enforced yet", () => {
+  it("parses retention inputs and summarizes enforcement", () => {
     expect(parseRetentionValue("5")).toBe(5);
     expect(parseRetentionValue("42")).toBe(42);
     for (const raw of ["", "0", "-1", "1.5", "abc", "01"]) {
       expect(parseRetentionValue(raw)).toBeNull();
     }
     expect(retentionReadout(5, null)).toBe(
-      "Saves a limit of the last 5 runs — retention is not enforced yet."
+      "Keeps the last 5 runs; older archives are deleted after each successful run."
     );
     expect(retentionReadout(1, 1)).toBe(
-      "Saves limits of the last 1 run and archives up to 1 day old — retention is not enforced yet."
+      "Keeps the last 1 run and archives up to 1 day old; older archives are deleted after each successful run."
     );
     expect(retentionReadout(null, 7)).toBe(
-      "Saves a limit of archives up to 7 days old — retention is not enforced yet."
+      "Keeps archives up to 7 days old; older archives are deleted after each successful run."
     );
     expect(retentionReadout(null, null)).toBe(
       "No retention limit configured — archives are kept until removed manually."
     );
-    expect(retentionReadout(5, null)).not.toContain("Keeps");
+    expect(retentionReadout(5, null)).not.toContain("not enforced");
   });
 
   it("serializes string-list and boolean recipe fields", () => {
@@ -291,9 +293,34 @@ describe("BackupJobDrawer", () => {
     fireEvent.change(keepDays, { target: { value: "7" } });
     expect(
       screen.getByText(
-        "Saves limits of the last 5 runs and archives up to 7 days old — retention is not enforced yet."
+        "Keeps the last 5 runs and archives up to 7 days old; older archives are deleted after each successful run."
       )
     ).toBeTruthy();
+
+    const schedule = document.getElementById(
+      "backup-job-schedule"
+    ) as HTMLInputElement;
+    fireEvent.change(schedule, { target: { value: "0 3 * * *" } });
+    expect(screen.getByText(/Next run:/)).toBeTruthy();
+    fireEvent.change(schedule, { target: { value: "not a cron" } });
+    expect(screen.getByText(/Invalid schedule:/)).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Save changes",
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    fireEvent.change(schedule, { target: { value: "0 3 * * *" } });
+
+    const beforeDeploy = document.getElementById(
+      "backup-job-before-deploy"
+    ) as HTMLInputElement;
+    const continueOnFailure = document.getElementById(
+      "backup-job-continue-on-failure"
+    ) as HTMLInputElement;
+    fireEvent.click(beforeDeploy);
+    fireEvent.click(continueOnFailure);
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(saved).toHaveLength(1));
@@ -316,6 +343,9 @@ describe("BackupJobDrawer", () => {
       },
       keepCount: 5,
       keepDays: 7,
+      schedule: "0 3 * * *",
+      backupBeforeDeploy: true,
+      backupContinueOnFailure: true,
     });
   });
 });

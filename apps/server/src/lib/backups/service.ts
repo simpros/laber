@@ -17,6 +17,7 @@ import {
   backupRuns,
   backupArtifacts,
   stacks,
+  type BackupRunTrigger,
 } from "@laber/db";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { errorMessage, getLogger } from "@laber/logging";
@@ -45,6 +46,12 @@ import {
   volumeExists,
 } from "./docker-cli";
 import { getRecipe, validateRecipeConfig } from "./recipes";
+import { pruneRetainedArtifacts } from "./retention";
+import {
+  getBackupSchedulerNow,
+  syncJobSchedule,
+  validateCronSchedule,
+} from "./scheduler";
 import type { BackupJobRow } from "./types";
 import {
   toWireBackupDestination,
@@ -353,6 +360,8 @@ export type BackupJobInput = {
   config?: unknown;
   keepCount?: number | null;
   keepDays?: number | null;
+  backupBeforeDeploy?: boolean;
+  backupContinueOnFailure?: boolean;
 };
 
 async function assertStackExists(stackId: string | null | undefined) {
@@ -440,6 +449,10 @@ export async function createBackupJob(
   const name = validateJobName(input.name);
   const recipe = input.recipe;
   const config = validateRecipeConfig(recipe, input.config ?? {});
+  const schedule =
+    input.schedule === undefined || input.schedule === null
+      ? null
+      : validateCronSchedule(input.schedule);
   await assertStackExists(input.stackId);
   await assertDestinationExists(input.destinationId);
   const [duplicate] = await db
@@ -457,13 +470,16 @@ export async function createBackupJob(
       stackId: input.stackId ?? null,
       destinationId: input.destinationId ?? null,
       enabled: input.enabled ?? true,
-      schedule: input.schedule ?? null,
+      schedule,
       recipe,
       config: JSON.stringify(config),
       keepCount: input.keepCount ?? null,
       keepDays: input.keepDays ?? null,
+      backupBeforeDeploy: input.backupBeforeDeploy ?? false,
+      backupContinueOnFailure: input.backupContinueOnFailure ?? false,
     })
     .returning();
+  await syncJobSchedule(created.id);
   const job = await getBackupJob(created.id);
   return { job };
 }
@@ -500,6 +516,12 @@ export async function updateBackupJob(
   const nextConfigInput =
     input.config !== undefined ? input.config : parseJson(existing.config);
   const nextConfig = validateRecipeConfig(nextRecipe, nextConfigInput);
+  const nextSchedule =
+    input.schedule === undefined
+      ? existing.schedule
+      : input.schedule === null
+        ? null
+        : validateCronSchedule(input.schedule);
   if (input.stackId !== undefined) await assertStackExists(input.stackId);
   if (input.destinationId !== undefined) {
     await assertDestinationExists(input.destinationId);
@@ -516,8 +538,7 @@ export async function updateBackupJob(
           : existing.destinationId,
       enabled:
         input.enabled !== undefined ? input.enabled : existing.enabled,
-      schedule:
-        input.schedule !== undefined ? input.schedule : existing.schedule,
+      schedule: nextSchedule,
       recipe: nextRecipe,
       config: JSON.stringify(nextConfig),
       keepCount:
@@ -526,11 +547,20 @@ export async function updateBackupJob(
           : existing.keepCount,
       keepDays:
         input.keepDays !== undefined ? input.keepDays : existing.keepDays,
+      backupBeforeDeploy:
+        input.backupBeforeDeploy !== undefined
+          ? input.backupBeforeDeploy
+          : existing.backupBeforeDeploy,
+      backupContinueOnFailure:
+        input.backupContinueOnFailure !== undefined
+          ? input.backupContinueOnFailure
+          : existing.backupContinueOnFailure,
       updatedAt: new Date(),
     })
     .where(eq(backupJobs.id, id))
     .returning();
   void updated;
+  await syncJobSchedule(id);
   const job = await getBackupJob(id);
   return { job };
 }
@@ -550,6 +580,7 @@ export async function deleteBackupJob(
     );
   }
   await db.delete(backupJobs).where(eq(backupJobs.id, id));
+  await syncJobSchedule(id);
   return { deleted: true };
 }
 
@@ -849,7 +880,6 @@ async function executeBackupRun(
     append(
       `Stored ${key} (${archive.bytes} bytes, sha256 ${archive.sha256})\n`
     );
-    append("Backup completed successfully.\n");
     db.transaction((tx) => {
       tx.insert(backupArtifacts)
         .values({
@@ -872,6 +902,27 @@ async function executeBackupRun(
         .where(eq(backupRuns.id, run.id))
         .run();
     });
+    if (job.keepCount !== null || job.keepDays !== null) {
+      try {
+        const { pruned } = await pruneRetainedArtifacts({
+          job,
+          activeRunId: run.id,
+          now: getBackupSchedulerNow(),
+        });
+        append(
+          pruned.length > 0
+            ? `Retention: pruned ${pruned.length} archive(s): ${pruned.map((item) => item.key).join(", ")}\n`
+            : "Retention: pruned 0 archive(s)\n"
+        );
+      } catch (error) {
+        append(`Retention pruning failed: ${errorMessage(error)}\n`);
+      }
+    }
+    append("Backup completed successfully.\n");
+    db.update(backupRuns)
+      .set({ log: getLog() })
+      .where(eq(backupRuns.id, run.id))
+      .run();
   } catch (error) {
     if (scratchPath) rmSync(scratchPath, { force: true });
     if (finalPath) rmSync(finalPath, { force: true });
@@ -893,8 +944,9 @@ function cleanupWorkDir(workDir: string, keepStoppedState: boolean): void {
   }
 }
 
-export async function startBackupRun(
-  jobId: string
+async function beginBackupRun(
+  jobId: string,
+  trigger: BackupRunTrigger
 ): Promise<{ run: BackupRunWire }> {
   if (activeRuns.has(jobId)) {
     throw new ConflictError(
@@ -924,7 +976,7 @@ export async function startBackupRun(
       .insert(backupRuns)
       .values({
         jobId: job.id,
-        trigger: "manual",
+        trigger,
         status: "running",
         log: "",
         startedAt: new Date(),
@@ -983,6 +1035,34 @@ export async function startBackupRun(
     resolveDone();
     throw error;
   }
+}
+
+export function startBackupRun(
+  jobId: string
+): Promise<{ run: BackupRunWire }> {
+  return beginBackupRun(jobId, "manual");
+}
+
+export async function startScheduledBackupRun(
+  jobId: string
+): Promise<{ run: BackupRunWire } | null> {
+  if (activeRuns.has(jobId)) {
+    logger.info(
+      "Skipping scheduled backup job {jobId}: a run is already in progress",
+      { jobId }
+    );
+    return null;
+  }
+  return beginBackupRun(jobId, "schedule");
+}
+
+export async function runBackupJobToCompletion(
+  jobId: string,
+  trigger: BackupRunTrigger = "manual"
+): Promise<BackupRunWire> {
+  const started = await beginBackupRun(jobId, trigger);
+  await waitForActiveBackupRun(jobId);
+  return getBackupRun(started.run.id);
 }
 
 export async function readBackupArtifact(id: string): Promise<{

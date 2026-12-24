@@ -6,6 +6,7 @@ import { migrateAllStackSecrets } from "./lib/stack-secret-migration";
 import { pruneOrphanStackSecrets } from "./lib/repositories";
 import { pruneOrphanPinTrees } from "./lib/stack-pins";
 import { recoverInterruptedBackupRuns } from "./lib/backups/service";
+import { startBackupScheduler } from "./lib/backups/scheduler";
 
 const logger = getLogger("server");
 
@@ -29,6 +30,14 @@ try {
 const port = Number(process.env.PORT ?? 3001);
 
 listen(app, port);
+
+try {
+  await startBackupScheduler();
+} catch (err) {
+  logger.error("Failed to register backup schedules: {error}", {
+    error: errorDetails(err),
+  });
+}
 
 logger.info(`laber API listening on http://localhost:${port}`);
 
