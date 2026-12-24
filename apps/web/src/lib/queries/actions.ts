@@ -16,7 +16,9 @@ export const queryKeys = {
   // just-deleted file.
   coreDynamicFile: (name: string) => ["core-dynamic-file", name] as const,
   stacks: ["stacks"] as const,
+  stackDetails: ["stack"] as const,
   stack: (name: string) => ["stack", name] as const,
+  hosts: ["hosts"] as const,
   repositories: ["repositories"] as const,
   backupsJobs: ["backups", "jobs"] as const,
   backupsRuns: ["backups", "runs"] as const,

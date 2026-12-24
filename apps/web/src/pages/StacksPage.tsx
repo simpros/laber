@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { Card, Icon, StatusBadge } from "@laber/ui";
 import { stackTone } from "@/lib/status-tone";
 import { useStacks } from "@/lib/queries/stacks";
+import HostBadge from "@/components/HostBadge";
 import QueryStatus from "@/components/QueryStatus";
 
 export default function StacksPage() {
@@ -58,7 +59,14 @@ export default function StacksPage() {
                     </StatusBadge>
                   </div>
 
-                  <div className="text-text-muted mt-4 flex items-center gap-3 text-xs">
+                  <div className="mt-3 flex">
+                    <HostBadge
+                      name={stack.hostName}
+                      isLocal={stack.hostIsLocal}
+                    />
+                  </div>
+
+                  <div className="text-text-muted mt-3 flex items-center gap-3 text-xs">
                     <span className="shrink-0">
                       {stack.envVarCount.toLocaleString()} env var
                       {stack.envVarCount === 1 ? "" : "s"}

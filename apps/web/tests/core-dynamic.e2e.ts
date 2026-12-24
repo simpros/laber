@@ -7,6 +7,8 @@ test.describe("Traefik dynamic configuration", () => {
     page,
   }) => {
     const name = `e2e-${Date.now().toString(36)}.yml`;
+    // Activity started by parallel specs opens a panel over this page.
+    await page.route("**/api/activity/stream", (route) => route.abort());
     await page.goto("/core");
     const section = page.getByRole("region", {
       name: "Dynamic configuration",

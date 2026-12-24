@@ -59,9 +59,9 @@ under the old path and does not migrate it to the new path.
 ## External hosts
 
 A stack runs on the machine laber runs on unless it is assigned to an external
-host (`/api/hosts`, `PUT /api/stacks/:name/host`). laber then deploys and
-controls it over SSH: no agent runs on the host, and repositories stay cloned
-in laber. The host needs:
+host. Add hosts on the Hosts page, then pick one on the stack's page while the
+stack has no containers. laber then deploys and controls it over SSH: no agent
+runs on the host, and repositories stay cloned in laber. The host needs:
 
 - SSH key authentication for the configured user (IPv4 address or DNS name).
 - `docker` and `docker compose` usable by that user without `sudo`.

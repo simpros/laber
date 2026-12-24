@@ -89,27 +89,36 @@ export function useStackAction(name: string) {
 
 export function stackLifecycleActions(
   isRunning: boolean,
+  hasContainers: boolean,
 ): LifecycleActionItem<StackAction>[] {
+  const pull = {
+    action: "pull",
+    label: "Pull",
+    pendingLabel: "Pulling...",
+  } as const;
+  const stop = {
+    action: "stop",
+    label: "Stop",
+    pendingLabel: "Stopping...",
+    variant: "danger",
+  } as const;
   if (isRunning) {
     return [
-      { action: "pull", label: "Pull", pendingLabel: "Pulling..." },
+      pull,
       { action: "restart", label: "Restart", pendingLabel: "Restarting..." },
-      {
-        action: "stop",
-        label: "Stop",
-        pendingLabel: "Stopping...",
-        variant: "danger",
-      },
+      stop,
     ];
   }
   return [
-    { action: "pull", label: "Pull", pendingLabel: "Pulling..." },
+    pull,
     {
       action: "deploy",
       label: "Deploy",
       pendingLabel: "Deploying...",
       variant: "primary",
     },
+    // Exited containers still block a host change until stop removes them.
+    ...(hasContainers ? [stop] : []),
   ];
 }
 

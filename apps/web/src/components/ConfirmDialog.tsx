@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import StableLabel from "@/components/StableLabel";
 
 export default function ConfirmDialog({
@@ -7,6 +7,7 @@ export default function ConfirmDialog({
   confirmLabel,
   pendingLabel,
   pending,
+  error,
   onConfirm,
   onCancel,
 }: {
@@ -15,10 +16,14 @@ export default function ConfirmDialog({
   confirmLabel: string;
   pendingLabel: string;
   pending: boolean;
+  error?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // Not an effect dependency: re-running would move focus back to the opener.
+  const onEscape = useEffectEvent(onCancel);
 
   useEffect(() => {
     const previous =
@@ -27,14 +32,14 @@ export default function ConfirmDialog({
         : null;
     confirmRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
+      if (event.key === "Escape") onEscape();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       if (previous?.isConnected) previous.focus();
     };
-  }, [onCancel]);
+  }, []);
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -57,6 +62,14 @@ export default function ConfirmDialog({
         <p className="text-text-secondary mt-2 text-sm wrap-anywhere">
           {message}
         </p>
+        {error && (
+          <p
+            role="alert"
+            className="text-danger mt-3 text-sm wrap-anywhere"
+          >
+            {error}
+          </p>
+        )}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
