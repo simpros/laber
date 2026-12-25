@@ -5,12 +5,15 @@ import { toneClass, type Tone } from "./tone.js";
 export interface StatusBadgeProps {
   tone: Tone;
   className?: string;
+  // Replaces the default dot.
+  marker?: ReactNode;
   children: ReactNode;
 }
 
 export default function StatusBadge({
   tone,
   className,
+  marker,
   children,
 }: StatusBadgeProps) {
   return (
@@ -21,10 +24,12 @@ export default function StatusBadge({
         className
       )}
     >
-      <span
-        aria-hidden
-        className="h-1.5 w-1.5 rounded-full bg-current"
-      ></span>
+      {marker ?? (
+        <span
+          aria-hidden
+          className="h-1.5 w-1.5 rounded-full bg-current"
+        ></span>
+      )}
       {children}
     </span>
   );

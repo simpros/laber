@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { statusColor, containerStatusBg, timeAgo } from "./utils";
+import { statusColor, containerStatusBg, longAge, timeAgo } from "./utils";
 
 describe("statusColor", () => {
   it("returns success class for running state", () => {
@@ -88,5 +88,27 @@ describe("timeAgo", () => {
   it("handles string dates", () => {
     const now = new Date().toISOString();
     expect(timeAgo(now)).toBe("just now");
+  });
+});
+
+describe("longAge", () => {
+  const ago = (minutes: number) =>
+    longAge(new Date(Date.now() - minutes * 60_000).toISOString());
+  const day = 24 * 60;
+
+  it("spells ages out", () => {
+    expect(ago(0)).toBe("just now");
+    expect(ago(40)).toBe("40 min ago");
+    expect(ago(60)).toBe("1 hour ago");
+    expect(ago(day)).toBe("yesterday");
+    expect(ago(6 * day)).toBe("6 days ago");
+    expect(ago(13 * day)).toBe("13 days ago");
+    expect(ago(21 * day)).toBe("3 weeks ago");
+    expect(ago(65 * day)).toBe("2 months ago");
+  });
+
+  it("is empty without a usable date", () => {
+    expect(longAge(null)).toBe("");
+    expect(longAge("nope")).toBe("");
   });
 });

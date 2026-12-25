@@ -148,9 +148,9 @@ test.describe("Hosts", () => {
 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/stacks");
-      const card = page.getByRole("link").filter({ hasText: stackName });
+      const stackRow = page.getByRole("article", { name: stackName });
       await expect(
-        card.getByTitle(`Runs on ${hostName} over SSH`)
+        stackRow.getByTitle(`Runs on ${hostName} over SSH`)
       ).toBeVisible();
 
       containers = [

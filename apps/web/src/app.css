@@ -55,6 +55,38 @@ html:not([data-keyboard]) .drawer-backdrop {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-keyboard]) .overlay-backdrop {
+    transition: opacity 200ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  html:not([data-keyboard]) .overlay-panel {
+    transition:
+      opacity 160ms var(--ease-out),
+      scale 160ms var(--ease-out),
+      translate 260ms var(--ease-drawer);
+
+    @starting-style {
+      opacity: 0;
+      scale: 0.97;
+    }
+  }
+
+  @media (width < 40rem) {
+    html:not([data-keyboard]) .overlay-panel.overlay-sheet {
+      @starting-style {
+        opacity: 1;
+        scale: none;
+        translate: 0 100%;
+      }
+    }
+  }
+}
+
 html[data-keyboard] :is(button, a[href]) {
   transition: none;
   scale: none;

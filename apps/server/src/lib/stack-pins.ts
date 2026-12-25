@@ -312,7 +312,7 @@ export async function setStackPin(
 
 export async function listStackCommits(
   name: string,
-  limit = 20
+  limit = 30
 ): Promise<{ commits: CommitInfo[] }> {
   const { stack, repo } = await findStackAndRepo(name);
   const repoDir = getRepoDir(repo.id);

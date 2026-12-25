@@ -32,11 +32,27 @@ export function addRepositorySave() {
   };
 }
 
+async function syncRepository(repoId: string) {
+  return unwrap(await api.api.repositories({ id: repoId }).sync.post());
+}
+
+export function useSyncStackSource() {
+  return useApiMutation({
+    mutationFn: syncRepository,
+    invalidate: [
+      queryKeys.repositories,
+      queryKeys.stacks,
+      queryKeys.stackDetails,
+      queryKeys.dashboard,
+    ],
+    awaitRefetch: true,
+  });
+}
+
 export function useSyncRepository() {
   const mutation = useApiMutation({
     mutationFn: async (repoId: string) => {
-      const res = await api.api.repositories({ id: repoId }).sync.post();
-      const synced = unwrap(res);
+      const synced = await syncRepository(repoId);
       const parts = [
         `${synced.newStacks} new`,
         `${synced.updatedStacks} updated`,
