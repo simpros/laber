@@ -2,12 +2,20 @@
 // file may import nothing but built-ins.
 import {
   appendFileSync,
+  chmodSync,
+  chownSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "fs";
 import { join } from "path";
+
+// Where the version is pinned: in the compose file's image line, or as
+// LABER_VERSION in the compose --env-file.
+export type PinMode = "literal" | "env";
 
 export type UpdateState = {
   from: string;
@@ -16,6 +24,7 @@ export type UpdateState = {
   finishedAt?: number;
   status: "pulling" | "restarting" | "succeeded" | "failed";
   helper: string;
+  pinMode?: PinMode;
   error?: string;
 };
 
@@ -24,13 +33,16 @@ export type UpdatePlan = {
   project: string;
   service: string;
   to: string;
+  // Holds the interpolation values: an env file for a literal pin, JSON for an
+  // env pin.
   envFile: string;
   systemDir: string;
-};
+} & ({ pinMode: "literal" } | { pinMode: "env"; pinnedEnvFile: string });
 
 export type RunCompose = (
   args: string[],
-  onOutput: (chunk: string) => void
+  onOutput: (chunk: string) => void,
+  env?: Record<string, string>
 ) => Promise<number>;
 
 const PINNED_IMAGE_LINE =
@@ -92,6 +104,58 @@ export function rewriteImagePin(
   return lines.join("\n");
 }
 
+const ENV_PIN_ASSIGNMENT = /^\s*(?:export\s+)?LABER_VERSION\s*(?:[=:]|$)/;
+const ENV_PIN_LINE =
+  /^(\s*(?:export\s+)?LABER_VERSION\s*=\s*)(["']?)(\d+\.\d+\.\d+)\2(\s*|\s+#[^]*)$/;
+
+function findEnvPin(content: string) {
+  const lines = content.split("\n");
+  const matches = lines.flatMap((line, i) =>
+    ENV_PIN_ASSIGNMENT.test(line) ? [i] : []
+  );
+  if (matches.length !== 1) {
+    throw new Error(
+      `Expected exactly one LABER_VERSION=<version> line, found ${matches.length}`
+    );
+  }
+  const index = matches[0]!;
+  const match = ENV_PIN_LINE.exec(lines[index]!);
+  if (!match) {
+    throw new Error(
+      `Expected LABER_VERSION=<version>, found "${lines[index]!.trim()}"`
+    );
+  }
+  const [, prefix, quote, version, rest] = match as unknown as string[];
+  return { lines, index, prefix, quote, version: version!, rest };
+}
+
+export const readEnvPin = (content: string): string =>
+  findEnvPin(content).version;
+
+export function rewriteEnvPin(content: string, version: string): string {
+  const { lines, index, prefix, quote, rest } = findEnvPin(content);
+  lines[index] = `${prefix}${quote}${version}${quote}${rest}`;
+  return lines.join("\n");
+}
+
+function rewriteEnvFile(path: string, version: string): void {
+  // A rename onto a symlink would replace the link, not the file.
+  const target = realpathSync(path);
+  const { mode, uid, gid } = statSync(target);
+  const content = rewriteEnvPin(readFileSync(target, "utf-8"), version);
+  const temp = `${target}.laber-update.tmp`;
+  try {
+    rmSync(temp, { force: true });
+    writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+    // The helper runs as root; the owner must still be able to read the file.
+    chownSync(temp, uid, gid);
+    chmodSync(temp, mode & 0o777);
+    renameSync(temp, target);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
 export const updateStatePath = (systemDir: string) =>
   join(systemDir, "update-state.json");
 
@@ -111,12 +175,13 @@ export function writeUpdateState(
 
 async function runDockerCompose(
   args: string[],
-  onOutput: (chunk: string) => void
+  onOutput: (chunk: string) => void,
+  env: Record<string, string> = {}
 ): Promise<number> {
   const { PATH, HOME } = process.env;
   const proc = Bun.spawn(["docker", "compose", ...args], {
     // Shell variables beat --env-file, so the image's own ENV must stay out.
-    env: { PATH, HOME },
+    env: { ...env, PATH, HOME },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -142,6 +207,12 @@ export async function applyUpdate(
     process.stdout.write(text);
     appendFileSync(updateLogPath(systemDir), text);
   };
+  // Compose records the --env-file path in a label of the new container, and
+  // the next update finds the pin through it. So an env pin uses the owner's
+  // file, and the derived values override it as shell variables.
+  const composeEnvFile =
+    plan.pinMode === "env" ? plan.pinnedEnvFile : plan.envFile;
+  let env: Record<string, string> | undefined;
   const compose = async (...command: string[]) => {
     log(`$ docker compose ${command.join(" ")}\n`);
     const exitCode = await runCompose(
@@ -151,10 +222,11 @@ export async function applyUpdate(
         "--project-name",
         plan.project,
         "--env-file",
-        plan.envFile,
+        composeEnvFile,
         ...command,
       ],
-      log
+      log,
+      env
     );
     log(`exit code ${exitCode}\n`);
     if (exitCode !== 0) {
@@ -176,16 +248,26 @@ export async function applyUpdate(
 
   try {
     log(`\n${new Date().toISOString()} Updating laber to ${plan.to}\n`);
+    if (plan.pinMode === "env") {
+      env = JSON.parse(readFileSync(plan.envFile, "utf-8")) as Record<
+        string,
+        string
+      >;
+    }
     // Compose must accept the file and env before the pin changes.
     await compose("config", "--quiet");
-    writeFileSync(
-      composePath,
-      rewriteImagePin(
-        readFileSync(composePath, "utf-8"),
-        plan.service,
-        plan.to
-      )
-    );
+    if (plan.pinMode === "env") {
+      rewriteEnvFile(plan.pinnedEnvFile, plan.to);
+    } else {
+      writeFileSync(
+        composePath,
+        rewriteImagePin(
+          readFileSync(composePath, "utf-8"),
+          plan.service,
+          plan.to
+        )
+      );
+    }
     // Only this service's variables were checked; reconciling a dependency
     // could recreate it with blank ones.
     await compose("up", "-d", "--no-deps", plan.service);

@@ -25,6 +25,7 @@ let respond: (search: string) => Response | Promise<Response>;
 let update: Record<string, unknown> | null;
 let respondUpdate: () => Response | Promise<Response>;
 let posted: unknown[];
+let pinMode: "literal" | "env" | null;
 
 const version = (overrides: Record<string, unknown> = {}) =>
   Response.json({
@@ -42,12 +43,16 @@ beforeEach(() => {
   respondUpdate = () =>
     Response.json({ from: "0.2.0", to: "0.10.0" }, { status: 202 });
   posted = [];
+  pinMode = "literal";
   globalThis.fetch = (async (
     input: RequestInfo | URL,
     init?: RequestInit
   ) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.pathname === "/api/system/update/pin") {
+      return Response.json({ pinMode });
+    }
     if (url.pathname === "/api/system/update") {
       if (request.method === "GET") {
         return Response.json({
@@ -201,6 +206,7 @@ describe("updating laber", () => {
 
   it("asks before updating", async () => {
     renderPage();
+    await screen.findByText(/uncommitted change/);
     fireEvent.click(await updateButton());
     expect(screen.getByRole("alertdialog").textContent).toContain(
       "laber will pull ghcr.io/simpros/laber:0.10.0, rewrite the image pin in laber/docker-compose.yaml and restart. The UI disconnects briefly."
@@ -208,6 +214,19 @@ describe("updating laber", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[1]!);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(posted).toEqual([]);
+  });
+
+  it.each([
+    ["env", "rewrite LABER_VERSION in laber's env file and restart."],
+    [null, "rewrite its version pin and restart."],
+  ] as const)("names the pin it changes: %s", async (mode, copy) => {
+    pinMode = mode;
+    renderPage();
+    await updateButton();
+    if (mode) await screen.findByText(/changes LABER_VERSION in laber's/);
+    fireEvent.click(await updateButton());
+    expect(screen.getByRole("alertdialog").textContent).toContain(copy);
+    expect(screen.queryByText(/docker-compose\.yaml/)).toBeNull();
   });
 
   it("reloads once the new version answers, without a POST response", async () => {
@@ -342,5 +361,17 @@ describe("updating laber", () => {
         /Commit the one-line bump in simpros\/homelab/
       )
     ).toBeTruthy();
+  });
+
+  it("asks for no commit after an env-pinned update", async () => {
+    respond = () => version({ current: "0.10.0", latest: "0.10.0" });
+    update = state({ status: "succeeded", pinMode: "env" });
+    renderPage();
+    expect(
+      await screen.findByText(
+        /pinned as LABER_VERSION in laber's env file/
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/Commit the one-line bump/)).toBeNull();
   });
 });

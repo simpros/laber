@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { UpdateState, VersionStatus } from "@laber/api-client";
+import type {
+  PinMode,
+  UpdateState,
+  VersionStatus,
+} from "@laber/api-client";
 import { Button, Card, CardHeader } from "@laber/ui";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { toErrorMessage } from "@/lib/queries/actions";
@@ -9,6 +13,7 @@ import {
   useReloadOnVersion,
   useStartUpdate,
   useSystemUpdate,
+  useUpdatePin,
   useUpdateProgress,
   type UpdateAttempt,
 } from "@/lib/queries/system";
@@ -16,6 +21,11 @@ import { timeAgo } from "@/lib/utils";
 
 const COMPOSE_FILE = "laber/docker-compose.yaml";
 const COMMIT_HINT = `leaves ${COMPOSE_FILE} with an uncommitted change. Commit the one-line bump in simpros/homelab.`;
+
+const PIN_TARGET: Record<PinMode, string> = {
+  literal: `the image pin in ${COMPOSE_FILE}`,
+  env: "LABER_VERSION in laber's env file",
+};
 
 const STATUS_TEXT: Record<UpdateState["status"], string> = {
   pulling: "pulling the image",
@@ -100,6 +110,8 @@ export default function SystemUpdate({
   }
 
   const target = version.updateAvailable ? version.latest : null;
+  const { data: pin } = useUpdatePin({ enabled: target !== null });
+  const pinMode = pin?.pinMode;
   const failed =
     update?.status === "failed" && update.to !== version.current
       ? update
@@ -161,15 +173,18 @@ export default function SystemUpdate({
       return (
         <p className="text-text-secondary">
           Updated from {installed.from} to {installed.to}{" "}
-          {timeAgo(new Date(installed.startedAt).toISOString())}. The new
-          image pin {COMMIT_HINT}
+          {timeAgo(new Date(installed.startedAt).toISOString())}.{" "}
+          {installed.pinMode === "env"
+            ? `The new version is pinned as ${PIN_TARGET.env}.`
+            : `The new image pin ${COMMIT_HINT}`}
         </p>
       );
     }
     return (
       <p className="text-text-secondary">
-        The UI disconnects briefly while laber restarts. The update{" "}
-        {COMMIT_HINT}
+        The UI disconnects briefly while laber restarts.
+        {pinMode === "env" && ` The update changes ${PIN_TARGET.env}.`}
+        {pinMode === "literal" && ` The update ${COMMIT_HINT}`}
       </p>
     );
   }
@@ -195,7 +210,7 @@ export default function SystemUpdate({
       {confirming && (
         <ConfirmDialog
           title={`Update to ${confirming}?`}
-          message={`laber will pull ghcr.io/simpros/laber:${confirming}, rewrite the image pin in ${COMPOSE_FILE} and restart. The UI disconnects briefly.`}
+          message={`laber will pull ghcr.io/simpros/laber:${confirming}, rewrite ${pinMode ? PIN_TARGET[pinMode] : "its version pin"} and restart. The UI disconnects briefly.`}
           confirmLabel="Update laber"
           pendingLabel="Updating..."
           pending={false}
