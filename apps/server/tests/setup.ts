@@ -55,6 +55,7 @@ mock.module("../src/lib/docker-engine.ts", () => ({
     dockerStub.removeContainer(containerId),
   inspectContainer: async (containerId: string) =>
     dockerStub.inspectContainer(containerId),
+  inspectImage: async (image: string) => dockerStub.inspectImage(image),
   pullImage: async (image: string) => dockerStub.pullImage(image),
 }));
 

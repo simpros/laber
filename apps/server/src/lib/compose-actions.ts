@@ -19,6 +19,7 @@ import {
   runRemoteStackCompose,
   trackedStackFiles,
 } from "./remote-stack";
+import { forgetImageCheck } from "./image-updates";
 import type { HostRow } from "./ssh-host";
 import { withStackComposeSnapshot } from "./stack-secret-files";
 import { pruneUnreferencedPinTrees } from "./stack-pins";
@@ -185,15 +186,20 @@ export async function runStackOp(
   if (!def.holdsRepoLock) {
     const { stack, host, composePath, repoDir } =
       await getStackAndRepo(name);
-    return runActionWithSecretSnapshot(
-      op,
-      def,
-      stack,
-      composePath,
-      repoDir,
-      host,
-      "error"
-    );
+    try {
+      return await runActionWithSecretSnapshot(
+        op,
+        def,
+        stack,
+        composePath,
+        repoDir,
+        host,
+        "error"
+      );
+    } finally {
+      // A failed pull may still have fetched some of the images.
+      if (op === "pull") forgetImageCheck(stack.id);
+    }
   }
   return withLockedStack(name, async (ctx) => {
     const { stack, host, composePath, repoDir } = ctx;

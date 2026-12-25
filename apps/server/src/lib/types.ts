@@ -1,3 +1,5 @@
+export type ImageInfo = { repoTags: string[]; repoDigests: string[] };
+
 export type ContainerInfo = {
   id: string;
   name: string;

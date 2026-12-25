@@ -8,6 +8,7 @@ import { resolveStackInterpolationEnv } from "./compose-interpolation";
 import type { DeployOptions } from "./deploy";
 import { runLoggedDeploy } from "./deploy";
 import { getHeadSha } from "./git";
+import { forgetImageCheck } from "./image-updates";
 import { pullAndReconcile } from "./repositories";
 import {
   getStackAndRepo,
@@ -156,7 +157,7 @@ async function runStackDeploy(options: {
       (prepared = await options.prepare(onOutput)),
     beforeDeploy: (onOutput) =>
       runPreDeployBackups({ stackId, stackName: name, log: onOutput }),
-  });
+  }).finally(() => forgetImageCheck(stackId));
   const { ctx, loaded, secretValues } = prepared;
   if (!ctx.host) {
     await migrateStackSecretsForStackSafe(

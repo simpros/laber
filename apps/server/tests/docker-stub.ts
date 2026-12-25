@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import type { ContainerInspectInfo } from "dockerode";
 import { parse } from "yaml";
-import type { ContainerInfo } from "../src/lib/types";
+import type { ContainerInfo, ImageInfo } from "../src/lib/types";
 
 const unavailable = () => {
   throw new Error("Docker is not available in tests");
@@ -102,6 +102,7 @@ const defaults = {
   inspectContainer: unavailable as (
     _containerId: string
   ) => Promise<ContainerInspectInfo>,
+  inspectImage: unavailable as (_image: string) => Promise<ImageInfo>,
   pullImage: unavailable as (_image: string) => Promise<void>,
   spawnDocker: unavailable as (
     _args: string[],
