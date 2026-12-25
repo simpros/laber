@@ -7,14 +7,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterContextProvider,
-} from "@tanstack/react-router";
+import { makeStack } from "@/lib/stack-fixtures";
 import HostBadge from "./HostBadge";
-import StackHostControl from "./StackHostControl";
+import StackHostDialog from "./StackHostDialog";
 
 const originalFetch = globalThis.fetch;
 const local = { id: "local", name: "Local", isLocal: true };
@@ -45,108 +40,79 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-function renderControl({
-  hostId = null as string | null,
-  containerCount = 0,
-  actionPending = false,
-} = {}) {
+function renderDialog(hostId: string | null = null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const router = createRouter({
-    routeTree: createRootRoute(),
-    history: createMemoryHistory(),
-  });
+  const saved: string[] = [];
   render(
-    <RouterContextProvider router={router}>
-      <QueryClientProvider client={client}>
-        <StackHostControl
-          stack={{
-            name: "web",
-            hostId,
-            hostName: hostId ? "nas" : "Local",
-          }}
-          containerCount={containerCount}
-          actionPending={actionPending}
-        />
-      </QueryClientProvider>
-    </RouterContextProvider>
+    <QueryClientProvider client={client}>
+      <StackHostDialog
+        stack={makeStack({
+          status: "stopped",
+          hostId,
+          hostName: hostId ? "nas" : "Local",
+          hostIsLocal: hostId === null,
+        })}
+        anchor={document.body}
+        restoreFocus={() => null}
+        onSaved={(name) => saved.push(name)}
+        onClose={() => {}}
+      />
+    </QueryClientProvider>
   );
+  return saved;
 }
 
 const select = () => screen.getByLabelText<HTMLSelectElement>("Host");
 const button = (name = "Change host") =>
   screen.getByRole<HTMLButtonElement>("button", { name });
 
-describe("StackHostControl", () => {
-  it("assigns the chosen host", async () => {
+describe("StackHostDialog", () => {
+  it("assigns the chosen host and locks while it saves", async () => {
     let finish!: (response: Response) => void;
     assign = () => new Promise((resolve) => (finish = resolve));
-    renderControl();
-    await waitFor(() => expect(select().disabled).toBe(false));
-    expect(button().disabled).toBe(true);
+    const saved = renderDialog();
+    await screen.findByRole("option", { name: "nas" });
     fireEvent.change(select(), { target: { value: "host-1" } });
     fireEvent.click(button());
     await waitFor(() => expect(bodies).toEqual([{ hostId: "host-1" }]));
-    expect(button("Changing...").disabled).toBe(true);
-    expect(select().disabled).toBe(true);
+    expect(button("Changing…").disabled).toBe(true);
+    expect(saved).toEqual([]);
     finish(Response.json({ name: "web", hostId: "host-1" }));
-    await waitFor(() => expect(select().disabled).toBe(false));
+    await waitFor(() => expect(saved).toEqual(["nas"]));
   });
 
   it("sends null to move a stack back to the local machine", async () => {
-    renderControl({ hostId: "host-1" });
-    await waitFor(() => expect(select().disabled).toBe(false));
+    const saved = renderDialog("host-1");
+    await screen.findByRole("option", { name: "local" });
     expect(select().value).toBe("host-1");
     fireEvent.change(select(), { target: { value: "local" } });
     fireEvent.click(button());
     await waitFor(() => expect(bodies).toEqual([{ hostId: null }]));
-  });
-
-  it("is disabled with an explanation while containers exist", async () => {
-    renderControl({ hostId: "host-1", containerCount: 2 });
-    await screen.findByRole("option", { name: "Local" });
-    expect(select().disabled).toBe(true);
-    expect(
-      screen.getByText(
-        "Stop the stack to change its host. It still has 2 containers on nas."
-      )
-    ).toBeTruthy();
-  });
-
-  it("is disabled while a stack action runs", async () => {
-    renderControl({ actionPending: true });
-    await screen.findByRole("option", { name: "nas" });
-    expect(select().disabled).toBe(true);
+    await waitFor(() => expect(saved).toEqual(["local"]));
   });
 
   it("shows a rejected change and keeps the choice", async () => {
     const error =
       "Cannot change host: stack web still has containers on Local. Stop it first.";
     assign = () => Response.json({ error }, { status: 409 });
-    renderControl();
-    await waitFor(() => expect(select().disabled).toBe(false));
+    const saved = renderDialog();
+    await screen.findByRole("option", { name: "nas" });
     fireEvent.change(select(), { target: { value: "host-1" } });
     fireEvent.click(button());
     expect(await screen.findByText(error)).toBeTruthy();
     expect(select().value).toBe("host-1");
+    expect(saved).toEqual([]);
   });
 
   it("keeps showing the assigned host when hosts fail to load", async () => {
     listHosts = () => Response.json({ error: "boom" }, { status: 500 });
-    renderControl({ hostId: "host-1" });
+    renderDialog("host-1");
     expect(
       await screen.findByText("Could not load hosts: boom")
     ).toBeTruthy();
     expect(select().selectedOptions[0]?.textContent).toBe("nas");
-    expect(select().disabled).toBe(true);
-  });
-
-  it("links to the hosts page when there is only the local machine", async () => {
-    listHosts = () => Response.json({ hosts: [local] });
-    renderControl();
-    const link = await screen.findByRole("link", { name: "Add a host" });
-    expect(link.getAttribute("href")).toBe("/hosts");
   });
 });
 
@@ -159,7 +125,7 @@ describe("HostBadge", () => {
       </>
     );
     expect(screen.getByTitle("Runs on this machine").textContent).toBe(
-      "Host: Local"
+      "Host: local"
     );
     expect(screen.getByTitle("Runs on nas over SSH").textContent).toBe(
       "Host: nas"

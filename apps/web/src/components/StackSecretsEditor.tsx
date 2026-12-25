@@ -49,9 +49,11 @@ export function rowForSecret(s: SecretEntry): SecretRow {
 export default function StackSecretsEditor({
   secrets,
   stackName,
+  changed = [],
 }: {
   secrets: SecretEntry[];
   stackName: string;
+  changed?: string[];
 }) {
   const serverValues = useMemo(() => secrets.map(rowForSecret), [secrets]);
   const { entries, update, touch, saveMutation, handleSave } =
@@ -117,6 +119,11 @@ export default function StackSecretsEditor({
             />
 
             <div className="text-text-muted mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+              {changed.includes(entry.name) && (
+                <span className="text-text-secondary text-xs">
+                  Changed since the last deploy
+                </span>
+              )}
               <span className="font-mono">{entry.filePath}</span>
               {entry.services.length > 0 && (
                 <span>Used by {entry.services.join(", ")}</span>

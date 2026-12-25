@@ -104,16 +104,28 @@ test.describe("Hosts", () => {
       // Assigning asks Docker for containers, which e2e does not require, so
       // the assignment is stubbed on top of the real stack responses.
       let assignment: unknown;
-      let containers: unknown[] = [];
+      let running = false;
+      const container = {
+        id: "remote-1",
+        name: `${stackName}-web-1`,
+        image: "nginx:alpine",
+        state: "running",
+        status: "Up 2 minutes",
+        createdAt: new Date().toISOString(),
+        labels: { "com.docker.compose.service": "web" },
+        networks: [],
+        ports: [],
+      };
       const onHost = { hostId, hostName, hostIsLocal: false };
       const stackApi = `**/api/stacks/${stackName}`;
       await page.route(stackApi, async (route) => {
         const response = await route.fetch();
         const detail = await response.json();
         if (assignment) Object.assign(detail.stack, onHost);
+        if (running) detail.stack.status = "deployed";
         await route.fulfill({
           response,
-          json: { ...detail, containers },
+          json: { ...detail, containers: running ? [container] : [] },
         });
       });
       await page.route("**/api/stacks", async (route) => {
@@ -138,10 +150,22 @@ test.describe("Hosts", () => {
       });
 
       await page.goto(`/stacks/${stackName}`);
-      const control = page.getByRole("region", { name: "Stack host" });
+      const more = page.getByRole("button", {
+        name: `More actions for ${stackName}`,
+      });
+      const changeHost = page.getByRole("menuitem", {
+        name: "Change host",
+      });
+      const dialog = page.getByRole("dialog", {
+        name: `Change host for ${stackName}`,
+      });
+      const services = page.getByRole("list", { name: "Services" });
       await expect(page.getByTitle("Runs on this machine")).toBeVisible();
-      await control.getByLabel("Host").selectOption({ label: hostName });
-      await control.getByRole("button", { name: "Change host" }).click();
+      await expect(services).toContainText("not created");
+      await more.click();
+      await changeHost.click();
+      await dialog.getByLabel("Host").selectOption({ label: hostName });
+      await dialog.getByRole("button", { name: "Change host" }).click();
       const badge = page.getByTitle(`Runs on ${hostName} over SSH`);
       await expect(badge).toBeVisible();
       expect(assignment).toEqual({ hostId });
@@ -153,25 +177,12 @@ test.describe("Hosts", () => {
         stackRow.getByTitle(`Runs on ${hostName} over SSH`)
       ).toBeVisible();
 
-      containers = [
-        {
-          id: "remote-1",
-          name: `${stackName}-web-1`,
-          image: "nginx:alpine",
-          state: "running",
-          status: "Up 2 minutes",
-          createdAt: new Date().toISOString(),
-          labels: {},
-          networks: [],
-          ports: [],
-        },
-      ];
+      running = true;
       await page.goto(`/stacks/${stackName}`);
-      await expect(page.getByText(`${stackName}-web-1`)).toBeVisible();
-      await expect(control.getByLabel("Host")).toBeDisabled();
-      await expect(
-        control.getByText(`It still has 1 container on ${hostName}.`)
-      ).toBeVisible();
+      await expect(services).toContainText("Up 2 minutes");
+      await more.click();
+      await expect(changeHost).toHaveAttribute("aria-disabled", "true");
+      await expect(changeHost).toContainText("Stop the stack first");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -65,10 +65,12 @@ export default function StackEnvEditor({
   envVars,
   stackName,
   detectedEnvVars = [],
+  changed = [],
 }: {
   envVars: EnvEntry[];
   stackName: string;
   detectedEnvVars?: string[];
+  changed?: string[];
 }) {
   const serverValues = useMemo(() => envVars.map(rowForEnv), [envVars]);
   const { entries, setEntries, update, touch, saveMutation, handleSave } =
@@ -199,6 +201,11 @@ export default function StackEnvEditor({
                   <path d="M4 4l8 8M12 4l-8 8" />
                 </Icon>
               </button>
+              {changed.includes(entry.key) && (
+                <p className="text-text-secondary basis-full text-xs">
+                  Changed since the last deploy
+                </p>
+              )}
             </div>
           );
         })}

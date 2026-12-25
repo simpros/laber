@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { statusColor, containerStatusBg, longAge, timeAgo } from "./utils";
+import { statusColor, longAge, timeAgo } from "./utils";
 
 describe("statusColor", () => {
   it("returns success class for running state", () => {
@@ -20,38 +20,6 @@ describe("statusColor", () => {
 
   it("returns danger class for any unrecognized state", () => {
     expect(statusColor("something-else")).toBe("text-danger");
-  });
-});
-
-describe("containerStatusBg", () => {
-  it("returns success bg for running state", () => {
-    expect(containerStatusBg("running")).toBe(
-      "bg-success/10 border-success/20"
-    );
-  });
-
-  it("returns warning bg for exited state", () => {
-    expect(containerStatusBg("exited")).toBe(
-      "bg-warning/10 border-warning/20"
-    );
-  });
-
-  it("returns warning bg for stopped state", () => {
-    expect(containerStatusBg("stopped")).toBe(
-      "bg-warning/10 border-warning/20"
-    );
-  });
-
-  it("returns danger bg for unknown state", () => {
-    expect(containerStatusBg("unknown")).toBe(
-      "bg-danger/10 border-danger/20"
-    );
-  });
-
-  it("returns danger bg for any unrecognized state", () => {
-    expect(containerStatusBg("dead")).toBe(
-      "bg-danger/10 border-danger/20"
-    );
   });
 });
 

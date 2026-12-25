@@ -1,17 +1,7 @@
 import { useMutationState, useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "@/lib/api";
-import {
-  STACK_PENDING_LABEL,
-  stackPrimaryAction,
-  type StackAction,
-  type StackLike,
-} from "@/lib/stack-state";
-import {
-  queryKeys,
-  useApiMutation,
-  useLifecycleAction,
-  type LifecycleActionItem,
-} from "./actions";
+import type { StackAction } from "@/lib/stack-state";
+import { queryKeys, useApiMutation, useLifecycleAction } from "./actions";
 
 export type { StackAction };
 
@@ -38,10 +28,6 @@ export type StackDeploymentLog = NonNullable<
   ReturnType<typeof useStackDetail>["data"]
 >["logs"][number];
 
-export type StackPinInfo = NonNullable<
-  NonNullable<ReturnType<typeof useStackDetail>["data"]>["pin"]
->;
-
 export type StackCommit = {
   sha: string;
   subject: string;
@@ -57,23 +43,6 @@ export function useStackCommits(name: string, enabled: boolean) {
     },
     enabled,
   });
-}
-
-export function stackPinSave(name: string) {
-  return {
-    mutationFn: async (commit: string | null): Promise<string> => {
-      const res = await api.api.stacks({ name }).pin.put({ commit });
-      const stack = unwrap(res);
-      return commit !== null
-        ? `Fixiert auf ${stack.pinnedCommit?.slice(0, 7) ?? commit.slice(0, 7)}.`
-        : "Fixierung gelöst.";
-    },
-    invalidate: [
-      queryKeys.stack(name),
-      queryKeys.stacks,
-      queryKeys.dashboard,
-    ],
-  };
 }
 
 export function useSetStackPin(name: string) {
@@ -134,38 +103,6 @@ export function useStackAction(name: string) {
     pendingAction,
     isPending: pendingAction !== undefined,
   };
-}
-
-export function stackLifecycleActions(
-  stack: StackLike,
-  live: { running: boolean; hasContainers: boolean }
-): LifecycleActionItem<StackAction>[] {
-  const disabled = !stack.state;
-  return [
-    { ...stackPrimaryAction(stack, live.running), disabled },
-    // Exited containers still block a host change until stop removes them.
-    ...(live.hasContainers
-      ? [
-          {
-            action: "stop",
-            label: "Stop",
-            pendingLabel: STACK_PENDING_LABEL.stop,
-            variant: "danger",
-            disabled,
-          } as const,
-        ]
-      : []),
-  ];
-}
-
-export function stackIsRunning(detail: {
-  containers: { state: string }[];
-  stack: { status: string };
-}): boolean {
-  if (detail.containers.length > 0) {
-    return detail.containers.some((c) => c.state === "running");
-  }
-  return detail.stack.status === "deployed";
 }
 
 export type StackEnvPayload = Array<{

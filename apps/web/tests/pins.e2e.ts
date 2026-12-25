@@ -70,27 +70,40 @@ test.describe("Stack commit pins", () => {
       const stack = body.stacks.find((s) => s.repositoryId === repo.id)!;
       const stackName = stack.name;
 
+      // Activity started by parallel specs opens a panel over this page.
+      await page.route("**/api/activity/stream", (route) => route.abort());
       await page.goto(`/stacks/${encodeURIComponent(stackName)}`);
-      await expect(page.getByText("Nicht fixiert")).toBeVisible();
+      const board = page.getByRole("region", { name: "Stack state" });
+      const dialog = page.getByRole("dialog", { name: /^Source for / });
+      await expect(board).toContainText("Not deployed");
+      await expect(board).toContainText("Follows main");
 
-      await page.getByRole("button", { name: "Commit fixieren" }).click();
-      await page.locator("#pin-commit-sha").fill(oldSha);
-      await page
-        .getByRole("button", { name: "Diesen Commit fixieren" })
-        .click();
+      await board.getByRole("button", { name: "Pin a commit" }).click();
+      await dialog
+        .getByLabel("Commit SHA, all 40 characters")
+        .fill(oldSha);
+      await dialog.getByRole("button", { name: "Pin commit" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(board).toContainText(`Pinned to ${oldSha.slice(0, 7)}`);
 
+      await page.getByRole("tab", { name: "Compose" }).click();
+      await expect(page.getByText("image: nginx:old")).toBeVisible();
       await expect(
-        page.getByText("Fixiert auf", { exact: true })
+        page.getByText(
+          "Pinned stacks can't be edited. Unpin to edit this file."
+        )
       ).toBeVisible();
       await expect(
-        page.getByText(oldSha.slice(0, 7), { exact: true })
-      ).toBeVisible();
-      await expect(
-        page.getByText("1 Commit hinter main (Stack-Pfad)")
-      ).toBeVisible();
+        page.getByRole("button", { name: "Edit" })
+      ).toBeDisabled();
 
-      await page.getByRole("button", { name: "Fixierung lösen" }).click();
-      await expect(page.getByText("Nicht fixiert")).toBeVisible();
+      await board.getByRole("button", { name: "Change pin" }).click();
+      await dialog.getByRole("button", { name: "Follow main" }).click();
+      await expect(board).toContainText("Follows main");
+      await expect(page.getByText("image: nginx:new")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Edit" })
+      ).toBeEnabled();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
