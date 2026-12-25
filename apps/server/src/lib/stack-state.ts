@@ -1,5 +1,5 @@
-import { readFileSync } from "fs";
-import { join } from "path";
+import { existsSync, readFileSync } from "fs";
+import { dirname, join } from "path";
 import { eq, inArray } from "drizzle-orm";
 import {
   db,
@@ -8,6 +8,9 @@ import {
   stackSecrets,
   stacks,
 } from "@laber/db";
+import { errorMessage, getLogger } from "@laber/logging";
+import { resolveStackInterpolationEnv } from "./compose-interpolation";
+import { parseComposeDocument } from "./compose-parse";
 import {
   COMPOSE_FILE_CANDIDATES,
   getComposePathInDir,
@@ -22,6 +25,7 @@ import {
   newestCommitTouchingPath,
   readFileAtCommit,
 } from "./git";
+import { getNewerImages, listCheckableImages } from "./image-updates";
 import { getRepoRemote } from "./repo-remote";
 import type { HostRow } from "./ssh-host";
 import {
@@ -31,6 +35,8 @@ import {
   type StackStateWire,
   type StackWire,
 } from "./wire";
+
+const logger = getLogger("server", "stack-state");
 
 const MAX_PENDING_COMMITS = 20;
 const MAX_DIFF_BYTES = 64 * 1024;
@@ -132,10 +138,53 @@ async function findComposeChange(
   return versions.deployed.equals(versions.current) ? null : versions;
 }
 
+async function loadNewerImages(
+  stack: StackRow,
+  host: HostRow | null,
+  options: { refresh: boolean }
+): Promise<string[]> {
+  try {
+    const content = await readCurrentCompose(
+      getRepoDir(stack.repositoryId),
+      stack
+    );
+    if (!content) return [];
+    const composePath = join(
+      getStackRootDir(stack.repositoryId, stack.pinnedCommit),
+      stack.relativePath,
+      stack.composeFile
+    );
+    const { doc } = parseComposeDocument(
+      content.toString("utf-8"),
+      composePath
+    );
+    const env = await resolveStackInterpolationEnv(stack);
+    // Without variables of its own, compose reads a .env next to the file.
+    const usesDotEnv =
+      Object.keys(env).length === 0 &&
+      existsSync(join(dirname(composePath), ".env"));
+    return await getNewerImages(
+      {
+        stackId: stack.id,
+        host,
+        images: listCheckableImages(doc, usesDotEnv ? null : env),
+      },
+      options
+    );
+  } catch (e) {
+    logger.debug("Image check failed for stack {stack}: {error}", {
+      stack: stack.name,
+      error: errorMessage(e),
+    });
+    return [];
+  }
+}
+
 async function loadStackState(
   stack: StackRow,
   remote: RepositoryRemoteWire,
-  changed: { env: string[]; secrets: string[] }
+  changed: { env: string[]; secrets: string[] },
+  newerImages: string[]
 ): Promise<{ state: StackStateWire; compose: ComposeVersions | null }> {
   const repoDir = getRepoDir(stack.repositoryId);
   const path = stack.relativePath;
@@ -197,7 +246,7 @@ async function loadStackState(
       composeChanged: compose !== null,
       envChanged: changed.env,
       secretsChanged: changed.secrets,
-      newerImages: [],
+      newerImages,
       behindMain,
       incomingCommits,
     },
@@ -220,10 +269,17 @@ function namesChangedSinceDeploy(
 }
 
 export async function loadStackWires(
-  rows: { stack: StackRow; host: Pick<HostRow, "name"> | null }[],
+  rows: { stack: StackRow; host: HostRow | null }[],
   options: { refreshRemote: boolean }
 ): Promise<LoadedStackWire[]> {
   if (rows.length === 0) return [];
+  // All started up front, so a list waits for one budget and not one per batch.
+  const newerImages = new Map(
+    rows.map(({ stack, host }) => [
+      stack.id,
+      loadNewerImages(stack, host, { refresh: options.refreshRemote }),
+    ])
+  );
   const stackIds = rows.map(({ stack }) => stack.id);
   const repoIds = [
     ...new Set(rows.map(({ stack }) => stack.repositoryId)),
@@ -277,7 +333,8 @@ export async function loadStackWires(
       {
         env: namesChangedSinceDeploy(envRows, stack),
         secrets: namesChangedSinceDeploy(secretRows, stack),
-      }
+      },
+      (await newerImages.get(stack.id)) ?? []
     );
     return { wire: toWireStack(stack, host, state), compose };
   };
@@ -349,10 +406,11 @@ export function stacksWithNewWork(
     .sort();
 }
 
-// For mutation responses: reads the cached origin state, never the network.
+// For mutation responses: reads the cached origin and image state, never the
+// network.
 export async function loadStackWire(
   stack: StackRow,
-  host: Pick<HostRow, "name"> | null
+  host: HostRow | null
 ): Promise<StackWire> {
   const [loaded] = await loadStackWires([{ stack, host }], {
     refreshRemote: false,

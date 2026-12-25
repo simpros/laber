@@ -9,7 +9,7 @@ import {
   type HostRow,
   type SshConnection,
 } from "./ssh-host";
-import type { ContainerInfo } from "./types";
+import type { ContainerInfo, ImageInfo } from "./types";
 
 const QUERY_TIMEOUT_MS = 30_000;
 const PROBE_TIMEOUT_MS = 15_000;
@@ -110,6 +110,44 @@ export async function listRemoteContainers(
       `Could not read the container list from host ${host.name}: ${errorMessage(e)}`
     );
   }
+}
+
+// Leaves out images the host does not hold.
+export async function inspectRemoteImages(
+  host: HostRow,
+  images: string[],
+  timeoutMs: number
+): Promise<ImageInfo[]> {
+  const result = await runSsh(
+    host,
+    remoteCommand([
+      "docker",
+      "image",
+      "inspect",
+      "--format",
+      '{"repoTags":{{json .RepoTags}},"repoDigests":{{json .RepoDigests}}}',
+      ...images,
+    ]),
+    { timeoutMs }
+  );
+  // One missing image makes docker exit with 1 after printing the others.
+  if (result.timedOut || result.exitCode > 1) {
+    throw new ActionFailedError(
+      `Could not inspect images on host ${host.name}: ${sshFailureReason(result)}`
+    );
+  }
+  return result.stdout
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => {
+      const row = JSON.parse(line) as {
+        [K in keyof ImageInfo]: ImageInfo[K] | null;
+      };
+      return {
+        repoTags: row.repoTags ?? [],
+        repoDigests: row.repoDigests ?? [],
+      };
+    });
 }
 
 function logsCommand(options: {

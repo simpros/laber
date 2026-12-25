@@ -1,7 +1,7 @@
 import { chmodSync, createWriteStream, rmSync } from "fs";
 import { pipeline } from "stream/promises";
 import Docker from "dockerode";
-import type { ContainerInfo } from "./types";
+import type { ContainerInfo, ImageInfo } from "./types";
 import {
   selectTraefikContainer,
   TRAEFIK_SERVICE_LABEL_FILTER,
@@ -54,6 +54,14 @@ export function inspectContainer(
   containerId: string
 ): Promise<Docker.ContainerInspectInfo> {
   return getDocker().getContainer(containerId).inspect();
+}
+
+export async function inspectImage(image: string): Promise<ImageInfo> {
+  const info = await getDocker().getImage(image).inspect();
+  return {
+    repoTags: info.RepoTags ?? [],
+    repoDigests: info.RepoDigests ?? [],
+  };
 }
 
 export async function pullImage(image: string): Promise<void> {

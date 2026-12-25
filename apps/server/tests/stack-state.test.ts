@@ -2,6 +2,7 @@ import "./setup";
 import {
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -32,6 +33,7 @@ import { app } from "../src/app";
 import { getRepoDir, getRepoPinsDir } from "../src/lib/config";
 import { ActionFailedError } from "../src/lib/errors";
 import { fetchOriginCommit, pullRepo } from "../src/lib/git";
+import { setUpstreamDigestResolver } from "../src/lib/image-updates";
 import type {
   RepositoryWire,
   StackStateWire,
@@ -54,6 +56,7 @@ beforeAll(async () => {
 afterEach(async () => {
   setSystemTime();
   resetDockerStub();
+  setUpstreamDigestResolver(null);
   const rows = await db.select().from(repositories);
   for (const row of rows) {
     if (!row.name.startsWith("state-test")) continue;
@@ -462,6 +465,72 @@ describe("stack state", () => {
     expect(state.deployedCommit).toBe(lost);
     expect(state.pendingCommits).toEqual([]);
     expect(state.composeChanged).toBe(false);
+  });
+});
+
+describe("newer images", () => {
+  const digest = (char: string) => `sha256:${char.repeat(64)}`;
+  let held = digest("a");
+
+  beforeEach(() => {
+    held = digest("a");
+    dockerStub.inspectImage = async () => ({
+      repoTags: [],
+      repoDigests: [`nginx@${held}`, `redis@${digest("b")}`],
+    });
+  });
+
+  it("names the service until a pull brings the image", async () => {
+    setUpstreamDigestResolver(async () => digest("b"));
+    await setup();
+    expect((await stateOf()).newerImages).toEqual(["web"]);
+    expect((await stateOf(OTHER)).newerImages).toEqual([]);
+
+    dockerStub.runComposeCommand = async () => {
+      held = digest("b");
+      return { output: "pulled\n" };
+    };
+    await mutate(`/api/stacks/${STACK}/pull`, "POST");
+    expect((await stateOf()).newerImages).toEqual([]);
+  });
+
+  it("checks again after a deploy", async () => {
+    setUpstreamDigestResolver(async () => digest("b"));
+    await setup();
+    expect((await stateOf()).newerImages).toEqual(["web"]);
+    dockerStub.runComposeCommand = async () => {
+      held = digest("b");
+      return { output: "deployed\n" };
+    };
+    await deploy();
+    expect((await stateOf()).newerImages).toEqual([]);
+  });
+
+  it("resolves the image with the stack's variables", async () => {
+    const asked: string[] = [];
+    setUpstreamDigestResolver(async ({ tag }) => {
+      asked.push(tag);
+      return digest("b");
+    });
+    await setup();
+    await mutate(`/api/stacks/${STACK}/compose`, "PUT", {
+      content: composeFor("nginx:${TAG:-1}"),
+    });
+    await mutate(`/api/stacks/${STACK}/env`, "PUT", {
+      entries: [{ key: "TAG", value: "9", isSecret: false }],
+    });
+    expect((await stateOf()).newerImages).toEqual(["web"]);
+    expect(asked).toContain("9");
+    expect(asked).not.toContain("");
+  });
+
+  it("answers within one budget while no registry responds", async () => {
+    setUpstreamDigestResolver(() => new Promise(() => {}));
+    await setup();
+    const started = performance.now();
+    const list = await get<StackWire[]>("/api/stacks");
+    expect(performance.now() - started).toBeLessThan(7_000);
+    for (const { state } of list) expect(state.newerImages).toEqual([]);
   });
 });
 

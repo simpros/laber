@@ -105,6 +105,11 @@ docker compose -f docker-compose.prod.yml up -d
 - The server needs `/var/run/docker.sock` to manage stacks.
 - The System page asks `ghcr.io` for the latest published version, without
   credentials. If the registry is unreachable, only that check fails.
+- For each stack, laber asks the registries of its images whether a tag has a
+  newer digest than the image on the stack's host, at most every 10 minutes per
+  stack. It uses the `auth` entries of its Docker `config.json`
+  (`DOCKER_CONFIG`, default `~/.docker`), not credential helpers. Images it
+  cannot check are not reported.
 - The System page can also install that version: laber pulls the image, then a
   detached `laber-update-<version>-<timestamp>` container rewrites the version
   pin and runs `docker compose up -d --no-deps` for the service. This needs a
