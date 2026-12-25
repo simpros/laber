@@ -79,7 +79,7 @@ describe("listCheckableImages", () => {
       env
     );
 
-  it("skips built, digest-pinned, never-pulled and image-less services", () => {
+  it("skips built, digest-pinned, image-less and not re-pulled services", () => {
     expect(
       list(
         [
@@ -88,6 +88,8 @@ describe("listCheckableImages", () => {
           "  only_build: { build: . }",
           `  pinned: { image: "nginx:1@${OLD}" }`,
           "  local: { image: app:1, pull_policy: never }",
+          "  missing: { image: app:1, pull_policy: missing }",
+          "  if_not_present: { image: app:1, pull_policy: if_not_present }",
           '  empty: { image: "" }',
         ].join("\n"),
         {}

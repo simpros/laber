@@ -17,6 +17,14 @@ const logger = getLogger("server", "image-updates");
 const CACHE_TTL_MS = 10 * 60_000;
 // Covers one whole stack: the host's image state and every registry request.
 const BUDGET_MS = 5_000;
+// `compose pull` keeps a present image under these policies, so a claim could
+// never be resolved. It does replace `:latest` under the last two; that is missed.
+const UNRESOLVABLE_PULL_POLICIES = new Set<unknown>([
+  "never",
+  "build",
+  "missing",
+  "if_not_present",
+]);
 
 export type ServiceImage = { service: string; image: string };
 
@@ -51,8 +59,7 @@ export function listCheckableImages(
   for (const [service, definition] of Object.entries(doc.services)) {
     const { image, build, pull_policy: pullPolicy } = definition;
     if (!image || build !== undefined) continue;
-    // Compose never pulls these, so a claim could never be resolved.
-    if (pullPolicy === "never" || pullPolicy === "build") continue;
+    if (UNRESOLVABLE_PULL_POLICIES.has(pullPolicy)) continue;
     if (env === null && image.includes("$")) continue;
     let ref: ImageRef | null;
     try {
