@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "fs";
 import { hostname } from "os";
-import { dirname, isAbsolute, join } from "path";
+import { dirname, isAbsolute, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import * as v from "valibot";
 import { parse } from "yaml";
@@ -30,10 +30,12 @@ import {
   RELEASE_TAG,
 } from "./update-check";
 import {
+  readEnvPin,
   rewriteImagePin,
   updateLogPath,
   updateStatePath,
   writeUpdateState,
+  type PinMode,
   type UpdatePlan,
   type UpdateState,
 } from "./update-helper";
@@ -42,6 +44,7 @@ import { getLaberVersion } from "./version";
 const logger = getLogger("server", "self-update");
 
 const IMAGE = "ghcr.io/simpros/laber";
+const ENV_PINNED_TAG = /^\$\{LABER_VERSION(?::[?-][^}]*)?\}$/;
 const DOCKER_SOCKET = "/var/run/docker.sock";
 const READ_TIMEOUT_MS = 30_000;
 const SYSTEM_DIR = join(DATA_DIR, "system");
@@ -58,6 +61,7 @@ const stateSchema = v.object({
   finishedAt: v.optional(v.number()),
   status: v.picklist(["pulling", "restarting", "succeeded", "failed"]),
   helper: v.string(),
+  pinMode: v.optional(v.picklist(["literal", "env"])),
   error: v.optional(v.string()),
 });
 
@@ -68,14 +72,18 @@ const composeSchema = v.looseObject({
   ),
 });
 
-type Deployment = Pick<
-  UpdatePlan,
-  "composePath" | "project" | "service"
-> & { env: Record<string, string> };
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+type Deployment = {
+  plan: DistributiveOmit<UpdatePlan, "to" | "envFile" | "systemDir">;
+  env: Record<string, string>;
+};
 
 function hostSideError(reason: string): ActionFailedError {
   return new ActionFailedError(
-    `laber cannot update itself: ${reason}. Update it on the host instead: change the image tag in laber's compose file and run "docker compose up -d" there.`
+    `laber cannot update itself: ${reason}. Update it on the host instead: change the version pin (LABER_VERSION in laber's env file, or the image tag in its compose file) and run "docker compose up -d" there.`
   );
 }
 
@@ -175,7 +183,8 @@ function collectPassThroughKeys(
 
 export function deriveInterpolationEnv(
   keys: readonly string[],
-  containerEnv: Readonly<Record<string, string | undefined>>
+  containerEnv: Readonly<Record<string, string | undefined>>,
+  targetVersion?: string
 ): Record<string, string> {
   const derive: Record<string, () => string | undefined> = {
     BETTER_AUTH_SECRET: () => containerEnv.BETTER_AUTH_SECRET,
@@ -185,6 +194,7 @@ export function deriveInterpolationEnv(
       )?.[1],
     LABER_DATA_DIR: () =>
       containerEnv.HOST_DATA_DIR || containerEnv.DATA_DIR,
+    LABER_VERSION: () => targetVersion,
   };
   const env: Record<string, string> = {};
   for (const key of keys) {
@@ -252,7 +262,11 @@ async function readHostFile(path: string, image: string): Promise<string> {
   return result.stdout;
 }
 
-function analyzeCompose(content: string, path: string, service: string) {
+export function analyzeCompose(
+  content: string,
+  path: string,
+  service: string
+): { pinMode: PinMode; keys: string[] } {
   let document: unknown;
   try {
     // Compose applies `<<` merges, which can add variables or `extends`.
@@ -279,16 +293,16 @@ function analyzeCompose(content: string, path: string, service: string) {
   if (definition.env_file !== undefined) {
     throw hostSideError(`service "${service}" in ${path} uses env_file`);
   }
-  const { image } = definition;
-  if (
-    !image?.startsWith(`${IMAGE}:`) ||
-    !RELEASE_TAG.test(image.slice(IMAGE.length + 1))
-  ) {
+  const tag = definition.image?.startsWith(`${IMAGE}:`)
+    ? definition.image.slice(IMAGE.length + 1)
+    : "";
+  const isEnvPinned = ENV_PINNED_TAG.test(tag);
+  if (!isEnvPinned && !RELEASE_TAG.test(tag)) {
     throw hostSideError(
-      `service "${service}" in ${path} is not pinned to ${IMAGE}:<version>`
+      `service "${service}" in ${path} is not pinned to ${IMAGE}:<version> or ${IMAGE}:\${LABER_VERSION}`
     );
   }
-  return [
+  const keys = [
     ...collectInterpolationKeys([
       definition,
       networks,
@@ -298,9 +312,10 @@ function analyzeCompose(content: string, path: string, service: string) {
     ]),
     ...collectPassThroughKeys(definition.environment, configs, secrets),
   ];
+  return { pinMode: isEnvPinned ? "env" : "literal", keys };
 }
 
-async function discoverDeployment(target: string): Promise<Deployment> {
+async function inspectDeployment() {
   let info: Awaited<ReturnType<typeof inspectContainer>>;
   try {
     // Docker sets the hostname to the container id unless told otherwise.
@@ -339,21 +354,99 @@ async function discoverDeployment(target: string): Promise<Deployment> {
     );
   }
   const content = await readHostFile(composePath, info.Image);
-  const keys = analyzeCompose(content, composePath, service);
+  return {
+    info,
+    composePath,
+    project,
+    service,
+    content,
+    ...analyzeCompose(content, composePath, service),
+  };
+}
+
+function locatePinnedEnvFile(
+  label: string | undefined,
+  composePath: string
+): string {
+  if (!label) {
+    throw hostSideError(
+      "its compose file reads LABER_VERSION, but it was not started with --env-file"
+    );
+  }
+  if (label.includes(",")) {
+    throw hostSideError("it was started with more than one --env-file");
+  }
+  if (!isAbsolute(label)) {
+    throw hostSideError(`the env file path ${label} is relative`);
+  }
+  const path = resolve(label);
+  // The helper can only write to the compose file's directory.
+  if (!isWithin(dirname(composePath), path)) {
+    throw hostSideError(
+      `the env file ${path} it was started with is outside ${dirname(composePath)}`
+    );
+  }
+  return path;
+}
+
+async function checkEnvPin(
+  path: string,
+  image: string,
+  current: string
+): Promise<void> {
+  const content = await readHostFile(path, image);
+  let pinned: string;
   try {
-    rewriteImagePin(content, service, target);
+    pinned = readEnvPin(content);
+  } catch (e) {
+    throw hostSideError(
+      `${path} does not pin the running version ${current} (${errorMessage(e)})`
+    );
+  }
+  if (pinned !== current) {
+    throw hostSideError(
+      `${path} sets LABER_VERSION to ${pinned}, but the running version is ${current}`
+    );
+  }
+}
+
+async function discoverDeployment(
+  current: string,
+  target: string
+): Promise<Deployment> {
+  const { info, content, keys, pinMode, ...location } =
+    await inspectDeployment();
+  const containerEnv = parseContainerEnv(info.Config.Env ?? []);
+  if (pinMode === "env") {
+    const pinnedEnvFile = locatePinnedEnvFile(
+      info.Config.Labels["com.docker.compose.project.environment_file"],
+      location.composePath
+    );
+    await checkEnvPin(pinnedEnvFile, info.Image, current);
+    return {
+      plan: { ...location, pinMode, pinnedEnvFile },
+      env: deriveInterpolationEnv(keys, containerEnv, target),
+    };
+  }
+  try {
+    rewriteImagePin(content, location.service, target);
   } catch (e) {
     throw hostSideError(errorMessage(e));
   }
   return {
-    composePath,
-    project,
-    service,
-    env: deriveInterpolationEnv(
-      keys,
-      parseContainerEnv(info.Config.Env ?? [])
-    ),
+    plan: { ...location, pinMode },
+    env: deriveInterpolationEnv(keys, containerEnv),
   };
+}
+
+// Null when laber cannot update itself; starting an update reports why.
+export async function getPinMode(): Promise<PinMode | null> {
+  try {
+    return (await inspectDeployment()).pinMode;
+  } catch (e) {
+    if (e instanceof ActionFailedError) return null;
+    throw e;
+  }
 }
 
 // --- State ---
@@ -413,7 +506,7 @@ export async function getUpdateState(): Promise<UpdateState | null> {
 
 async function launchHelper(
   state: UpdateState,
-  { env, ...deployment }: Deployment
+  { env, plan: deployment }: Deployment
 ): Promise<void> {
   const envFile = join(SYSTEM_DIR, `update-${state.to}.env`);
   const script = join(SYSTEM_DIR, "update-helper.ts");
@@ -424,7 +517,9 @@ async function launchHelper(
     systemDir: SYSTEM_DIR,
   };
   try {
-    writeFileSync(envFile, `${serializeEnvFile(env)}\n`, { mode: 0o600 });
+    const values =
+      plan.pinMode === "env" ? JSON.stringify(env) : serializeEnvFile(env);
+    writeFileSync(envFile, `${values}\n`, { mode: 0o600 });
     chmodSync(envFile, 0o600);
     copyFileSync(HELPER_SOURCE, script);
     const { exitCode, stderr } = await spawnDocker([
@@ -461,7 +556,7 @@ async function performUpdate(requested: string | undefined) {
   }
   const from = getLaberVersion();
   const to = await resolveTarget(requested, from);
-  const deployment = await discoverDeployment(to);
+  const deployment = await discoverDeployment(from, to);
 
   const startedAt = Date.now();
   const state: UpdateState = {
@@ -470,6 +565,7 @@ async function performUpdate(requested: string | undefined) {
     startedAt,
     status: "pulling",
     helper: `laber-update-${to}-${startedAt}`,
+    pinMode: deployment.plan.pinMode,
   };
   mkdirSync(SYSTEM_DIR, { recursive: true });
   writeUpdateState(SYSTEM_DIR, state);

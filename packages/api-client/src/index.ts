@@ -21,6 +21,7 @@ export type {
   CoreKey,
   HostWire,
   LocalHostWire,
+  PinMode,
   RecipeFieldKind,
   RecipeFieldMeta,
   RecipeMeta,

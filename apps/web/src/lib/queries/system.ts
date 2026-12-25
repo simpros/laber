@@ -60,6 +60,14 @@ export function useSystemUpdate({
   });
 }
 
+export function useUpdatePin({ enabled }: { enabled: boolean }) {
+  return useQuery({
+    queryKey: queryKeys.systemUpdatePin,
+    queryFn: async () => unwrap(await api.api.system.update.pin.get()),
+    enabled,
+  });
+}
+
 export function useStartUpdate() {
   return useApiMutation({
     mutationFn: async (version: string) =>

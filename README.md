@@ -106,16 +106,37 @@ docker compose -f docker-compose.prod.yml up -d
 - The System page asks `ghcr.io` for the latest published version, without
   credentials. If the registry is unreachable, only that check fails.
 - The System page can also install that version: laber pulls the image, then a
-  detached `laber-update-<version>-<timestamp>` container rewrites the image
-  pin in laber's compose file and runs `docker compose up -d --no-deps` for the
-  service. This needs a single compose file that pins
-  `ghcr.io/simpros/laber:<version>`, `DATA_DIR` bind-mounted from the same host
-  path, and no variables other than `ROOT_DOMAIN`, `BETTER_AUTH_SECRET` and
-  `LABER_DATA_DIR`, including variables passed through by name without a value.
+  detached `laber-update-<version>-<timestamp>` container rewrites the version
+  pin and runs `docker compose up -d --no-deps` for the service. This needs a
+  single compose file with one of the pins below, `DATA_DIR` bind-mounted from
+  the same host path, and no variables other than `ROOT_DOMAIN`,
+  `BETTER_AUTH_SECRET`, `LABER_DATA_DIR` and, for the env pin, `LABER_VERSION`,
+  including variables passed through by name without a value.
   The laber service must not use `env_file`.
   Other setups, including `docker-compose.prod.yml` with its `latest` tag and
-  named volume, are updated on the host. The pin edit is not committed for you.
+  named volume, are updated on the host.
   The log is in `<DATA_DIR>/system/update.log`.
+  - **Env pin (recommended):** the compose file stays static and only the
+    `LABER_VERSION=` line of the env file changes:
+
+    ```yaml
+    image: ghcr.io/simpros/laber:${LABER_VERSION:?LABER_VERSION is required}
+    ```
+
+    ```sh
+    # laber/environment.env contains LABER_VERSION=<version>
+    docker compose -f laber/docker-compose.yaml --env-file laber/environment.env up -d
+    ```
+
+    Pass exactly one `--env-file`, in the compose file's directory or below it,
+    with one `LABER_VERSION=<version>` line that matches the running version.
+    Renovate no longer manages the laber version in this form. When you switch
+    from a literal pin, add `--force-recreate` once: Compose does not update
+    the env file path it recorded on a container that is otherwise unchanged.
+
+  - **Literal pin:** with `image: ghcr.io/simpros/laber:<version>`, the update
+    edits the compose file itself. If the file is tracked in git, that leaves an
+    uncommitted change for you to commit.
 - Set `HOST_DATA_DIR` to the host path holding your Traefik dynamic config
   (`<HOST_DATA_DIR>/core/dynamic` is mounted into the core proxy); the default
   is `/data`, which must exist on the Docker host rather than only inside the

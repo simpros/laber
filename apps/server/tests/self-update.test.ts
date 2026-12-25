@@ -8,11 +8,14 @@ import {
   it,
 } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "fs";
 import { hostname } from "os";
@@ -21,11 +24,13 @@ import type { ContainerInspectInfo } from "dockerode";
 import { app } from "../src/app";
 import { DATA_DIR } from "../src/lib/config";
 import {
+  analyzeCompose,
   collectInterpolationKeys,
   deriveInterpolationEnv,
 } from "../src/lib/self-update";
 import {
   applyUpdate,
+  rewriteEnvPin,
   rewriteImagePin,
   writeUpdateState,
   type UpdatePlan,
@@ -61,12 +66,27 @@ const UPDATED = COMPOSE.replace(
   '"ghcr.io/simpros/laber:0.10.0" #'
 );
 
+const ENV_PATH = "/srv/homelab/laber/environment.env";
+const ENV_LABEL = "com.docker.compose.project.environment_file";
+const ENV_PINNED_COMPOSE = COMPOSE.replace(
+  '"ghcr.io/simpros/laber:0.9.0" #',
+  '"ghcr.io/simpros/laber:${LABER_VERSION:?LABER_VERSION is required}" #'
+);
+const PINNED_ENV = `# LABER_VERSION=0.0.1
+ROOT_DOMAIN=example.com
+LABER_VERSION="0.9.0" # written by laber
+OTHER_LABER_VERSION=0.9.0
+BETTER_AUTH_SECRET='s3cret=$x'
+`;
+const UPDATED_ENV = PINNED_ENV.replace('"0.9.0"', '"0.10.0"');
+
 const originalFetch = globalThis.fetch;
 const originalVersion = process.env.LABER_VERSION;
 
 let cookie: string;
 let tags: string[];
 let compose: string;
+let pinnedEnv: string;
 let calls: string[];
 let dockerRuns: string[][];
 
@@ -107,6 +127,7 @@ beforeEach(() => {
   rmSync(SYSTEM_DIR, { recursive: true, force: true });
   tags = ["0.8.0", "0.9.0", "0.9.1", "0.10.0", "latest"];
   compose = COMPOSE;
+  pinnedEnv = PINNED_ENV;
   calls = [];
   dockerRuns = [];
   globalThis.fetch = (async (input: string | URL) =>
@@ -125,7 +146,11 @@ beforeEach(() => {
     dockerRuns.push(args);
     return {
       exitCode: 0,
-      stdout: isReader(args) ? compose : "",
+      stdout: !isReader(args)
+        ? ""
+        : args.at(-1) === ENV_PATH
+          ? pinnedEnv
+          : compose,
       stderr: "",
     };
   };
@@ -155,6 +180,14 @@ async function getUpdate() {
   return (await res.json()) as {
     update: UpdateState | null;
     logPath: string;
+  };
+}
+
+function arrangeEnvPin(label: string | undefined = ENV_PATH) {
+  compose = ENV_PINNED_COMPOSE;
+  dockerStub.inspectContainer = async (id) => {
+    calls.push(`inspect ${id}`);
+    return inspectInfo(label === undefined ? {} : { [ENV_LABEL]: label });
   };
 }
 
@@ -212,6 +245,78 @@ describe("rewriteImagePin", () => {
   });
 });
 
+describe("rewriteEnvPin", () => {
+  it("changes only the pin, keeping quotes, comments and other keys", () => {
+    expect(rewriteEnvPin(PINNED_ENV, "0.10.0")).toBe(UPDATED_ENV);
+  });
+
+  it.each([
+    ["no quotes", "LABER_VERSION=0.9.0"],
+    ["single quotes", "LABER_VERSION='0.9.0'"],
+    ["an export prefix", "export LABER_VERSION=0.9.0"],
+    ["CRLF line endings", "A=1\r\nLABER_VERSION=0.9.0 # pin\r\nB=2\r\n"],
+  ])("handles %s", (_name, content) => {
+    expect(rewriteEnvPin(content, "1.0.0")).toBe(
+      content.replace("0.9.0", "1.0.0")
+    );
+  });
+
+  it.each([
+    ["no pin", "A=1\n#LABER_VERSION=0.9.0\n", "found 0"],
+    ["two pins", "LABER_VERSION=0.9.0\nLABER_VERSION=0.9.0\n", "found 2"],
+    [
+      "a second assignment in another form",
+      "LABER_VERSION=0.9.0\nexport LABER_VERSION=latest\n",
+      "found 2",
+    ],
+    ["a tag name", "LABER_VERSION=latest\n", '"LABER_VERSION=latest"'],
+    ["an empty value", "LABER_VERSION=\n", '"LABER_VERSION="'],
+    ["unbalanced quotes", 'LABER_VERSION="0.9.0\n', "Expected"],
+  ])("aborts on %s", (_name, content, message) => {
+    expect(() => rewriteEnvPin(content, "1.0.0")).toThrow(message);
+  });
+});
+
+describe("analyzeCompose", () => {
+  const analyze = (image: string) =>
+    analyzeCompose(
+      `services:\n  laber:\n    image: ${image}\n`,
+      COMPOSE_PATH,
+      "laber"
+    );
+
+  it.each([
+    "ghcr.io/simpros/laber:${LABER_VERSION}",
+    "ghcr.io/simpros/laber:${LABER_VERSION:?LABER_VERSION is required}",
+    "'ghcr.io/simpros/laber:${LABER_VERSION:-0.9.0}'",
+    '"ghcr.io/simpros/laber:${LABER_VERSION}"',
+  ])("accepts the env pin %s", (image) => {
+    expect(analyze(image)).toEqual({
+      pinMode: "env",
+      keys: ["LABER_VERSION"],
+    });
+  });
+
+  it("accepts a literal pin", () => {
+    expect(analyze("ghcr.io/simpros/laber:0.9.0")).toEqual({
+      pinMode: "literal",
+      keys: [],
+    });
+  });
+
+  it.each([
+    "ghcr.io/simpros/laber:${OTHER_VERSION}",
+    "ghcr.io/simpros/laber:${LABER_VERSION}-debug",
+    "ghcr.io/simpros/laber:v${LABER_VERSION}",
+    "ghcr.io/simpros/laber:${LABER_VERSION:+0.9.0}",
+    "ghcr.io/simpros/laber:${LABER_VERSION:-${OTHER}}",
+    "ghcr.io/other/laber:${LABER_VERSION}",
+    "${IMAGE}:${LABER_VERSION}",
+  ])("refuses %s", (image) => {
+    expect(() => analyze(image)).toThrow("not pinned");
+  });
+});
+
 describe("interpolation env", () => {
   it("finds references in defaults and alternatives, not escapes", () => {
     expect(
@@ -245,6 +350,18 @@ describe("interpolation env", () => {
         HOST_DATA_DIR: undefined,
       })
     ).toEqual({ LABER_DATA_DIR: "/data" });
+  });
+
+  it("takes LABER_VERSION from the target version only", () => {
+    expect(
+      deriveInterpolationEnv(["LABER_VERSION"], containerEnv, "0.10.0")
+    ).toEqual({ LABER_VERSION: "0.10.0" });
+    expect(() =>
+      deriveInterpolationEnv(["LABER_VERSION"], {
+        ...containerEnv,
+        LABER_VERSION: "0.9.0",
+      })
+    ).toThrow("${LABER_VERSION}");
   });
 
   it.each([
@@ -307,6 +424,7 @@ describe("POST /api/system/update", () => {
       startedAt: expect.any(Number),
       status: "restarting",
       helper: `laber-update-0.10.0-${state.startedAt}`,
+      pinMode: "literal",
     });
 
     const args = dockerRuns[1]!;
@@ -337,9 +455,46 @@ describe("POST /api/system/update", () => {
       to: "0.10.0",
       envFile: join(SYSTEM_DIR, "update-0.10.0.env"),
       systemDir: SYSTEM_DIR,
+      pinMode: "literal",
     });
     expect(args.join(" ")).not.toContain("s3cret");
     expect(existsSync(script)).toBe(true);
+  });
+
+  it("hands an env pin over to the helper", async () => {
+    arrangeEnvPin();
+    expect((await postUpdate()).status).toBe(202);
+    expect(calls).toEqual([
+      `inspect ${hostname()}`,
+      "read",
+      "read",
+      "pull ghcr.io/simpros/laber:0.10.0",
+      "launch",
+    ]);
+    const envFile = join(SYSTEM_DIR, "update-0.10.0.env");
+    expect(JSON.parse(readFileSync(envFile, "utf-8"))).toEqual({
+      LABER_VERSION: "0.10.0",
+      LABER_DATA_DIR: DATA_DIR,
+      BETTER_AUTH_SECRET: "s3cret=$x",
+      ROOT_DOMAIN: "example.com",
+    });
+    expect(statSync(envFile).mode & 0o777).toBe(0o600);
+    expect(readState().pinMode).toBe("env");
+    const args = dockerRuns[2]!;
+    expect(args).toContain(
+      "type=bind,src=/srv/homelab/laber,dst=/srv/homelab/laber"
+    );
+    expect(JSON.parse(args.at(-1)!)).toEqual({
+      composePath: COMPOSE_PATH,
+      project: "laber",
+      service: "laber",
+      to: "0.10.0",
+      envFile,
+      systemDir: SYSTEM_DIR,
+      pinMode: "env",
+      pinnedEnvFile: ENV_PATH,
+    });
+    expect(args.join(" ")).not.toContain("s3cret");
   });
 
   it.each<[string, string, string?]>([
@@ -417,6 +572,72 @@ describe("POST /api/system/update", () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toContain("Registry responded with 503");
     expect(calls).toEqual([]);
+  });
+
+  it.each<[string, () => void, string[]]>([
+    [
+      "no env file label",
+      () => {
+        compose = ENV_PINNED_COMPOSE;
+      },
+      ["not started with --env-file"],
+    ],
+    [
+      "a relative env file path",
+      () => arrangeEnvPin("laber/environment.env"),
+      ["laber/environment.env is relative"],
+    ],
+    [
+      "an env file outside the compose directory",
+      () => arrangeEnvPin("/srv/homelab/laber/../environment.env"),
+      ["/srv/homelab/environment.env", "outside /srv/homelab/laber"],
+    ],
+    [
+      "several env files",
+      () => arrangeEnvPin(`${ENV_PATH},/srv/homelab/laber/b.env`),
+      ["more than one --env-file"],
+    ],
+    [
+      "a missing LABER_VERSION",
+      () => {
+        arrangeEnvPin();
+        pinnedEnv = "ROOT_DOMAIN=example.com\n";
+      },
+      ["running version 0.9.0", "found 0"],
+    ],
+    [
+      "a duplicate LABER_VERSION",
+      () => {
+        arrangeEnvPin();
+        pinnedEnv = `${PINNED_ENV}LABER_VERSION=0.9.0\n`;
+      },
+      ["running version 0.9.0", "found 2"],
+    ],
+    [
+      "a LABER_VERSION that is not a release",
+      () => {
+        arrangeEnvPin();
+        pinnedEnv = "LABER_VERSION=latest\n";
+      },
+      ["running version 0.9.0", "LABER_VERSION=latest"],
+    ],
+    [
+      "a LABER_VERSION other than the running one",
+      () => {
+        arrangeEnvPin();
+        pinnedEnv = "LABER_VERSION=0.8.0\n";
+      },
+      ["LABER_VERSION to 0.8.0", "running version is 0.9.0"],
+    ],
+  ])("refuses an env pin with %s", async (_name, arrange, reasons) => {
+    arrange();
+    const res = await postUpdate();
+    expect(res.status).toBe(500);
+    for (const reason of [...reasons, "Update it on the host instead"]) {
+      expect(res.body.error).toContain(reason);
+    }
+    expect(calls.some((call) => /^(pull|launch)/.test(call))).toBe(false);
+    expect(existsSync(SYSTEM_DIR)).toBe(false);
   });
 
   it.each<[string, () => void, string]>([
@@ -658,6 +879,24 @@ describe("GET /api/system/update", () => {
   );
 });
 
+describe("GET /api/system/update/pin", () => {
+  const getPin = async () => {
+    const res = await app.handle(
+      req("/api/system/update/pin", { headers: { cookie } })
+    );
+    return (await res.json()) as unknown;
+  };
+
+  it("names the pin mode, or null when laber cannot update itself", async () => {
+    expect(await getPin()).toEqual({ pinMode: "literal" });
+    arrangeEnvPin();
+    expect(await getPin()).toEqual({ pinMode: "env" });
+    compose = "services: {}\n";
+    expect(await getPin()).toEqual({ pinMode: null });
+    expect(existsSync(SYSTEM_DIR)).toBe(false);
+  });
+});
+
 describe("applyUpdate", () => {
   let plan: UpdatePlan;
   let commands: string[][];
@@ -671,6 +910,7 @@ describe("applyUpdate", () => {
       to: "0.10.0",
       envFile: join(SYSTEM_DIR, "update-0.10.0.env"),
       systemDir: SYSTEM_DIR,
+      pinMode: "literal",
     };
     commands = [];
     writeFileSync(plan.composePath, COMPOSE);
@@ -729,6 +969,97 @@ describe("applyUpdate", () => {
     expect(readState()).toMatchObject({
       status: "failed",
       error: "docker compose up failed with exit code 1",
+    });
+  });
+
+  describe("with an env pin", () => {
+    const values = { LABER_VERSION: "0.10.0", ROOT_DOMAIN: "example.com" };
+    let pinnedEnvFile: string;
+
+    beforeEach(() => {
+      pinnedEnvFile = join(SYSTEM_DIR, "environment.env");
+      plan = { ...plan, pinMode: "env", pinnedEnvFile };
+      writeFileSync(plan.composePath, ENV_PINNED_COMPOSE);
+      writeFileSync(plan.envFile, JSON.stringify(values));
+      writeFileSync(pinnedEnvFile, PINNED_ENV, { mode: 0o600 });
+    });
+
+    const envPin = () => readFileSync(pinnedEnvFile, "utf-8");
+    const tempFiles = () =>
+      readdirSync(SYSTEM_DIR).filter((name) => name.endsWith(".tmp"));
+
+    it("rewrites only LABER_VERSION, between config and up", async () => {
+      const ok = await applyUpdate(plan, async (args, _onOutput, env) => {
+        commands.push(args);
+        expect(env).toEqual(values);
+        expect(envPin()).toBe(
+          args.includes("up") ? UPDATED_ENV : PINNED_ENV
+        );
+        return 0;
+      });
+      expect(ok).toBe(true);
+      // The new container's label must name the owner's file.
+      const base = [
+        "-f",
+        plan.composePath,
+        "--project-name",
+        "laber",
+        "--env-file",
+        pinnedEnvFile,
+      ];
+      expect(commands).toEqual([
+        [...base, "config", "--quiet"],
+        [...base, "up", "-d", "--no-deps", "laber"],
+      ]);
+      expect(pin()).toBe(ENV_PINNED_COMPOSE);
+      expect(statSync(pinnedEnvFile).mode & 0o777).toBe(0o600);
+      expect(tempFiles()).toEqual([]);
+      expect(existsSync(plan.envFile)).toBe(false);
+      expect(readState().status).toBe("succeeded");
+    });
+
+    it("keeps the file mode and a symlink", async () => {
+      const link = join(SYSTEM_DIR, "link.env");
+      chmodSync(pinnedEnvFile, 0o640);
+      symlinkSync(pinnedEnvFile, link);
+      await applyUpdate(
+        { ...plan, pinMode: "env", pinnedEnvFile: link },
+        async () => 0
+      );
+      expect(envPin()).toBe(UPDATED_ENV);
+      expect(statSync(pinnedEnvFile).mode & 0o777).toBe(0o640);
+      expect(readFileSync(link, "utf-8")).toBe(UPDATED_ENV);
+    });
+
+    it("changes neither file when compose rejects them", async () => {
+      expect(await applyUpdate(plan, async () => 15)).toBe(false);
+      expect(pin()).toBe(ENV_PINNED_COMPOSE);
+      expect(envPin()).toBe(PINNED_ENV);
+      expect(readState().status).toBe("failed");
+      expect(existsSync(plan.envFile)).toBe(false);
+    });
+
+    it("does not recreate the service when the pin is ambiguous", async () => {
+      const ambiguous = `${PINNED_ENV}LABER_VERSION=0.9.0\n`;
+      writeFileSync(pinnedEnvFile, ambiguous);
+      const ok = await applyUpdate(plan, async (args) => {
+        commands.push(args);
+        return 0;
+      });
+      expect(ok).toBe(false);
+      expect(commands).toHaveLength(1);
+      expect(envPin()).toBe(ambiguous);
+      expect(tempFiles()).toEqual([]);
+      expect(readState().error).toContain("found 2");
+    });
+
+    it("records a failed recreate and keeps the new pin", async () => {
+      const ok = await applyUpdate(plan, async (args) =>
+        args.includes("up") ? 1 : 0
+      );
+      expect(ok).toBe(false);
+      expect(envPin()).toBe(UPDATED_ENV);
+      expect(readState().status).toBe("failed");
     });
   });
 });
