@@ -6,14 +6,11 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import type { StackWire } from "@laber/api-client";
 import { Button, Icon, cn } from "@laber/ui";
 import AnchoredOverlay from "@/components/AnchoredOverlay";
 import MutationNotice from "@/components/MutationNotice";
-import {
-  useSetStackPin,
-  useStackCommits,
-  type StackListItem,
-} from "@/lib/queries/stacks";
+import { useSetStackPin, useStackCommits } from "@/lib/queries/stacks";
 import { stackIsUp } from "@/lib/stack-state";
 import { longAge } from "@/lib/utils";
 
@@ -61,7 +58,7 @@ export default function StackPinDialog({
   onSaved,
   onClose,
 }: {
-  stack: StackListItem;
+  stack: StackWire;
   branch: string;
   anchor: HTMLElement;
   restoreFocus: () => HTMLElement | null;

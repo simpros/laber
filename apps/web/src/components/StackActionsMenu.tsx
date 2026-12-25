@@ -59,6 +59,7 @@ function Item({
 
 export default function StackActionsMenu({
   name,
+  canOpen,
   pinned,
   running,
   anchor,
@@ -67,6 +68,7 @@ export default function StackActionsMenu({
   onClose,
 }: {
   name: string;
+  canOpen: boolean;
   pinned: boolean;
   running: boolean;
   anchor: HTMLElement;
@@ -90,10 +92,12 @@ export default function StackActionsMenu({
         moveFocus(event);
       }}
     >
-      <Item initialFocus onChoose={() => onChoose("open")}>
-        Open stack
-      </Item>
-      <Item onChoose={() => onChoose("pin")}>
+      {canOpen && (
+        <Item initialFocus onChoose={() => onChoose("open")}>
+          Open stack
+        </Item>
+      )}
+      <Item initialFocus={!canOpen} onChoose={() => onChoose("pin")}>
         {pinned ? "Change pin" : "Pin a commit"}
       </Item>
       <Item disabled={running} onChoose={() => onChoose("host")}>

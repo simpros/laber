@@ -1,8 +1,9 @@
 import { describe, it, expect } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ContainerInfo } from "@laber/api-client";
 import StackServices, { type ServiceInfo } from "./StackServices";
 
-function service(route: ServiceInfo["traefikRoute"]): ServiceInfo {
+function service(route?: ServiceInfo["traefikRoute"]): ServiceInfo {
   return {
     name: "grafana",
     image: "grafana/grafana:latest",
@@ -48,5 +49,57 @@ describe("StackServices route label", () => {
     );
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;img");
+  });
+});
+
+describe("StackServices rows", () => {
+  const container = (
+    name: string,
+    serviceName: string,
+    state = "running"
+  ): ContainerInfo => ({
+    id: name,
+    name,
+    image: "grafana/grafana:11",
+    state,
+    status: "Up 3 weeks (healthy)",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    labels: { "com.docker.compose.service": serviceName },
+    networks: [],
+    ports: [{ host: 3000, container: 3000, protocol: "tcp" }],
+  });
+  const render = (
+    containers: ContainerInfo[],
+    services: ServiceInfo[]
+  ) => {
+    const list = document.createElement("div");
+    list.innerHTML = renderToStaticMarkup(
+      <StackServices containers={containers} services={services} />
+    );
+    return [...list.querySelectorAll("li")].map((li) => li.textContent);
+  };
+
+  it("lists created containers and the services without one", () => {
+    const rows = render(
+      [container("lab-grafana-1", "grafana")],
+      [service(), { ...service(), name: "loki" }]
+    );
+    expect(rows).toEqual([
+      "grafanagrafana/grafana:113000:3000Up 3 weeks (healthy)running",
+      "lokigrafana/grafana:latestnot created",
+    ]);
+  });
+
+  it("names replicas by container and shows other states", () => {
+    const rows = render(
+      [
+        container("lab-grafana-1", "grafana"),
+        container("lab-grafana-2", "grafana", "exited"),
+      ],
+      [service()]
+    );
+    expect(rows[0]).toStartWith("lab-grafana-1");
+    expect(rows[1]).toStartWith("lab-grafana-2");
+    expect(rows[1]).toEndWith("exited");
   });
 });

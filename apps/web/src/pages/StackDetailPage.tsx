@@ -1,23 +1,27 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
 import {
-  stackIsRunning,
-  stackLifecycleActions,
-  useStackAction,
-  useStackDetail,
-  type StackAction,
-} from "@/lib/queries/stacks";
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Link } from "@tanstack/react-router";
+import { useRepositories } from "@/lib/queries/repositories";
+import { useStackAction, useStackDetail } from "@/lib/queries/stacks";
+import { lastDeployError } from "@/lib/stack-state";
 import StackServices from "@/components/StackServices";
 import StackEnvEditor from "@/components/StackEnvEditor";
 import StackSecretsEditor from "@/components/StackSecretsEditor";
 import StackComposeView from "@/components/StackComposeView";
+import StackControls, {
+  stackControlsDisabled,
+  type StackOverlay,
+} from "@/components/StackControls";
 import StackDeploymentLogs from "@/components/StackDeploymentLogs";
+import StackStateBoard from "@/components/StackStateBoard";
 import LiveStackLogs from "@/components/LiveStackLogs";
 import HostBadge from "@/components/HostBadge";
-import StackHostControl from "@/components/StackHostControl";
-import StackPinControl from "@/components/StackPinControl";
 import MutationNotice from "@/components/MutationNotice";
-import LifecycleToolbar from "@/components/LifecycleToolbar";
 import QueryStatus from "@/components/QueryStatus";
 
 const tabs = [
@@ -39,7 +43,18 @@ function focusTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
   }[event.key];
   if (typeof next !== "number") return;
   event.preventDefault();
-  event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+  event.currentTarget.parentElement
+    ?.querySelectorAll("button")
+    [next]?.focus();
+}
+
+// scrollIntoView would also scroll the page past the state board.
+function scrollTabIntoList(tab: HTMLElement) {
+  const list = tab.parentElement!;
+  const { left, right } = tab.getBoundingClientRect();
+  const visible = list.getBoundingClientRect();
+  list.scrollLeft +=
+    Math.min(0, left - visible.left) + Math.max(0, right - visible.right);
 }
 
 // Editors stay mounted so drafts survive tab switches.
@@ -68,99 +83,115 @@ function TabPanel({
   );
 }
 
-export default function StackDetailPage({
-  name,
+type StackDetailData = NonNullable<
+  ReturnType<typeof useStackDetail>["data"]
+>;
+
+type TabProps = { tab: StackTab; onTabChange: (tab: StackTab) => void };
+
+function StackDetail({
+  data,
   tab,
   onTabChange,
-}: {
-  name: string;
-  tab: StackTab;
-  onTabChange: (tab: StackTab) => void;
-}) {
-  const query = useStackDetail(name);
+}: { data: StackDetailData } & TabProps) {
+  const { stack } = data;
+  const { name } = stack;
+  // An older server may not send a state.
+  const state = stack.state as typeof stack.state | undefined;
+  const heading = useRef<HTMLHeadingElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
-  const loaded = !!query.data;
+  const [overlay, setOverlay] = useState<StackOverlay | null>(null);
+  const [showFullCompose, setShowFullCompose] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const action = useStackAction(name);
+  const branch = useRepositories().data?.repositories.find(
+    (repo) => repo.id === stack.repositoryId
+  )?.branch;
+
+  const revealCompose = useRef(false);
   useLayoutEffect(() => {
-    selectedTab.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [tab, loaded]);
+    if (selectedTab.current) scrollTabIntoList(selectedTab.current);
+    if (tab === "compose" && revealCompose.current) showComposePanel();
+  }, [tab]);
 
-  const actionMutation = useStackAction(name);
+  function showComposePanel() {
+    revealCompose.current = false;
+    selectedTab.current?.focus({ preventScroll: true });
+    document
+      .getElementById("stack-panel-compose")
+      ?.scrollIntoView({ block: "nearest" });
+  }
 
-  const pendingAction = actionMutation.pendingAction;
-
-  function handleAction(action: StackAction) {
-    actionMutation.mutate(action);
+  function viewDiff() {
+    setShowFullCompose(false);
+    if (tab === "compose") return showComposePanel();
+    revealCompose.current = true;
+    onTabChange("compose");
   }
 
   return (
-    <QueryStatus query={query} failedMessage="Failed to load stack">
-      {(data) => {
-        const lifecycleActions = stackLifecycleActions(data.stack, {
-          running: stackIsRunning(data),
-          hasContainers: data.containers.length > 0,
-        });
-
-        return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="@container">
+      <div className="flex flex-col gap-4 @min-[680px]:flex-row @min-[680px]:items-start @min-[680px]:justify-between @min-[680px]:gap-6">
         <div className="min-w-0">
-          <div className="flex items-center gap-3">
+          <div className="text-text-secondary flex flex-wrap items-baseline gap-2.5 max-lg:items-center">
             <Link
               to="/stacks"
-              className="text-text-secondary hover:text-text-primary inline-flex items-center text-sm"
+              className="text-text-primary decoration-border-hover inline-flex items-center rounded text-[13px] underline underline-offset-[3px] hover:decoration-current"
             >
               Stacks
             </Link>
-            <span className="text-text-muted text-sm">/</span>
-            <h1 className="font-mono text-2xl font-semibold wrap-anywhere">
-              {data.stack.name}
+            <span aria-hidden>/</span>
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="text-text-primary font-mono text-2xl font-semibold tracking-tight wrap-anywhere"
+            >
+              {name}
             </h1>
           </div>
-          <p className="text-text-muted mt-1 font-mono text-xs break-words">
-            {data.stack.relativePath}/{data.stack.composeFile}
-          </p>
-          <div className="mt-2 flex">
-            <HostBadge
-              name={data.stack.hostName}
-              isLocal={data.stack.hostIsLocal}
-            />
+          <div className="text-text-secondary mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <span className="font-mono wrap-anywhere">
+              {stack.relativePath}/{stack.composeFile}
+            </span>
+            <HostBadge name={stack.hostName} isLocal={stack.hostIsLocal} />
           </div>
         </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <LifecycleToolbar
-            actions={lifecycleActions}
-            pendingAction={pendingAction}
-            isPending={actionMutation.isPending}
-            onAction={handleAction}
-          />
-        </div>
+        <StackControls
+          stack={stack}
+          branch={branch ?? "main"}
+          action={action}
+          overlay={overlay}
+          onOverlayChange={setOverlay}
+          restoreFocus={() => heading.current}
+          onAnnounce={setAnnouncement}
+          className="shrink-0"
+        />
       </div>
 
-      <MutationNotice
-        mutation={actionMutation}
-        pendingLabel="Updating stack..."
-        errorFallback="Action failed"
-        linkActivity
-      />
+      <div className="mt-6 empty:hidden">
+        <MutationNotice
+          mutation={action}
+          pendingLabel="Updating stack..."
+          errorFallback="Action failed"
+          linkActivity
+        />
+      </div>
 
-      <StackHostControl
-        key={`host-${name}`}
-        stack={data.stack}
-        containerCount={data.containers.length}
-        actionPending={actionMutation.isPending}
-      />
-
-      <StackPinControl
-        stackName={name}
-        pin={data.pin}
-        presentInMain={data.stack.presentInMain}
-      />
+      <div className="mt-6">
+        <StackStateBoard
+          stack={stack}
+          branch={branch}
+          error={lastDeployError(data.logs)}
+          pinDisabled={stackControlsDisabled(stack, action)}
+          onPin={(anchor) => setOverlay({ kind: "pin", anchor })}
+          onViewDiff={data.composeDiff ? viewDiff : undefined}
+        />
+      </div>
 
       <div
         role="tablist"
         aria-label="Stack sections"
-        className="border-border flex gap-0 overflow-x-auto overscroll-x-contain border-b"
+        className="border-border mt-7 mb-4 flex gap-0 overflow-x-auto overscroll-x-contain border-b"
       >
         {tabs.map((t, index) => (
           <button
@@ -193,41 +224,63 @@ export default function StackDetailPage({
       </TabPanel>
       <TabPanel id="env" active={tab === "env"} persistent>
         <StackEnvEditor
-          key={name}
           envVars={data.envVars}
           stackName={name}
           detectedEnvVars={data.detectedEnvVars}
+          changed={state?.envChanged}
         />
       </TabPanel>
       <TabPanel id="secrets" active={tab === "secrets"} persistent>
         <StackSecretsEditor
-          key={name}
           secrets={data.secrets}
           stackName={name}
+          changed={state?.secretsChanged}
         />
       </TabPanel>
       <TabPanel id="compose" active={tab === "compose"} persistent>
         <StackComposeView
-          key={name}
           content={data.composeRaw}
-          fileName={data.stack.composeFile}
+          fileName={stack.composeFile}
           stackName={name}
-          readOnly={data.stack.pinnedCommit !== null}
+          readOnly={stack.pinnedCommit !== null}
+          diff={
+            data.composeDiff
+              ? {
+                  text: data.composeDiff,
+                  runningSha: state?.deployedShortSha ?? null,
+                  targetSha: state?.targetShortSha ?? null,
+                }
+              : null
+          }
+          showFull={showFullCompose}
+          onShowFullChange={setShowFullCompose}
         />
       </TabPanel>
       <TabPanel id="logs" active={tab === "logs"}>
         <div className="space-y-4">
           <LiveStackLogs
             name={name}
-            enabled={actionMutation.isPending}
-            action={pendingAction}
+            enabled={action.isPending}
+            action={action.pendingAction}
           />
           <StackDeploymentLogs logs={data.logs} />
         </div>
       </TabPanel>
-        </div>
-        );
-      }}
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+    </div>
+  );
+}
+
+export default function StackDetailPage({
+  name,
+  ...tabProps
+}: { name: string } & TabProps) {
+  const query = useStackDetail(name);
+  return (
+    <QueryStatus query={query} failedMessage="Failed to load stack">
+      {(data) => <StackDetail key={name} data={data} {...tabProps} />}
     </QueryStatus>
   );
 }

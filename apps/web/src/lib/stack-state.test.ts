@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { StackStateWire } from "@laber/api-client";
 import {
+  lastDeployError,
+  pendingChanges,
   redeployPlan,
   stackHeadline,
   stackLine,
@@ -185,8 +187,8 @@ describe("redeployPlan", () => {
       pendingCommits: two,
       envChanged: ["A"],
     });
-    expect(result.commits).toEqual([...incomingCommits, ...two]);
-    expect(result.compose).toBe(true);
+    expect(result.changes.commits).toEqual([...incomingCommits, ...two]);
+    expect(result.changes.compose).toBe(true);
     expect(result.lead).toBe(
       "Apply 3 commits from main. Compose and env changed."
     );
@@ -197,7 +199,7 @@ describe("redeployPlan", () => {
       { incomingCommits: two, targetBehindBy: 7, composeChanged: true },
       pinnedCommit
     );
-    expect(result.commits).toEqual([]);
+    expect(result.changes.commits).toEqual([]);
     expect(result.lead).toBe("Apply the pin, 7 commits back.");
   });
 
@@ -209,5 +211,51 @@ describe("redeployPlan", () => {
       "Apply the changed env."
     );
     expect(plan({}).lead).toBe("Apply the current source again.");
+  });
+});
+
+describe("pendingChanges", () => {
+  it("counts what the state line counts, without unsynced commits", () => {
+    expect(
+      pendingChanges(
+        stack({}, { pendingCommits: two, incomingCommits: two })
+      )?.commits
+    ).toEqual(two);
+    expect(pendingChanges(stack({}, { incomingCommits: two }))).toBeNull();
+    expect(
+      pendingChanges(
+        stack({ status: "discovered" }, { newerImages: ["web"] })
+      )
+    ).toBeNull();
+  });
+});
+
+describe("lastDeployError", () => {
+  const log = (action: string, status: string, output: string | null) => ({
+    action,
+    status,
+    output,
+  });
+
+  it("picks the telling line of the newest failed run", () => {
+    expect(
+      lastDeployError([
+        log("restart", "error", "Error: restart"),
+        log(
+          "redeploy",
+          "error",
+          "Pulling web\nError response from daemon: no such image\n\nCompose pull failed for web\n"
+        ),
+        log("deploy", "error", "Error: older"),
+      ])
+    ).toBe("Error response from daemon: no such image");
+  });
+
+  it("falls back to the last line, then to nothing", () => {
+    expect(
+      lastDeployError([log("deploy", "error", "a\nCannot deploy: b\n")])
+    ).toBe("Cannot deploy: b");
+    expect(lastDeployError([log("deploy", "error", null)])).toBeNull();
+    expect(lastDeployError([log("deploy", "success", "ok")])).toBeNull();
   });
 });

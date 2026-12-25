@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import type { StackWire } from "@laber/api-client";
 import { Button } from "@laber/ui";
 import AnchoredOverlay from "@/components/AnchoredOverlay";
 import MutationNotice from "@/components/MutationNotice";
@@ -9,7 +10,6 @@ import {
   useHosts,
   useSetStackHost,
 } from "@/lib/queries/hosts";
-import type { StackListItem } from "@/lib/queries/stacks";
 
 export default function StackHostDialog({
   stack,
@@ -18,7 +18,7 @@ export default function StackHostDialog({
   onSaved,
   onClose,
 }: {
-  stack: StackListItem;
+  stack: StackWire;
   anchor: HTMLElement;
   restoreFocus: () => HTMLElement | null;
   onSaved: (hostName: string) => void;

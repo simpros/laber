@@ -126,11 +126,11 @@ export function previewFetcher(mode: string | null) {
       envVarCount: 1,
     };
   });
-  const logs = stacks.slice(0, 3).map((stack, i) => ({
+  const logs = stacks.slice(0, 4).map((stack, i) => ({
     id: String(i),
     stackId: stack.id,
     isCore: false,
-    action: "restart",
+    action: "redeploy",
     status: "error" as const,
     createdAt,
     output: `Pulling ${image}\nRegistry unavailable`,
@@ -219,7 +219,9 @@ export function previewFetcher(mode: string | null) {
               },
             ]
           : [],
-      composeDiff: null,
+      composeDiff: target.state.composeChanged
+        ? `diff --git a/docker-compose.yaml b/docker-compose.yaml\n--- a/docker-compose.yaml\n+++ b/docker-compose.yaml\n@@ -1,3 +1,3 @@\n services:\n   ${service}:\n-    image: ${service}:1\n+    image: ${image}\n`
+        : null,
       composeRaw: `services:\n  ${service}:\n    image: ${image}\n    environment:\n      - ${key}\n`,
     } satisfies NonNullable<ReturnType<typeof useStackDetail>["data"]>);
   }

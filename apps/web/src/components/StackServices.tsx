@@ -1,11 +1,75 @@
-import { Card } from "@laber/ui";
-import { statusColor, containerStatusBg } from "@/lib/utils";
 import type { ContainerInfo } from "@laber/api-client";
+import StateBadge from "@/components/StateBadge";
+import type { StackHeadline } from "@/lib/stack-state";
+import { containerTone } from "@/lib/utils";
 import type { useStackDetail } from "@/lib/queries/stacks";
 
 export type ServiceInfo = NonNullable<
   ReturnType<typeof useStackDetail>["data"]
 >["services"][number];
+
+type Row = {
+  key: string;
+  name: string;
+  image: string;
+  details: string[];
+  headline: StackHeadline;
+};
+
+const NOT_CREATED: StackHeadline = {
+  label: "not created",
+  tone: "neutral",
+  marker: "ring",
+};
+
+const serviceOf = (container: ContainerInfo) =>
+  container.labels["com.docker.compose.service"] ?? container.name;
+
+function routeOf(service: ServiceInfo | undefined): string[] {
+  const route = service?.traefikRoute;
+  if (!route) return [];
+  return [route.port > 0 ? `${route.host}:${route.port}` : route.host];
+}
+
+function toRows(
+  containers: ContainerInfo[],
+  services: ServiceInfo[]
+): Row[] {
+  const created = containers.map(serviceOf);
+  return [
+    ...containers.map((container, i): Row => {
+      const service = created[i];
+      const replicated =
+        created.indexOf(service) !== created.lastIndexOf(service);
+      return {
+        key: container.id,
+        name: replicated ? container.name : service,
+        image: container.image,
+        details: [
+          ...routeOf(services.find(({ name }) => name === service)),
+          ...container.ports.map(
+            (port) => `${port.host}:${port.container}`
+          ),
+          container.status,
+        ],
+        headline: {
+          label: container.state,
+          tone: containerTone(container.state),
+          marker: "dot",
+        },
+      };
+    }),
+    ...services
+      .filter((service) => !created.includes(service.name))
+      .map((service): Row => ({
+        key: `service-${service.name}`,
+        name: service.name,
+        image: service.image,
+        details: routeOf(service),
+        headline: NOT_CREATED,
+      })),
+  ];
+}
 
 export default function StackServices({
   containers,
@@ -14,77 +78,40 @@ export default function StackServices({
   containers: ContainerInfo[];
   services: ServiceInfo[];
 }) {
-  if (containers.length > 0) {
+  const rows = toRows(containers, services);
+  if (rows.length === 0) {
     return (
-      <div className="space-y-3">
-        <h3 className="text-text-secondary text-xs font-medium tracking-wider uppercase">
-          Running Containers
-        </h3>
-        {containers.map((container) => (
-          <div
-            key={container.name}
-            className={`rounded-xl border p-4 ${containerStatusBg(container.state)}`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere">
-              <div>
-                <p className="font-mono text-sm font-medium">
-                  {container.name}
-                </p>
-                <p className="text-text-muted mt-0.5 font-mono text-xs">
-                  {container.image}
-                </p>
-              </div>
-              <span
-                className={`text-xs font-medium ${statusColor(container.state)}`}
-              >
-                {container.status}
-              </span>
-            </div>
-            {container.ports.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {container.ports.map((port, i) => (
-                  <span
-                    key={i}
-                    className="bg-surface-3 rounded px-1.5 py-0.5 font-mono text-xs"
-                  >
-                    {port.host}:{port.container}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    );
-  }
-  if (services.length > 0) {
-    return (
-      <div className="space-y-3">
-        <h3 className="text-text-secondary text-xs font-medium tracking-wider uppercase">
-          Defined Services
-        </h3>
-        {services.map((svc) => (
-          <Card key={svc.name} className="p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere">
-              <p className="font-mono text-sm font-medium">{svc.name}</p>
-              <span className="text-text-muted font-mono text-xs">
-                {svc.image}
-              </span>
-            </div>
-            {svc.traefikRoute && (
-              <p className="text-accent mt-1 font-mono text-xs break-words">
-                {svc.traefikRoute.host}
-                {svc.traefikRoute.port > 0
-                  ? `:${svc.traefikRoute.port}`
-                  : ""}
-              </p>
-            )}
-          </Card>
-        ))}
-      </div>
+      <p className="text-text-muted text-sm">No service data available</p>
     );
   }
   return (
-    <p className="text-text-muted text-sm">No service data available</p>
+    <ul aria-label="Services" className="divide-border divide-y">
+      {rows.map((row) => (
+        <li
+          key={row.key}
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 wrap-anywhere"
+        >
+          <div className="min-w-0">
+            <p className="font-mono text-[13px] leading-[18px] font-medium">
+              {row.name}
+            </p>
+            <p className="text-text-secondary font-mono text-xs">
+              {row.image}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            {row.details.map((detail) => (
+              <span
+                key={detail}
+                className="text-text-secondary min-w-0 font-mono text-xs"
+              >
+                {detail}
+              </span>
+            ))}
+            <StateBadge headline={row.headline} />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }

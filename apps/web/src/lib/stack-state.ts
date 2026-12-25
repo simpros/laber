@@ -40,20 +40,10 @@ const neverDeployed = (stack: StackLike) => stack.status === "discovered";
 const deployedUnknown = (stack: StackLike, state: StackStateWire) =>
   !neverDeployed(stack) && state.deployedCommit === null;
 
-function hasPending(stack: StackLike, state: StackStateWire): boolean {
-  if (neverDeployed(stack)) return false;
-  return (
-    // Nothing can be compared to an unrecorded commit, and only a redeploy
-    // records one.
-    deployedUnknown(stack, state) ||
-    state.pendingCommits.length > 0 ||
-    state.targetBehindBy > 0 ||
-    state.composeChanged ||
-    state.envChanged.length > 0 ||
-    state.secretsChanged.length > 0 ||
-    state.newerImages.length > 0
-  );
-}
+// An unrecorded commit counts as a change: nothing can be compared to it, and
+// only a redeploy records one.
+const hasPending = (stack: StackLike, state: StackStateWire) =>
+  !neverDeployed(stack) && hasChanges(changeSet(stack, state));
 
 function changedKinds(state: StackStateWire, compose: boolean): string[] {
   return [
@@ -167,10 +157,7 @@ const RESTART: StackPrimaryAction = {
   variant: "secondary",
 };
 
-export function stackPrimaryAction(
-  stack: StackLike,
-  running = stackIsUp(stack)
-): StackPrimaryAction {
+export function stackPrimaryAction(stack: StackLike): StackPrimaryAction {
   if (neverDeployed(stack)) return DEPLOY;
   if (
     stack.status === "error" ||
@@ -178,16 +165,52 @@ export function stackPrimaryAction(
   ) {
     return REDEPLOY;
   }
-  return running ? RESTART : START;
+  return stackIsUp(stack) ? RESTART : START;
 }
 
-export type RedeployPlan = {
-  lead: string;
+export type StackChangeSet = {
   commits: StackCommitWire[];
   compose: boolean;
   goesBackBy: number;
+  targetShortSha: string | null;
   sourceUnknown: boolean;
+  env: string[];
+  secrets: string[];
+  images: string[];
 };
+
+const changeSet = (
+  stack: StackLike,
+  state: StackStateWire
+): StackChangeSet => ({
+  commits: state.pendingCommits,
+  compose: state.composeChanged,
+  goesBackBy: state.targetBehindBy,
+  targetShortSha: state.targetShortSha,
+  sourceUnknown: deployedUnknown(stack, state),
+  env: state.envChanged,
+  secrets: state.secretsChanged,
+  images: state.newerImages,
+});
+
+export const hasChanges = (changes: StackChangeSet) =>
+  changes.commits.length > 0 ||
+  changes.compose ||
+  changes.goesBackBy > 0 ||
+  changes.sourceUnknown ||
+  changes.env.length > 0 ||
+  changes.secrets.length > 0 ||
+  changes.images.length > 0;
+
+/** What the state line counts, or null when nothing is pending. */
+export function pendingChanges(stack: StackLike): StackChangeSet | null {
+  const { state } = stack;
+  return state && hasPending(stack, state)
+    ? changeSet(stack, state)
+    : null;
+}
+
+export type RedeployPlan = { lead: string; changes: StackChangeSet };
 
 export function redeployPlan(
   stack: StackLike,
@@ -196,10 +219,13 @@ export function redeployPlan(
 ): RedeployPlan {
   // A redeploy syncs an unpinned stack first, which brings these in.
   const incoming = stack.pinnedCommit ? [] : state.incomingCommits;
-  const commits = [...incoming, ...state.pendingCommits];
-  const compose =
-    state.composeChanged || incoming.some((commit) => commit.compose);
-  const goesBackBy = state.targetBehindBy;
+  const pending = changeSet(stack, state);
+  const changes = {
+    ...pending,
+    commits: [...incoming, ...pending.commits],
+    compose: pending.compose || incoming.some((commit) => commit.compose),
+  };
+  const { commits, compose, goesBackBy } = changes;
 
   const applied: string[] = [];
   if (commits.length > 0) {
@@ -218,11 +244,27 @@ export function redeployPlan(
   } else if (changed.length > 0) {
     lead = `Apply the changed ${listing(changed)}.`;
   }
-  return {
-    lead,
-    commits,
-    compose,
-    goesBackBy,
-    sourceUnknown: deployedUnknown(stack, state),
-  };
+  return { lead, changes };
+}
+
+const FAILABLE = ["deploy", "redeploy", "stop"];
+
+/** The line that explains a failed stack, from its newest failed run. */
+export function lastDeployError(
+  logs: readonly {
+    action: string;
+    status: string;
+    output: string | null;
+  }[]
+): string | null {
+  const failed = logs.find(
+    (log) => log.status === "error" && FAILABLE.includes(log.action)
+  );
+  const lines = (failed?.output ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .reverse();
+  // The output ends with a generic "Compose up failed for <name>".
+  return lines.find((line) => /\berror\b/i.test(line)) ?? lines[0] ?? null;
 }

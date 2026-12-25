@@ -1,4 +1,4 @@
-import { toneSurface, toneText, type Tone } from "@laber/ui";
+import { toneText, type Tone } from "@laber/ui";
 
 export function isRecord(
   value: unknown
@@ -14,16 +14,12 @@ const CONTAINER_TONE = new Map<string, Tone>([
   ["stopped", "warning"],
 ]);
 
-function containerTone(state: string): Tone {
+export function containerTone(state: string): Tone {
   return CONTAINER_TONE.get(state) ?? "danger";
 }
 
 export function statusColor(state: string) {
   return toneText(containerTone(state));
-}
-
-export function containerStatusBg(state: string) {
-  return toneSurface(containerTone(state));
 }
 
 export function timeAgo(iso: string | null) {

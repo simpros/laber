@@ -17,7 +17,12 @@ import {
 } from "@tanstack/react-router";
 import type { RepositoryWire } from "@laber/api-client";
 import type { StackListItem } from "@/lib/queries/stacks";
-import { stackState, testCommit, testSha } from "@/lib/stack-fixtures";
+import {
+  makeStack,
+  stackState,
+  testCommit,
+  testSha,
+} from "@/lib/stack-fixtures";
 import StacksPage from "./StacksPage";
 
 const originalFetch = globalThis.fetch;
@@ -25,29 +30,6 @@ const timestamps = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
-
-const makeStack = (
-  overrides: Partial<StackListItem> = {}
-): StackListItem => ({
-  ...timestamps,
-  id: overrides.name ?? "web",
-  repositoryId: "repo",
-  name: "web",
-  relativePath: "stacks/web",
-  composeFile: "docker-compose.yml",
-  status: "deployed",
-  networkName: null,
-  pinnedCommit: null,
-  presentInMain: true,
-  hostId: null,
-  hostName: "Local",
-  hostIsLocal: true,
-  state: stackState(),
-  repoName: "homelab",
-  repoUrl: "git@example.com:homelab.git",
-  envVarCount: 0,
-  ...overrides,
-});
 
 const pendingStack = makeStack({
   state: stackState({
