@@ -141,3 +141,40 @@ describe("backup migration", () => {
     db.close();
   });
 });
+
+describe("deployed commit migration", () => {
+  it("leaves existing stacks without a recorded deploy", () => {
+    const folders = readdirSync(migrationsDir).sort();
+    const target = folders.findIndex((folder) =>
+      readMigration(folder).includes("`deployed_commit`")
+    );
+    expect(target).toBeGreaterThan(0);
+    const db = new Database(":memory:");
+    for (const folder of folders.slice(0, target)) {
+      applyMigration(db, readMigration(folder));
+    }
+    db.run(
+      "INSERT INTO repositories (id, name, url, created_at, updated_at) VALUES ('r1','repo','https://example.com/x.git',1,1)"
+    );
+    db.run(
+      "INSERT INTO stacks (id, repository_id, name, relative_path, status, created_at, updated_at) VALUES ('s1','r1','web','stacks/web','deployed',1,1)"
+    );
+    applyMigration(db, readMigration(folders[target]!));
+
+    expect(
+      db
+        .query(
+          "SELECT id, status, deployed_commit, deployed_at FROM stacks"
+        )
+        .all()
+    ).toEqual([
+      {
+        id: "s1",
+        status: "deployed",
+        deployed_commit: null,
+        deployed_at: null,
+      },
+    ]);
+    db.close();
+  });
+});

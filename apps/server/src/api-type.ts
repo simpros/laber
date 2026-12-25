@@ -10,8 +10,11 @@ export type { CoreDynamicFile } from "./lib/core-dynamic";
 export type {
   HostWire,
   LocalHostWire,
+  RepositoryRemoteWire,
   RepositoryWire,
   StackEnvVarWire,
+  StackCommitWire,
+  StackStateWire,
   StackWire,
   BackupJobWire,
   BackupJobLastRunWire,

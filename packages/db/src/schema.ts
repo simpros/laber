@@ -65,6 +65,9 @@ export const stacks = sqliteTable("stacks", {
   networkName: text("network_name"),
   pinnedCommit: text("pinned_commit"),
   deployedPinCommit: text("deployed_pin_commit"),
+  // Unlike deployedPinCommit, both survive a stop and a failed deploy.
+  deployedCommit: text("deployed_commit"),
+  deployedAt: integer("deployed_at", { mode: "timestamp" }),
   // Null is the machine laber runs on.
   hostId: text("host_id").references(() => hosts.id),
   createdAt: integer("created_at", { mode: "timestamp" })

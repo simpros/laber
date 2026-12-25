@@ -18,25 +18,15 @@ import {
   interpolateComposeString,
   resolveStackInterpolationEnv,
 } from "./compose-interpolation";
-import { toWireLog, toWireStack, toWireEnvVar } from "./wire";
+import { diffCompose, loadStackWires } from "./stack-state";
+import { toWireLog, toWireEnvVar } from "./wire";
 
 export async function listStacks() {
   const [allStacks, envCounts] = await Promise.all([
     db
       .select({
-        id: stacks.id,
-        name: stacks.name,
-        status: stacks.status,
-        relativePath: stacks.relativePath,
-        composeFile: stacks.composeFile,
-        networkName: stacks.networkName,
-        pinnedCommit: stacks.pinnedCommit,
-        deployedPinCommit: stacks.deployedPinCommit,
-        repositoryId: stacks.repositoryId,
-        hostId: stacks.hostId,
-        hostName: hosts.name,
-        createdAt: stacks.createdAt,
-        updatedAt: stacks.updatedAt,
+        stack: stacks,
+        host: hosts,
         repoName: repositories.name,
         repoUrl: repositories.url,
       })
@@ -52,13 +42,11 @@ export async function listStacks() {
     envCounts.map((r) => [r.stackId, r.count])
   );
 
-  return allStacks.map((stack) => ({
-    ...toWireStack(
-      stack,
-      stack.hostName === null ? null : { name: stack.hostName }
-    ),
-    repoName: stack.repoName,
-    repoUrl: stack.repoUrl,
+  const wires = await loadStackWires(allStacks, { refreshRemote: true });
+  return allStacks.map(({ stack, repoName, repoUrl }, index) => ({
+    ...wires[index].wire,
+    repoName,
+    repoUrl,
     envVarCount: countByStackId.get(stack.id) ?? 0,
   }));
 }
@@ -102,23 +90,26 @@ export async function getStackDetail(name: string) {
     await getStackAndRepo(name);
   const pin = await getPinInfo(stack, repo);
 
-  const [envVars, secrets, logs, containers] = await Promise.all([
-    db
-      .select()
-      .from(stackEnvVars)
-      .where(eq(stackEnvVars.stackId, stack.id)),
-    db
-      .select()
-      .from(stackSecrets)
-      .where(eq(stackSecrets.stackId, stack.id)),
-    db
-      .select()
-      .from(deploymentLogs)
-      .where(eq(deploymentLogs.stackId, stack.id))
-      .orderBy(desc(deploymentLogs.createdAt))
-      .limit(20),
-    listHostContainersSoft(host, stack.name),
-  ]);
+  const [envVars, secrets, logs, containers, [loaded]] = await Promise.all(
+    [
+      db
+        .select()
+        .from(stackEnvVars)
+        .where(eq(stackEnvVars.stackId, stack.id)),
+      db
+        .select()
+        .from(stackSecrets)
+        .where(eq(stackSecrets.stackId, stack.id)),
+      db
+        .select()
+        .from(deploymentLogs)
+        .where(eq(deploymentLogs.stackId, stack.id))
+        .orderBy(desc(deploymentLogs.createdAt))
+        .limit(20),
+      listHostContainersSoft(host, stack.name),
+      loadStackWires([{ stack, host }], { refreshRemote: true }),
+    ]
+  );
 
   const {
     raw: composeRaw,
@@ -148,7 +139,7 @@ export async function getStackDetail(name: string) {
   const secretsByName = new Map(secrets.map((s) => [s.name, s]));
 
   return {
-    stack: toWireStack(stack, host),
+    stack: loaded.wire,
     pin,
     envVars: envVars.map((ev) =>
       toWireEnvVar(ev, { maskValue: ev.isSecret })
@@ -164,5 +155,8 @@ export async function getStackDetail(name: string) {
     services,
     detectedEnvVars,
     composeRaw,
+    composeDiff: loaded.compose
+      ? await diffCompose(stack.composeFile, loaded.compose)
+      : null,
   };
 }

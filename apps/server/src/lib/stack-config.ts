@@ -32,14 +32,26 @@ export async function saveComposeContent(name: string, content: string) {
   });
 }
 
-export function replaceNullableKeyedRows(
-  existingByKey: Map<string, string>,
+type StoredValue = { value: string; createdAt: Date; updatedAt: Date };
+type KeyedRow = StoredValue & { key: string };
+
+// Saving replaces the whole bag; an unchanged value keeps its updatedAt, which
+// is what marks a key as changed since the last deploy.
+function replaceNullableKeyedRows(
+  existingByKey: Map<string, StoredValue>,
   entries: Array<{ key: string; value: ConfigValue }>
-): Array<{ key: string; value: string }> {
-  return entries.map((e) => ({
-    key: e.key,
-    value: e.value ?? existingByKey.get(e.key) ?? "",
-  }));
+): KeyedRow[] {
+  const now = new Date();
+  return entries.map((e) => {
+    const existing = existingByKey.get(e.key);
+    const value = e.value ?? existing?.value ?? "";
+    return {
+      key: e.key,
+      value,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: existing?.value === value ? existing.updatedAt : now,
+    };
+  });
 }
 
 export type EnvEntry = {
@@ -56,12 +68,8 @@ export type SecretEntry = {
 async function replaceStackKeyedBag(options: {
   name: string;
   entries: Array<{ key: string; value: ConfigValue }>;
-  loadExisting: (tx: StackTx, stackId: string) => Map<string, string>;
-  writeAll: (
-    tx: StackTx,
-    stackId: string,
-    merged: Array<{ key: string; value: string }>
-  ) => void;
+  loadExisting: (tx: StackTx, stackId: string) => Map<string, StoredValue>;
+  writeAll: (tx: StackTx, stackId: string, merged: KeyedRow[]) => void;
 }): Promise<{ success: true }> {
   assertStackName(options.name);
   const { stack } = await getStackAndRepo(options.name);
@@ -90,7 +98,7 @@ export async function replaceStackEnv(name: string, entries: EnvEntry[]) {
         .from(stackEnvVars)
         .where(eq(stackEnvVars.stackId, stackId))
         .all();
-      return new Map(existing.map((e) => [e.key, e.value]));
+      return new Map(existing.map((e) => [e.key, e]));
     },
     writeAll: (tx, stackId, merged) => {
       tx.delete(stackEnvVars)
@@ -104,6 +112,8 @@ export async function replaceStackEnv(name: string, entries: EnvEntry[]) {
               key: e.key,
               value: e.value,
               isSecret: isSecretByKey.get(e.key) ?? false,
+              createdAt: e.createdAt,
+              updatedAt: e.updatedAt,
             }))
           )
           .run();
@@ -125,7 +135,7 @@ export async function replaceStackSecrets(
         .from(stackSecrets)
         .where(eq(stackSecrets.stackId, stackId))
         .all();
-      return new Map(existing.map((s) => [s.name, s.value]));
+      return new Map(existing.map((s) => [s.name, s]));
     },
     writeAll: (tx, stackId, merged) => {
       tx.delete(stackSecrets)
@@ -138,6 +148,8 @@ export async function replaceStackSecrets(
               stackId,
               name: e.key,
               value: e.value,
+              createdAt: e.createdAt,
+              updatedAt: e.updatedAt,
             }))
           )
           .run();

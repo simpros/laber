@@ -8,7 +8,7 @@ import {
   mkdirSync,
   renameSync,
 } from "fs";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { tmpdir } from "os";
 import { errorMessage } from "@laber/logging";
 import { buildGitEnv } from "./compose-env";
@@ -17,10 +17,10 @@ import { ValidationError } from "./errors";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
 
-function withSshKey(
+function withSshKey<T>(
   sshKey: string | undefined,
-  fn: (gitEnv: Record<string, string>) => Promise<void>
-): Promise<void> {
+  fn: (gitEnv: Record<string, string>) => Promise<T>
+): Promise<T> {
   const base = buildGitEnv();
   if (!sshKey) return fn(base);
 
@@ -90,25 +90,69 @@ type GitResult = {
   stderr: string;
 };
 
-async function runGit(
+type GitBytesResult = Omit<GitResult, "stdout"> & { stdout: Buffer };
+
+async function runGitBytes(
   repoDir: string,
   args: string[],
   env: Record<string, string> = {
     ...buildGitEnv(),
     GIT_TERMINAL_PROMPT: "0",
-  }
-): Promise<GitResult> {
+  },
+  timeoutMs?: number
+): Promise<GitBytesResult> {
   const proc = Bun.spawn(["git", "-C", repoDir, ...args], {
-    env,
+    // Without the ceiling, a directory that is not a repository resolves to
+    // whichever repository encloses the data directory.
+    env: { ...env, GIT_CEILING_DIRECTORIES: dirname(resolve(repoDir)) },
     stdout: "pipe",
     stderr: "pipe",
+    // Own process group, so a timeout also reaches git's ssh/https helpers.
+    detached: timeoutMs !== undefined,
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
+  const finished = Promise.all([
+    new Response(proc.stdout).arrayBuffer(),
     new Response(proc.stderr).text(),
     proc.exited,
-  ]);
-  return { ok: exitCode === 0, exitCode, stdout, stderr };
+  ]).then(([stdout, stderr, exitCode]) => ({
+    ok: exitCode === 0,
+    exitCode,
+    stdout: Buffer.from(stdout),
+    stderr,
+  }));
+  if (timeoutMs === undefined) return finished;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<GitBytesResult>((done) => {
+    timer = setTimeout(() => {
+      try {
+        process.kill(-proc.pid, "SIGTERM");
+      } catch {
+        // The group already exited.
+      }
+      done({
+        ok: false,
+        exitCode: -1,
+        stdout: Buffer.alloc(0),
+        stderr: `git timed out after ${timeoutMs} ms`,
+      });
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([finished, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runGit(
+  repoDir: string,
+  args: string[],
+  env?: Record<string, string>,
+  timeoutMs?: number
+): Promise<GitResult> {
+  const res = await runGitBytes(repoDir, args, env, timeoutMs);
+  return { ...res, stdout: res.stdout.toString("utf-8") };
 }
 
 const COMMIT_SHA_PATTERN = /^[0-9a-fA-F]{40}$/;
@@ -332,14 +376,24 @@ export async function getCommitInfo(
 export async function countCommitsTouchingPath(
   repoDir: string,
   fromSha: string,
-  relativePath: string
+  relativePath: string,
+  toRef = "HEAD"
+): Promise<number | null> {
+  return countCommits(repoDir, `${fromSha}..${toRef}`, relativePath);
+}
+
+export async function countCommits(
+  repoDir: string,
+  range: string,
+  relativePath?: string
 ): Promise<number | null> {
   const res = await runGit(repoDir, [
+    "--literal-pathspecs",
     "rev-list",
     "--count",
-    `${fromSha}..HEAD`,
+    range,
     "--",
-    relativePath,
+    ...(relativePath === undefined ? [] : [relativePath]),
   ]);
   if (!res.ok) return null;
   const parsed = Number.parseInt(res.stdout.trim(), 10);
@@ -349,14 +403,15 @@ export async function countCommitsTouchingPath(
 export async function listCommitsTouchingPath(
   repoDir: string,
   relativePath: string,
-  limit = 20
+  limit: number | null = 20,
+  range = "HEAD"
 ): Promise<CommitInfo[]> {
   const res = await runGit(repoDir, [
+    "--literal-pathspecs",
     "log",
-    `-n`,
-    String(limit),
+    ...(limit === null ? [] : ["-n", String(limit)]),
     "--format=%H%x00%aI%x00%s",
-    "HEAD",
+    range,
     "--",
     relativePath,
   ]);
@@ -369,6 +424,155 @@ export async function listCommitsTouchingPath(
       return { sha, date: date ?? null, subject: subject ?? "" };
     })
     .filter((commit) => isValidCommitSha(commit.sha));
+}
+
+// Undefined when the commit itself cannot be read, null when no commit up to it
+// touches the path.
+export async function newestCommitTouchingPath(
+  repoDir: string,
+  sha: string,
+  relativePath: string
+): Promise<string | null | undefined> {
+  const res = await runGit(repoDir, [
+    "--literal-pathspecs",
+    "rev-list",
+    "-1",
+    sha,
+    "--",
+    relativePath,
+  ]);
+  if (!res.ok) return undefined;
+  return res.stdout.trim() || null;
+}
+
+export async function listShasTouchingFile(
+  repoDir: string,
+  range: string,
+  filePath: string
+): Promise<Set<string>> {
+  // Full history: simplification for this narrower path could drop a commit
+  // that the listing for the whole stack folder contains.
+  const res = await runGit(repoDir, [
+    "--literal-pathspecs",
+    "rev-list",
+    "--full-history",
+    range,
+    "--",
+    filePath,
+  ]);
+  return new Set(res.ok ? res.stdout.split("\n").filter(Boolean) : []);
+}
+
+export async function readFileAtCommit(
+  repoDir: string,
+  sha: string,
+  filePath: string
+): Promise<Buffer | null> {
+  const res = await runGitBytes(repoDir, [
+    "cat-file",
+    "blob",
+    `${sha}:${filePath}`,
+  ]);
+  return res.ok ? res.stdout : null;
+}
+
+export async function diffTexts(
+  fileName: string,
+  before: Buffer,
+  after: Buffer
+): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), "laber-diff-"));
+  try {
+    for (const [side, content] of [
+      ["a", before],
+      ["b", after],
+    ] as const) {
+      mkdirSync(join(dir, side));
+      writeFileSync(join(dir, side, fileName), content, { mode: 0o600 });
+    }
+    const res = await runGit(dir, [
+      "diff",
+      "--no-index",
+      "--no-prefix",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--text",
+      "--",
+      `a/${fileName}`,
+      `b/${fileName}`,
+    ]);
+    // --no-index exits 1 when the files differ.
+    if (res.exitCode > 1 || res.exitCode < 0) {
+      throw new Error(`git diff failed: ${res.stderr.trim()}`);
+    }
+    return res.stdout;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Runs without the repo lock, next to a pull or sync. It therefore writes only
+// its own ref: sharing FETCH_HEAD or refs/remotes/origin would break the pull.
+export async function fetchOriginCommit(
+  repoDir: string,
+  branch: string,
+  sshKey: string | undefined,
+  timeoutMs: number
+): Promise<string> {
+  const ref = `refs/laber/origin/${branch}`;
+  const res = await withSshKey(sshKey, (gitEnv) =>
+    runGit(
+      repoDir,
+      [
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--refmap=",
+        "origin",
+        `+refs/heads/${branch}:${ref}`,
+      ],
+      { ...gitEnv, GIT_TERMINAL_PROMPT: "0" },
+      timeoutMs
+    )
+  );
+  if (!res.ok) {
+    // git echoes the remote URL, which may embed an access token.
+    throw new Error(
+      res.stderr.trim().replace(/\/\/[^/\s]+@/g, "//***@") ||
+        "git fetch failed"
+    );
+  }
+  const parsed = await runGit(repoDir, ["rev-parse", "--verify", ref]);
+  const sha = parsed.stdout.trim();
+  if (!parsed.ok || !isValidCommitSha(sha)) {
+    throw new Error(`Could not resolve ${ref}`);
+  }
+  return sha;
+}
+
+const RECENT_HISTORY_DEPTH = 200;
+
+// In a depth-1 clone the only commit appears to touch every path, so each
+// stack's newest commit would resolve to HEAD.
+export async function ensureRecentHistory(
+  repoDir: string,
+  branch: string,
+  sshKey?: string
+): Promise<void> {
+  if (!(await isShallowRepository(repoDir))) return;
+  const present = await countCommits(repoDir, "HEAD");
+  if (present !== null && present >= RECENT_HISTORY_DEPTH) return;
+  await fetchRecentHistoryBestEffort(
+    repoDir,
+    branch,
+    sshKey,
+    RECENT_HISTORY_DEPTH
+  );
 }
 
 export async function fetchRecentHistoryBestEffort(

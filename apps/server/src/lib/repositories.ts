@@ -4,6 +4,7 @@ import { db, hosts, repositories, stacks } from "@laber/db";
 import { eq } from "drizzle-orm";
 import {
   cloneRepo,
+  ensureRecentHistory,
   pullRepo,
   discoverStacks,
   type DiscoveredStack,
@@ -31,7 +32,13 @@ import {
 } from "./remote-stack";
 import { RemovableClearance } from "./stack-presence";
 import { withRepoLock } from "./repo-lock";
-import { toWireRepository, toWireStack } from "./wire";
+import {
+  forgetRepoRemote,
+  getRepoRemote,
+  invalidateRepoRemote,
+} from "./repo-remote";
+import { loadStackWires } from "./stack-state";
+import { toWireRepository } from "./wire";
 import { runActivity } from "./logged-action";
 import { NotFoundError, ActionFailedError } from "./errors";
 import {
@@ -82,6 +89,11 @@ async function cloneRemoteTree(
   } catch (e) {
     gitFailure(e, "Clone failed");
   }
+  await ensureRecentHistory(
+    repoDir,
+    remote.branch,
+    remote.sshPrivateKey ?? undefined
+  );
 }
 
 async function pullOrCloneRemoteTree(
@@ -97,6 +109,11 @@ async function pullOrCloneRemoteTree(
   } catch (e) {
     gitFailure(e, "Sync failed");
   }
+  await ensureRecentHistory(
+    repoDir,
+    remote.branch,
+    remote.sshPrivateKey ?? undefined
+  );
 }
 
 async function getRepoRowOrThrow(id: string) {
@@ -290,7 +307,11 @@ async function applyDiscoveredRepo(opts: {
 }
 
 export async function getRepository(id: string) {
-  return toWireRepository(await getRepoRowOrThrow(id));
+  const repo = await getRepoRowOrThrow(id);
+  return toWireRepository(
+    repo,
+    await getRepoRemote(repo, { refresh: true })
+  );
 }
 
 export async function listRepositories() {
@@ -302,9 +323,20 @@ export async function listRepositories() {
       .leftJoin(hosts, eq(stacks.hostId, hosts.id)),
   ]);
 
+  const [repositoryWires, stackWires] = await Promise.all([
+    Promise.all(
+      repos.map(async (repo) =>
+        toWireRepository(
+          repo,
+          await getRepoRemote(repo, { refresh: true })
+        )
+      )
+    ),
+    loadStackWires(allStacks, { refreshRemote: true }),
+  ]);
   return {
-    repositories: repos.map(toWireRepository),
-    stacks: allStacks.map(({ stack, host }) => toWireStack(stack, host)),
+    repositories: repositoryWires,
+    stacks: stackWires.map(({ wire }) => wire),
   };
 }
 
@@ -381,6 +413,7 @@ export async function syncRepository(id: string) {
       onOutput(`Pulling latest changes from ${repo.url}...\n`);
       const repoDir = getRepoDir(repo.id);
       await pullOrCloneRemoteTree(repoDir, repo);
+      invalidateRepoRemote(repo.id);
       onOutput("Pull complete. Discovering stacks...\n");
 
       const applied = await applyDiscoveredRepo({
@@ -493,6 +526,7 @@ export async function deleteRepository(id: string) {
           tx.delete(stacks).where(eq(stacks.repositoryId, id)).run();
           tx.delete(repositories).where(eq(repositories.id, id)).run();
         });
+        forgetRepoRemote(id);
 
         const warnings: string[] = [];
         removeStackSecretsDirs(
