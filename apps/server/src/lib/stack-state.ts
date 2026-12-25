@@ -167,7 +167,10 @@ async function loadNewerImages(
       {
         stackId: stack.id,
         host,
-        images: listCheckableImages(doc, usesDotEnv ? null : env),
+        images: listCheckableImages(doc, {
+          projectName: stack.name,
+          env: usesDotEnv ? null : env,
+        }),
       },
       options
     );

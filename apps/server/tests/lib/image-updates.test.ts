@@ -73,10 +73,14 @@ const check = (
 const later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
 
 describe("listCheckableImages", () => {
-  const list = (services: string, env: Record<string, string> | null) =>
+  const list = (
+    services: string,
+    env: Record<string, string> | null = {},
+    extensions = ""
+  ) =>
     listCheckableImages(
-      parseComposeDocument(`services:\n${services}`).doc,
-      env
+      parseComposeDocument(`${extensions}\nservices:\n${services}`).doc,
+      { projectName: "shop", env }
     );
 
   it("skips built, digest-pinned, image-less and not re-pulled services", () => {
@@ -110,6 +114,68 @@ describe("listCheckableImages", () => {
       plain,
     ]);
     expect(list(services, null)).toEqual([plain]);
+  });
+
+  it("skips services that use an image another service builds", () => {
+    expect(
+      list(
+        [
+          "  before: { image: acme/app }",
+          '  app: { image: "acme/app:${TAG:-latest}", build: . }',
+          "  worker: { image: docker.io/acme/app:latest }",
+          "  unnamed: { build: . }",
+          "  consumer: { image: shop-unnamed }",
+          "  web: { image: nginx:1 }",
+        ].join("\n")
+      )
+    ).toEqual([WEB]);
+  });
+
+  it("claims nothing while the name of a built image is unknown", () => {
+    const web = "  web: { image: nginx:1 }\n";
+    const app = '  app: { image: "${APP}", build: . }';
+    expect(list(web + app, null)).toEqual([]);
+    expect(list(web + app, { APP: "acme/app" })).toEqual([WEB]);
+    expect(
+      list(`${web}  app: { extends: { file: base.yml, service: app } }`)
+    ).toEqual([]);
+  });
+
+  it("applies merge keys", () => {
+    const extensions = [
+      "x-built: &built { image: acme/app:1, build: . }",
+      "x-kept: &kept { pull_policy: never }",
+      "x-nested: &nested { <<: *kept, image: nginx:1 }",
+      "x-web: &web { image: nginx:1 }",
+      "x-other: &other { image: nginx:2 }",
+    ].join("\n");
+    expect(
+      list(
+        [
+          "  app: { <<: *built }",
+          "  worker: { image: acme/app:1 }",
+          "  kept: { <<: *kept, image: nginx:1 }",
+          "  nested: { <<: *nested }",
+          "  web: { <<: [*web, *other] }",
+          "  own: { <<: *other, image: nginx:1 }",
+        ].join("\n"),
+        {},
+        extensions
+      )
+    ).toEqual([WEB, { ...WEB, service: "own" }]);
+  });
+
+  it("skips services that a redeploy may not pull", () => {
+    expect(
+      list(
+        [
+          "  web: { image: nginx:1 }",
+          '  policy: { image: nginx:1, pull_policy: "${P:-missing}" }',
+          "  profile: { image: nginx:1, profiles: [debug] }",
+          "  extended: { image: app:1, extends: { service: web } }",
+        ].join("\n")
+      )
+    ).toEqual([WEB]);
   });
 });
 

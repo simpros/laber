@@ -1,12 +1,11 @@
 import { errorMessage, getLogger } from "@laber/logging";
 import { interpolateComposeString } from "./compose-interpolation";
-import type { ComposeDocument } from "./compose-parse";
+import type { ComposeDocument, ComposeService } from "./compose-parse";
 import { inspectImage } from "./docker-engine";
 import {
   fetchUpstreamDigest,
   formatImageRef,
   parseImageRef,
-  type ImageRef,
   type UpstreamDigestResolver,
 } from "./registry";
 import { inspectRemoteImages } from "./remote-docker";
@@ -50,27 +49,70 @@ export function setUpstreamDigestResolver(
   resolveUpstreamDigest = next ?? fetchUpstreamDigest;
 }
 
+// The YAML parser leaves merge keys in place.
+function withMergeKeys(definition: ComposeService): ComposeService {
+  const bases = [definition["<<"] ?? []].flat() as ComposeService[];
+  // On a conflict the first base wins, and the service's own keys beat all.
+  return Object.assign(
+    {},
+    ...bases.map(withMergeKeys).reverse(),
+    definition
+  );
+}
+
+function resolveImage(
+  image: string | undefined,
+  env: Readonly<Record<string, string>> | null
+): string | null {
+  if (env === null && image?.includes("$")) return null;
+  try {
+    return interpolateComposeString(image ?? "", env ?? {});
+  } catch {
+    // A required variable has no value.
+    return null;
+  }
+}
+
+function canBePulled(service: ComposeService): boolean {
+  const { profiles, pull_policy: policy } = service;
+  return (
+    // A redeploy leaves out services of an inactive profile.
+    profiles === undefined &&
+    !UNRESOLVABLE_PULL_POLICIES.has(policy) &&
+    !(typeof policy === "string" && policy.includes("$"))
+  );
+}
+
 // A null env means the variables compose will use are not known.
 export function listCheckableImages(
   doc: ComposeDocument,
-  env: Readonly<Record<string, string>> | null
+  options: {
+    projectName: string;
+    env: Readonly<Record<string, string>> | null;
+  }
 ): ServiceImage[] {
   const images: ServiceImage[] = [];
-  for (const [service, definition] of Object.entries(doc.services)) {
-    const { image, build, pull_policy: pullPolicy } = definition;
-    if (!image || build !== undefined) continue;
-    if (UNRESOLVABLE_PULL_POLICIES.has(pullPolicy)) continue;
-    if (env === null && image.includes("$")) continue;
-    let ref: ImageRef | null;
-    try {
-      ref = parseImageRef(interpolateComposeString(image, env ?? {}));
-    } catch {
-      // A required variable has no value.
-      continue;
+  // A redeploy pulls none of these, also not for services that only use them.
+  const built = new Set<string>();
+  for (const [service, raw] of Object.entries(doc.services)) {
+    const definition = withMergeKeys(raw);
+    const { build, extends: base } = definition;
+    // The extended service can bring a build that is not visible here.
+    const mayBuild = build !== undefined || base !== undefined;
+    let image = resolveImage(definition.image, options.env);
+    if (mayBuild) {
+      // The built image is unknown, so it could be any image of the stack.
+      if (image === null || (!image && base !== undefined)) return [];
+      image ||= `${options.projectName}-${service}`;
     }
-    if (ref) images.push({ service, image: formatImageRef(ref) });
+    const ref = image ? parseImageRef(image) : null;
+    if (!ref) continue;
+    if (mayBuild) built.add(formatImageRef(ref));
+    else if (canBePulled(definition)) {
+      images.push({ service, image: formatImageRef(ref) });
+    }
   }
-  return images;
+  return images.filter(({ image }) => !built.has(image));
 }
 
 function digestsOf(image: string, repoDigests: string[]): string[] {
