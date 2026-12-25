@@ -26,6 +26,7 @@ describe("session guard", () => {
   it("returns 401 for unauthenticated POST/PUT/DELETE requests", async () => {
     const cases: Array<[string, string, unknown?]> = [
       ["POST", "/api/stacks/demo/deploy"],
+      ["POST", "/api/stacks/demo/redeploy"],
       ["POST", "/api/stacks/demo/stop"],
       ["POST", "/api/stacks/demo/restart"],
       ["POST", "/api/stacks/demo/pull"],

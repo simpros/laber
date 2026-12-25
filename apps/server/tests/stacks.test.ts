@@ -427,6 +427,7 @@ describe("POST /api/stacks/:name/deploy", () => {
     });
     const managedPath = getManagedSecretPath(stack.id, "mysecret");
     let snapshotContent = "";
+    const commands: string[][] = [];
     dockerStub.runComposeCommand = async (
       composePathArg,
       command,
@@ -434,11 +435,17 @@ describe("POST /api/stacks/:name/deploy", () => {
       onOutput
     ) => {
       snapshotContent = readFileSync(composePathArg, "utf-8");
+      commands.push(command.slice(2));
       const envFlag = command.indexOf("--env-file");
       expect(envFlag).toBeGreaterThanOrEqual(0);
       const envContent = readFileSync(command[envFlag + 1], "utf-8");
       expect(envContent).toContain("FOO=bar");
       expect(projectName).toBe("deploy-me");
+      expect(snapshotContent).toContain(managedPath);
+      if (command.includes("pull")) {
+        expect(existsSync(managedPath)).toBe(false);
+        return { output: "pulled\n" };
+      }
       expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
       onOutput?.("deploying...\n");
       return { output: "deployed\n" };
@@ -451,7 +458,8 @@ describe("POST /api/stacks/:name/deploy", () => {
     const body = (await res.json()) as {
       output: string;
     };
-    expect(body.output).toContain("deployed");
+    expect(commands).toEqual([["pull"], ["up", "-d"]]);
+    expect(body.output).toBe("pulled\ndeployed\n");
 
     const [updated] = await db
       .select()
@@ -488,7 +496,8 @@ describe("POST /api/stacks/:name/deploy", () => {
     });
     const managedPath = getManagedSecretPath(stack.id, "mysecret");
     const snapshots: string[] = [];
-    dockerStub.runComposeCommand = async (composePathArg) => {
+    dockerStub.runComposeCommand = async (composePathArg, command) => {
+      if (command.includes("pull")) return { output: "pulled\n" };
       snapshots.push(readFileSync(composePathArg, "utf-8"));
       expect(readFileSync(managedPath, "utf-8")).toBe("s3cr3t");
       return { output: "deployed\n" };
@@ -681,7 +690,12 @@ describe("POST /api/stacks/:name/deploy", () => {
         )
       );
       expect(res.status).toBe(200);
-      expect(envContents[0]).toContain("ROOT_DOMAIN=example.com");
+      // One env file for the pull and one for up.
+      expect(envContents).toEqual([
+        "ROOT_DOMAIN=example.com",
+        "ROOT_DOMAIN=example.com",
+      ]);
+      envContents.length = 0;
 
       await db.insert(stackEnvVars).values({
         stackId: stack.id,
@@ -698,10 +712,33 @@ describe("POST /api/stacks/:name/deploy", () => {
         )
       );
       expect(overrideRes.status).toBe(200);
-      expect(envContents[1]).toContain("ROOT_DOMAIN=override.example.com");
+      expect(envContents).toEqual([
+        "ROOT_DOMAIN=override.example.com",
+        "ROOT_DOMAIN=override.example.com",
+      ]);
     } finally {
       await db.delete(coreConfig);
     }
+  });
+
+  it("skips images that are built from the repository when pulling", async () => {
+    await seedStack(
+      "deploy-buildable",
+      "services:\n  web:\n    image: local/web:1\n    build: .\n  db:\n    image: postgres:17\n"
+    );
+    const commands: string[][] = [];
+    dockerStub.runComposeCommand = async (_composePath, command) => {
+      commands.push(command);
+      return { output: "ok\n" };
+    };
+    const res = await app.handle(
+      jsonReq("/api/stacks/deploy-buildable/deploy", "POST", {}, cookie)
+    );
+    expect(res.status).toBe(200);
+    expect(commands).toEqual([
+      ["pull", "--ignore-buildable"],
+      ["up", "-d"],
+    ]);
   });
 
   it("returns 400 when secret values are missing", async () => {

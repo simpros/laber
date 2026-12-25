@@ -65,6 +65,12 @@ describe("createApiClient", () => {
     expect(calls).toHaveLength(1);
     expect(String(calls[0].url)).toContain("/api/stacks/demo/deploy");
     expect((calls[0].init as RequestInit).method).toBe("POST");
+
+    const again = await client.api
+      .stacks({ name: "demo" })
+      .redeploy.post();
+    expect(again.data?.output).toBe("mocked");
+    expect(String(calls[1].url)).toContain("/api/stacks/demo/redeploy");
   });
 
   it("sends env updates with a typed body", async () => {

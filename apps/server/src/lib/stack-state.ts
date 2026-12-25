@@ -1,12 +1,12 @@
 import { readFileSync } from "fs";
 import { join } from "path";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import {
   db,
   repositories,
   stackEnvVars,
   stackSecrets,
-  type stacks,
+  stacks,
 } from "@laber/db";
 import {
   COMPOSE_FILE_CANDIDATES,
@@ -291,6 +291,62 @@ export async function loadStackWires(
     );
   }
   return loaded;
+}
+
+type PendingWork = Map<string, { name: string; work: string | null }>;
+
+// Null when there is nothing to deploy or update.
+function describeWork(state: StackStateWire): string | null {
+  const { pendingCommits, composeChanged, envChanged, secretsChanged } =
+    state;
+  const pending =
+    pendingCommits.length > 0 ||
+    composeChanged ||
+    envChanged.length > 0 ||
+    secretsChanged.length > 0 ||
+    state.targetBehindBy > 0 ||
+    (state.behindMain ?? 0) > 0;
+  if (!pending) return null;
+  return JSON.stringify([
+    pendingCommits.map((commit) => commit.sha),
+    composeChanged,
+    envChanged,
+    secretsChanged,
+    state.targetBehindBy,
+    state.behindMain,
+  ]);
+}
+
+export async function loadPendingWork(
+  repositoryId: string
+): Promise<PendingWork> {
+  const rows = await db
+    .select()
+    .from(stacks)
+    .where(eq(stacks.repositoryId, repositoryId));
+  const loaded = await loadStackWires(
+    rows.map((stack) => ({ stack, host: null })),
+    { refreshRemote: false }
+  );
+  return new Map(
+    loaded.map(({ wire }) => [
+      wire.id,
+      { name: wire.name, work: describeWork(wire.state) },
+    ])
+  );
+}
+
+export function stacksWithNewWork(
+  before: PendingWork,
+  after: PendingWork
+): string[] {
+  return [...after]
+    .filter(
+      ([id, { work }]) =>
+        work !== null && work !== (before.get(id)?.work ?? null)
+    )
+    .map(([, { name }]) => name)
+    .sort();
 }
 
 // For mutation responses: reads the cached origin state, never the network.

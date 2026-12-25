@@ -2183,10 +2183,10 @@ describe("pre-deploy backups", () => {
   });
 
   it("blocks deploy on pre-deploy failure and names the job and run id", async () => {
-    let composeCalled = false;
-    dockerStub.runComposeCommand = async () => {
-      composeCalled = true;
-      return { output: "deployed\n" };
+    const commands: string[] = [];
+    dockerStub.runComposeCommand = async (_path, command) => {
+      commands.push(command.join(" "));
+      return { output: "ok\n" };
     };
     dockerStub.execInContainer = async (options) => {
       if (options.argv[0] === "mkdir" || options.argv[0] === "rm") {
@@ -2208,7 +2208,7 @@ describe("pre-deploy backups", () => {
     });
     const deploy = await api(`/api/stacks/${stack.name}/deploy`, "POST");
     expect(deploy.status).toBeGreaterThanOrEqual(400);
-    expect(composeCalled).toBe(false);
+    expect(commands).toEqual(["pull"]);
     const runs = await api(`/api/backups/runs?jobId=${job.id}`);
     expect(runs.json.runs).toHaveLength(1);
     const run = runs.json.runs[0];
