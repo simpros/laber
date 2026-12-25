@@ -165,14 +165,16 @@ export async function deployCore() {
     action: "deploy",
     identity: { kind: "core" },
     failureMessage: "Deploying Traefik failed",
-    deploy: {
-      composePath,
-      composeBytes: stringify(compose),
-      commitLive: true,
-      envVars,
-      projectName: CORE_PROJECT,
-      networks: Object.keys(compose.networks),
-    },
+    prepare: () => ({
+      deploy: {
+        composePath,
+        composeBytes: stringify(compose),
+        commitLive: true,
+        envVars,
+        projectName: CORE_PROJECT,
+        networks: Object.keys(compose.networks),
+      },
+    }),
   });
 }
 

@@ -8,9 +8,14 @@ import { resolveStackInterpolationEnv } from "./compose-interpolation";
 import type { DeployOptions } from "./deploy";
 import { runLoggedDeploy } from "./deploy";
 import { getHeadSha } from "./git";
-import { type getStackAndRepo, withLockedStack } from "./stack-context";
+import { pullAndReconcile } from "./repositories";
+import {
+  getStackAndRepo,
+  withLockedStack,
+  type StackContext,
+} from "./stack-context";
 import { pruneUnreferencedPinTrees } from "./stack-pins";
-import { ValidationError } from "./errors";
+import { NotFoundError, ValidationError } from "./errors";
 import { remoteSecretPath, trackedStackFiles } from "./remote-stack";
 import type { HostRow } from "./ssh-host";
 import { managedSecretPathsFor } from "./stack-secret-files";
@@ -22,7 +27,7 @@ import { runPreDeployBackups } from "./backups/pre-deploy";
 
 const logger = getLogger("server", "secrets");
 
-type StackRow = Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
+type StackRow = StackContext["stack"];
 
 export async function resolveStackDeployInputsFor(
   stack: StackRow,
@@ -30,8 +35,6 @@ export async function resolveStackDeployInputsFor(
   repoDir: string,
   host: HostRow | null = null
 ): Promise<{
-  stackId: string;
-  repositoryId: string;
   composeRaw: string;
   loaded: {
     raw: string;
@@ -81,8 +84,6 @@ export async function resolveStackDeployInputsFor(
   }
 
   return {
-    stackId: stack.id,
-    repositoryId: stack.repositoryId,
     composeRaw: raw,
     loaded,
     secretValues: secretMap,
@@ -102,54 +103,124 @@ export async function resolveStackDeployInputsFor(
   };
 }
 
+async function prepareStackDeploy(
+  ctx: StackContext,
+  images: "pull" | "pull-and-build"
+) {
+  const { stack, host, composePath, repoDir } = ctx;
+  // Taken before the inputs are read, so a sync or a config edit that lands
+  // during the deploy still counts as pending afterwards.
+  const deployedAt = new Date();
+  const commit = stack.pinnedCommit ?? (await getHeadSha(repoDir));
+  const { deploy, composeRaw, loaded, secretValues } =
+    await resolveStackDeployInputsFor(stack, composePath, repoDir, host);
+  return {
+    ctx,
+    commit,
+    deployedAt,
+    loaded,
+    secretValues,
+    deploy: { ...deploy, composeBytes: composeRaw },
+    images,
+  };
+}
+
+type PreparedStackDeploy = Awaited<ReturnType<typeof prepareStackDeploy>>;
+
+// Callers hold the repo lock.
+async function runStackDeploy(options: {
+  stack: StackRow;
+  action: "deploy" | "redeploy";
+  label: string;
+  prepare: (
+    onOutput: (chunk: string) => void
+  ) => Promise<PreparedStackDeploy>;
+}): Promise<{ output: string }> {
+  const { id: stackId, name, repositoryId } = options.stack;
+  let prepared!: PreparedStackDeploy;
+  const result = await runLoggedDeploy({
+    title: `${options.label} ${name}`,
+    action: options.action,
+    identity: {
+      kind: "stack",
+      stackId,
+      onSuccess: "deployed",
+      deployed: () => ({
+        deployedPinCommit: prepared.ctx.stack.pinnedCommit,
+        deployedCommit: prepared.commit,
+        deployedAt: prepared.deployedAt,
+      }),
+    },
+    failureMessage: `${options.label} ${name} failed`,
+    prepare: async (onOutput) =>
+      (prepared = await options.prepare(onOutput)),
+    beforeDeploy: (onOutput) =>
+      runPreDeployBackups({ stackId, stackName: name, log: onOutput }),
+  });
+  const { ctx, loaded, secretValues } = prepared;
+  if (!ctx.host) {
+    await migrateStackSecretsForStackSafe(
+      ctx.stack,
+      ctx.repoDir,
+      (message) => logger.warn("{warning}", { warning: message }),
+      { composePath: ctx.composePath, loaded, secretValues }
+    );
+  }
+  try {
+    await pruneUnreferencedPinTrees(repositoryId, (warning) =>
+      logger.warn("{warning}", { warning })
+    );
+  } catch (e) {
+    logger.warn("Could not prune pin trees after deploy: {error}", {
+      error: errorMessage(e),
+    });
+  }
+  return result;
+}
+
 export async function deployStackByName(name: string) {
   return withLockedStack(name, async (ctx) => {
-    const { stack, host, composePath, repoDir } = ctx;
-    // Taken before the inputs are read, so a sync or a config edit that lands
-    // during the deploy still counts as pending afterwards.
-    const deployedAt = new Date();
-    const deployedCommit =
-      stack.pinnedCommit ?? (await getHeadSha(repoDir));
-    const { stackId, deploy, composeRaw, loaded, secretValues } =
-      await resolveStackDeployInputsFor(stack, composePath, repoDir, host);
-    const result = await runLoggedDeploy({
-      title: `Deploying ${name}`,
+    // Outside the logged action: invalid inputs are rejected without marking
+    // the stack as failed.
+    const prepared = await prepareStackDeploy(ctx, "pull");
+    return runStackDeploy({
+      stack: ctx.stack,
       action: "deploy",
-      identity: {
-        kind: "stack",
-        stackId,
-        onSuccess: "deployed",
-        deployedPinCommit: stack.pinnedCommit,
-        deployedCommit,
-        deployedAt,
-      },
-      failureMessage: `Deploying ${name} failed`,
-      commit: deployedCommit,
-      beforeDeploy: (onOutput) =>
-        runPreDeployBackups({
-          stackId,
-          stackName: name,
-          log: onOutput,
-        }),
-      deploy: { ...deploy, composeBytes: composeRaw },
+      label: "Deploying",
+      prepare: async () => prepared,
     });
-    if (!host) {
-      await migrateStackSecretsForStackSafe(
-        stack,
-        repoDir,
-        (message) => logger.warn("{warning}", { warning: message }),
-        { composePath, loaded, secretValues }
-      );
-    }
-    try {
-      await pruneUnreferencedPinTrees(stack.repositoryId, (warning) =>
-        logger.warn("{warning}", { warning })
-      );
-    } catch (e) {
-      logger.warn("Could not prune pin trees after deploy: {error}", {
-        error: errorMessage(e),
-      });
-    }
-    return result;
   });
+}
+
+async function syncStackSource(
+  { stack, repo }: StackContext,
+  onOutput: (chunk: string) => void
+): Promise<StackContext> {
+  await pullAndReconcile(repo, onOutput);
+  try {
+    return await getStackAndRepo(stack.name);
+  } catch (e) {
+    if (!(e instanceof NotFoundError)) throw e;
+    throw new NotFoundError(
+      `Cannot redeploy: stack ${stack.name} no longer exists in repository ${repo.name}`
+    );
+  }
+}
+
+export async function redeployStackByName(name: string) {
+  return withLockedStack(name, (ctx) =>
+    runStackDeploy({
+      stack: ctx.stack,
+      action: "redeploy",
+      label: "Redeploying",
+      prepare: async (onOutput) =>
+        prepareStackDeploy(
+          ctx.stack.pinnedCommit
+            ? ctx
+            : await syncStackSource(ctx, onOutput),
+          // up reuses an existing image even when its build context changed.
+          "pull-and-build"
+        ),
+    })
+  );
 }

@@ -5,14 +5,20 @@ import { createActivity, appendOutput, finishActivity } from "./activity";
 import type { Activity } from "./activity";
 import { ActionFailedError } from "./errors";
 
+export type DeployedVersion = {
+  deployedPinCommit: string | null;
+  deployedCommit: string | null;
+  deployedAt: Date;
+};
+
 export type ActionIdentity =
   | {
       kind: "stack";
       stackId: string;
       onSuccess: "deployed";
-      deployedPinCommit: string | null;
-      deployedCommit: string | null;
-      deployedAt: Date;
+      // Read after a successful run: a redeploy only knows its commit once the
+      // source is synced.
+      deployed: () => DeployedVersion;
     }
   | { kind: "stack"; stackId: string; onSuccess: "stopped" }
   | { kind: "stack-log"; stackId: string }
@@ -30,11 +36,20 @@ async function recordActionOutcome(options: {
 
   try {
     db.transaction((tx) => {
-      const stackId =
+      const identityStackId =
         options.identity.kind === "stack" ||
         options.identity.kind === "stack-log"
           ? options.identity.stackId
           : undefined;
+      // The sync step of a redeploy can delete the stack; its log then stays
+      // without one, like the older logs of a deleted stack.
+      const stackId =
+        identityStackId &&
+        tx
+          .select({ id: stacks.id })
+          .from(stacks)
+          .where(eq(stacks.id, identityStackId))
+          .get()?.id;
       tx.insert(deploymentLogs)
         .values({
           stackId,
@@ -56,9 +71,7 @@ async function recordActionOutcome(options: {
         };
         if (options.result.success) {
           if (options.identity.onSuccess === "deployed") {
-            updates.deployedPinCommit = options.identity.deployedPinCommit;
-            updates.deployedCommit = options.identity.deployedCommit;
-            updates.deployedAt = options.identity.deployedAt;
+            Object.assign(updates, options.identity.deployed());
           } else {
             updates.deployedPinCommit = null;
           }

@@ -37,7 +37,11 @@ import {
   getRepoRemote,
   invalidateRepoRemote,
 } from "./repo-remote";
-import { loadStackWires } from "./stack-state";
+import {
+  loadPendingWork,
+  loadStackWires,
+  stacksWithNewWork,
+} from "./stack-state";
 import { toWireRepository } from "./wire";
 import { runActivity } from "./logged-action";
 import { NotFoundError, ActionFailedError } from "./errors";
@@ -197,13 +201,13 @@ type PinRemote = Pick<
   "id" | "branch" | "sshPrivateKey"
 >;
 
+// Callers hold the repo lock.
 async function applyDiscoveredRepo(opts: {
   repoId: string;
   repoDir: string;
   stacksPath: string;
   remote: PinRemote;
   onOutput: (chunk: string) => void;
-  expectRepo: boolean;
   clearanceFor?: (
     disappearing: (typeof stacks.$inferSelect)[]
   ) => Promise<RemovableClearance | undefined>;
@@ -213,96 +217,122 @@ async function applyDiscoveredRepo(opts: {
   reconciled: ReconcileCounts;
   total: number;
 }> {
-  return withRepoLock(opts.repoId, async () => {
-    // Re-check under lock: a concurrent delete may have committed between lookup and lock.
-    if (opts.expectRepo) await getRepoRowOrThrow(opts.repoId);
-    const mainDiscovered = await discoverStacks(
-      opts.repoDir,
-      opts.stacksPath,
+  const mainDiscovered = await discoverStacks(
+    opts.repoDir,
+    opts.stacksPath,
+    opts.onOutput
+  );
+  const existing = await db
+    .select()
+    .from(stacks)
+    .where(eq(stacks.repositoryId, opts.repoId));
+  const effectiveByPath = new Map(
+    mainDiscovered.map((stack) => [stack.relativePath, stack])
+  );
+  const pinnedTrees = new Map<string, DiscoveredStack[]>();
+  for (const stack of existing) {
+    if (!stack.pinnedCommit) continue;
+    const pinRoot = await ensurePinnedTreeForStack(opts.remote, stack, {
+      fetch: true,
+    });
+    let pinnedDiscovered = pinnedTrees.get(pinRoot);
+    if (!pinnedDiscovered) {
+      pinnedDiscovered = await discoverStacks(pinRoot, opts.stacksPath);
+      pinnedTrees.set(pinRoot, pinnedDiscovered);
+    }
+    const pinnedEntry = pinnedDiscovered.find(
+      (entry) => entry.relativePath === stack.relativePath
+    );
+    effectiveByPath.set(
+      stack.relativePath,
+      pinnedEntry ?? {
+        name: stack.name,
+        relativePath: stack.relativePath,
+        composeFile: stack.composeFile,
+      }
+    );
+  }
+  const discovered = [...effectiveByPath.values()];
+  const paths = new Set(discovered.map((s) => s.relativePath));
+  const clearance = await opts.clearanceFor?.(
+    existing.filter((stack) => !paths.has(stack.relativePath))
+  );
+  const applied = db.transaction((tx) => {
+    opts.commitRepoRow(tx);
+    const { reconciled, summary } = reconcileAndSummarizeTx(
+      tx,
+      opts.repoId,
+      discovered,
+      clearance,
       opts.onOutput
     );
-    const existing = await db
-      .select()
-      .from(stacks)
-      .where(eq(stacks.repositoryId, opts.repoId));
-    const effectiveByPath = new Map(
-      mainDiscovered.map((stack) => [stack.relativePath, stack])
-    );
-    const pinnedTrees = new Map<string, DiscoveredStack[]>();
-    for (const stack of existing) {
-      if (!stack.pinnedCommit) continue;
-      const pinRoot = await ensurePinnedTreeForStack(opts.remote, stack, {
-        fetch: true,
-      });
-      let pinnedDiscovered = pinnedTrees.get(pinRoot);
-      if (!pinnedDiscovered) {
-        pinnedDiscovered = await discoverStacks(pinRoot, opts.stacksPath);
-        pinnedTrees.set(pinRoot, pinnedDiscovered);
-      }
-      const pinnedEntry = pinnedDiscovered.find(
-        (entry) => entry.relativePath === stack.relativePath
-      );
-      effectiveByPath.set(
-        stack.relativePath,
-        pinnedEntry ?? {
-          name: stack.name,
-          relativePath: stack.relativePath,
-          composeFile: stack.composeFile,
-        }
+    return { summary, reconciled, total: mainDiscovered.length };
+  });
+  removeStackSecretsDirs(
+    applied.reconciled.removedStackIds,
+    (stackId, e) => {
+      opts.onOutput(
+        `Warning: could not remove managed secrets for ${stackId}: ${errorMessage(e)}\n`
       );
     }
-    const discovered = [...effectiveByPath.values()];
-    const paths = new Set(discovered.map((s) => s.relativePath));
-    const clearance = await opts.clearanceFor?.(
-      existing.filter((stack) => !paths.has(stack.relativePath))
+  );
+  const removedIds = new Set(applied.reconciled.removedStackIds);
+  await removeRemoteSecretsForStacks(
+    existing.filter((stack) => removedIds.has(stack.id)),
+    (warning) => opts.onOutput(`Warning: ${warning}\n`)
+  );
+  try {
+    await pruneUnreferencedPinTrees(opts.repoId, (warning) =>
+      opts.onOutput(`Warning: ${warning}\n`)
     );
-    const applied = db.transaction((tx) => {
-      opts.commitRepoRow(tx);
-      const { reconciled, summary } = reconcileAndSummarizeTx(
-        tx,
-        opts.repoId,
-        discovered,
-        clearance,
-        opts.onOutput
-      );
-      return { summary, reconciled, total: mainDiscovered.length };
-    });
-    removeStackSecretsDirs(
-      applied.reconciled.removedStackIds,
-      (stackId, e) => {
-        opts.onOutput(
-          `Warning: could not remove managed secrets for ${stackId}: ${errorMessage(e)}\n`
-        );
+  } catch (e) {
+    opts.onOutput(
+      `Warning: could not prune pin trees: ${errorMessage(e)}\n`
+    );
+  }
+  try {
+    await migrateStackSecretsForRepo(
+      opts.repoId,
+      opts.repoDir,
+      (message) => {
+        opts.onOutput(`Warning: ${message}\n`);
       }
     );
-    const removedIds = new Set(applied.reconciled.removedStackIds);
-    await removeRemoteSecretsForStacks(
-      existing.filter((stack) => removedIds.has(stack.id)),
-      (warning) => opts.onOutput(`Warning: ${warning}\n`)
+  } catch (e) {
+    opts.onOutput(
+      `Warning: could not migrate legacy stack secrets: ${errorMessage(e)}\n`
     );
-    try {
-      await pruneUnreferencedPinTrees(opts.repoId, (warning) =>
-        opts.onOutput(`Warning: ${warning}\n`)
-      );
-    } catch (e) {
-      opts.onOutput(
-        `Warning: could not prune pin trees: ${errorMessage(e)}\n`
-      );
-    }
-    try {
-      await migrateStackSecretsForRepo(
-        opts.repoId,
-        opts.repoDir,
-        (message) => {
-          opts.onOutput(`Warning: ${message}\n`);
-        }
-      );
-    } catch (e) {
-      opts.onOutput(
-        `Warning: could not migrate legacy stack secrets: ${errorMessage(e)}\n`
-      );
-    }
-    return applied;
+  }
+  return applied;
+}
+
+// Callers hold the repo lock, which also keeps the checkout from moving under
+// a running deploy.
+export async function pullAndReconcile(
+  repo: typeof repositories.$inferSelect,
+  onOutput: (chunk: string) => void
+): Promise<{ summary: string; reconciled: ReconcileCounts }> {
+  onOutput(`Pulling latest changes from ${repo.url}...\n`);
+  const repoDir = getRepoDir(repo.id);
+  await pullOrCloneRemoteTree(repoDir, repo);
+  invalidateRepoRemote(repo.id);
+  onOutput("Pull complete. Discovering stacks...\n");
+
+  return applyDiscoveredRepo({
+    repoId: repo.id,
+    repoDir,
+    stacksPath: repo.stacksPath,
+    remote: repo,
+    onOutput,
+    clearanceFor: (disappearing) =>
+      // Fail-closed Docker probe minted outside the sync tx (which cannot await Docker); stacks.status is not consulted.
+      RemovableClearance.clear(repo.id, disappearing),
+    commitRepoRow: (tx) => {
+      tx.update(repositories)
+        .set({ lastSyncedAt: new Date(), updatedAt: new Date() })
+        .where(eq(repositories.id, repo.id))
+        .run();
+    },
   });
 }
 
@@ -361,31 +391,32 @@ export async function cloneAndRegisterRepo(input: AddRepositoryInput) {
         await cloneRemoteTree(repoDir, remote);
         onOutput("Clone complete. Discovering stacks...\n");
 
-        const applied = await applyDiscoveredRepo({
-          repoId,
-          repoDir,
-          stacksPath: input.stacksPath,
-          remote: {
-            id: repoId,
-            branch: input.branch,
-            sshPrivateKey: input.sshPrivateKey,
-          },
-          onOutput,
-          expectRepo: false,
-          commitRepoRow: (tx) => {
-            tx.insert(repositories)
-              .values({
-                id: repoId,
-                name: input.name,
-                url: input.url,
-                branch: input.branch,
-                stacksPath: input.stacksPath,
-                sshPrivateKey: input.sshPrivateKey,
-                lastSyncedAt: new Date(),
-              })
-              .run();
-          },
-        });
+        const applied = await withRepoLock(repoId, () =>
+          applyDiscoveredRepo({
+            repoId,
+            repoDir,
+            stacksPath: input.stacksPath,
+            remote: {
+              id: repoId,
+              branch: input.branch,
+              sshPrivateKey: input.sshPrivateKey,
+            },
+            onOutput,
+            commitRepoRow: (tx) => {
+              tx.insert(repositories)
+                .values({
+                  id: repoId,
+                  name: input.name,
+                  url: input.url,
+                  branch: input.branch,
+                  stacksPath: input.stacksPath,
+                  sshPrivateKey: input.sshPrivateKey,
+                  lastSyncedAt: new Date(),
+                })
+                .run();
+            },
+          })
+        );
         return {
           output: applied.summary,
           value: { reconciled: applied.reconciled, total: applied.total },
@@ -406,38 +437,25 @@ export async function syncRepository(id: string) {
 
   const { value } = await runActivity<{
     reconciled: ReconcileCounts;
+    affectedStacks: string[];
   }>({
     title: `Syncing ${repo.name}`,
     failureMessage: `Failed to sync repository ${repo.name}`,
-    run: async (onOutput) => {
-      onOutput(`Pulling latest changes from ${repo.url}...\n`);
-      const repoDir = getRepoDir(repo.id);
-      await pullOrCloneRemoteTree(repoDir, repo);
-      invalidateRepoRemote(repo.id);
-      onOutput("Pull complete. Discovering stacks...\n");
-
-      const applied = await applyDiscoveredRepo({
-        repoId: repo.id,
-        repoDir,
-        stacksPath: repo.stacksPath,
-        remote: repo,
-        onOutput,
-        expectRepo: true,
-        clearanceFor: (disappearing) =>
-          // Fail-closed Docker probe minted outside the sync tx (which cannot await Docker); stacks.status is not consulted.
-          RemovableClearance.clear(repo.id, disappearing),
-        commitRepoRow: (tx) => {
-          tx.update(repositories)
-            .set({ lastSyncedAt: new Date(), updatedAt: new Date() })
-            .where(eq(repositories.id, repo.id))
-            .run();
-        },
-      });
-      return {
-        output: applied.summary,
-        value: { reconciled: applied.reconciled },
-      };
-    },
+    run: (onOutput) =>
+      withRepoLock(id, async () => {
+        // Re-check under lock: a concurrent delete may have committed between lookup and lock.
+        const live = await getRepoRowOrThrow(id);
+        const before = await loadPendingWork(id);
+        const { summary, reconciled } = await pullAndReconcile(
+          live,
+          onOutput
+        );
+        const affectedStacks = stacksWithNewWork(
+          before,
+          await loadPendingWork(id)
+        );
+        return { output: summary, value: { reconciled, affectedStacks } };
+      }),
   });
 
   return {
@@ -449,6 +467,7 @@ export async function syncRepository(id: string) {
     restoredEnvVars: value.reconciled.restoredEnvVars,
     restoredSecrets: value.reconciled.restoredSecrets,
     archiveRetentionDays: ARCHIVE_RETENTION_DAYS,
+    affectedStacks: value.affectedStacks,
   };
 }
 

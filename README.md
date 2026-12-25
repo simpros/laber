@@ -71,10 +71,10 @@ runs on the host, and repositories stay cloned in laber. The host needs:
 - Any `external: true` network the stack uses: `docker network create <name>`.
 
 Under the remote root, `stacks/<name>` holds the stack's tracked repository
-files and `secrets/<stack id>` its secret files. Deploy, pull, restart and stop
-copy the repository files again; files that laber did not copy, such as data in
-relative bind mounts, are left alone. If a deploy fails after compose starts,
-laber restores the previous secret files and runs `docker compose down`.
+files and `secrets/<stack id>` its secret files. Deploy, redeploy, pull, restart
+and stop copy the repository files again; files that laber did not copy, such as
+data in relative bind mounts, are left alone. If a deploy fails after compose
+starts, laber restores the previous secret files and runs `docker compose down`.
 
 Traefik routing and backups do not cover external hosts; reach those stacks
 through their published ports. The host key is stored on first connection in

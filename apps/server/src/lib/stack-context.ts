@@ -2,9 +2,10 @@ import { db, hosts, stacks, repositories } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { getComposePathInDir, getRepoDir } from "./config";
 import { NotFoundError, ValidationError } from "./errors";
-import type { HostRow } from "./ssh-host";
 import { withRepoLock } from "./repo-lock";
 import { ensurePinnedTreeForStack } from "./stack-pins";
+
+export type StackContext = Awaited<ReturnType<typeof getStackAndRepo>>;
 
 export async function getStackAndRepo(stackName: string) {
   const [row] = await db
@@ -45,18 +46,11 @@ export function assertStackName(name: string): string {
 // Re-resolve under lock so a mid-flight sync delete 404s instead of mutating an orphan.
 export async function withLockedStack<T>(
   name: string,
-  fn: (ctx: {
-    stack: Awaited<ReturnType<typeof getStackAndRepo>>["stack"];
-    host: HostRow | null;
-    composePath: string;
-    repoDir: string;
-  }) => Promise<T>
+  fn: (ctx: StackContext) => Promise<T>
 ): Promise<T> {
   assertStackName(name);
   const { stack: pre } = await getStackAndRepo(name);
-  return withRepoLock(pre.repositoryId, async () => {
-    const { stack, host, composePath, repoDir } =
-      await getStackAndRepo(name);
-    return fn({ stack, host, composePath, repoDir });
-  });
+  return withRepoLock(pre.repositoryId, async () =>
+    fn(await getStackAndRepo(name))
+  );
 }

@@ -10,6 +10,7 @@ import {
 import { execFileSync } from "child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -37,7 +38,7 @@ import {
 import { eq } from "drizzle-orm";
 import { parse } from "yaml";
 import { app } from "../src/app";
-import { getRepoDir } from "../src/lib/config";
+import { getPinTreeDir, getRepoDir } from "../src/lib/config";
 import { RemovableClearance } from "../src/lib/stack-presence";
 import { migrateAllStackSecrets } from "../src/lib/stack-secret-migration";
 import { getStackSecretsDir } from "../src/lib/stack-secret-files";
@@ -452,6 +453,10 @@ describe("remote deploy", () => {
     );
     let compose = "";
     const ssh = stubSsh(({ command }) => {
+      if (command.includes("'pull'")) {
+        expect(command).toContain("'--env-file'");
+        expect(existsSync(secretPath)).toBe(false);
+      }
       if (!command.includes("'up'")) return undefined;
       const words = Bun.spawnSync([
         "/bin/sh",
@@ -472,6 +477,11 @@ describe("remote deploy", () => {
 
     const res = await send(`/api/stacks/${name}/deploy`, "POST");
     expect(res.status).toBe(200);
+    const docker = ssh.dockerCommands();
+    expect(docker).toHaveLength(3);
+    expect(docker[0]).toEndWith(" config --format json");
+    expect(docker[1]).toEndWith(" pull --ignore-buildable");
+    expect(docker[2]).toEndWith(" up -d");
     expect(localDockerCalls).toEqual([]);
     expect(existsSync(getStackSecretsDir(stack.id))).toBe(false);
 
@@ -590,9 +600,10 @@ describe("remote deploy", () => {
       []
     );
     const docker = ssh.dockerCommands();
-    expect(docker).toHaveLength(2);
-    expect(docker[0]).toEndWith("up -d");
-    expect(docker[1]).toEndWith("down");
+    expect(docker).toHaveLength(4);
+    expect(docker[1]).toEndWith("pull --ignore-buildable");
+    expect(docker[2]).toEndWith("up -d");
+    expect(docker[3]).toEndWith("down");
     expect(localDockerCalls).toEqual([]);
     const [log] = await db
       .select()
@@ -602,7 +613,101 @@ describe("remote deploy", () => {
     expect(log.output).toContain("image not found");
   });
 
-  it("removes newly created secrets on failure and never runs compose when staging fails", async () => {
+  it("stops at a failed image pull for deploy and redeploy", async () => {
+    const { name, stack } = await seedRemoteStack();
+    // Pinned, so the redeploy needs no git remote.
+    const sha = "b".repeat(40);
+    const tree = getPinTreeDir(stack.repositoryId, sha);
+    cpSync(getRepoDir(stack.repositoryId), tree, { recursive: true });
+    await db
+      .update(stacks)
+      .set({ pinnedCommit: sha })
+      .where(eq(stacks.id, stack.id));
+    for (const action of ["deploy", "redeploy"]) {
+      const ssh = stubSsh(({ command }) =>
+        command.includes("'pull'")
+          ? { exitCode: 1, stderr: "manifest unknown\n" }
+          : undefined
+      );
+      const res = await send(`/api/stacks/${name}/${action}`, "POST");
+      expect(res.status).toBe(500);
+      expect(ssh.dockerCommands()).toHaveLength(2);
+      expect(existsSync(join(remoteRoot, "secrets"))).toBe(false);
+    }
+    expect(localDockerCalls).toEqual([]);
+    const logs = await db
+      .select()
+      .from(deploymentLogs)
+      .where(eq(deploymentLogs.stackId, stack.id));
+    expect(logs.map((log) => log.action).sort()).toEqual([
+      "deploy",
+      "redeploy",
+    ]);
+    for (const log of logs) {
+      expect(log.status).toBe("error");
+      expect(log.output).toContain("manifest unknown");
+    }
+  });
+
+  it("rebuilds on redeploy only and stops at a failed build without logging the resolved config", async () => {
+    const { name, stack } = await seedRemoteStack();
+    const sha = "c".repeat(40);
+    cpSync(
+      getRepoDir(stack.repositoryId),
+      getPinTreeDir(stack.repositoryId, sha),
+      { recursive: true }
+    );
+    await db
+      .update(stacks)
+      .set({ pinnedCommit: sha })
+      .where(eq(stacks.id, stack.id));
+    const config = JSON.stringify({
+      services: {
+        web: {
+          image: "local/app:1",
+          build: { context: "." },
+          environment: { FOO: ENV_VALUE },
+        },
+        worker: { image: "local/app:1" },
+      },
+    });
+    const respond = ({ command }: { command: string }) => {
+      if (command.includes("'config'")) return { stdout: config };
+      return command.endsWith("'build'")
+        ? { exitCode: 1, stderr: "build broke\n" }
+        : undefined;
+    };
+    const actionsOf = (ssh: ReturnType<typeof stubSsh>) =>
+      ssh.dockerCommands().map((command) => command.split(".tmp ").pop());
+
+    const deploySsh = stubSsh(respond);
+    expect((await send(`/api/stacks/${name}/deploy`, "POST")).status).toBe(
+      200
+    );
+    expect(actionsOf(deploySsh)).toEqual([
+      "config --format json",
+      "pull --ignore-buildable web",
+      "up -d",
+    ]);
+
+    const redeploySsh = stubSsh(respond);
+    expect(
+      (await send(`/api/stacks/${name}/redeploy`, "POST")).status
+    ).toBe(500);
+    expect(actionsOf(redeploySsh)).toEqual([
+      "config --format json",
+      "pull --ignore-buildable web",
+      "build",
+    ]);
+    const logs = await db
+      .select()
+      .from(deploymentLogs)
+      .where(eq(deploymentLogs.stackId, stack.id));
+    expect(logs).toHaveLength(2);
+    for (const log of logs) expect(log.output).not.toContain(ENV_VALUE);
+  });
+
+  it("removes newly created secrets on failure and never starts containers when staging fails", async () => {
     const { name, stack, dir } = await seedRemoteStack();
     await db.insert(stackSecrets).values({
       stackId: stack.id,
@@ -626,7 +731,9 @@ describe("remote deploy", () => {
     );
     const res = await send(`/api/stacks/${name}/deploy`, "POST");
     expect(res.status).toBe(500);
-    expect(ssh.dockerCommands()).toEqual([]);
+    const docker = ssh.dockerCommands();
+    expect(docker).toHaveLength(2);
+    expect(docker[1]).toEndWith("pull --ignore-buildable");
     expect(existsSync(join(remoteRoot, "secrets", stack.id))).toBe(false);
     expect(remoteFiles().filter((file) => file.endsWith(".tmp"))).toEqual(
       []

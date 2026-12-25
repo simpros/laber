@@ -17,6 +17,7 @@ import { ActionFailedError } from "./errors";
 import { listCommitFiles } from "./git";
 import { isWithin } from "./path-confinement";
 import {
+  readRemoteComposeConfig,
   removeRemoteProjectContainers,
   runRemoteCompose,
 } from "./remote-docker";
@@ -28,6 +29,7 @@ import {
   shellQuote,
   type HostRow,
 } from "./ssh-host";
+import { imageCommands } from "./stack-images";
 import {
   managedSecretPathsFor,
   rewriteComposeSecretFiles,
@@ -450,6 +452,30 @@ export function runRemoteStackCompose(
       input.onOutput
     )
   );
+}
+
+export function refreshRemoteStackImages(
+  input: RemoteStackInput,
+  options: { rebuild: boolean }
+): Promise<{ output: string }> {
+  const { host, projectName, onOutput } = input;
+  return withStagedStack(input, async (target) => {
+    const project = { ...target, projectName };
+    const config = await readRemoteComposeConfig(host, project);
+    let output = "";
+    for (const command of imageCommands(config, {
+      projectName,
+      ...options,
+    })) {
+      const result = await runRemoteCompose(
+        host,
+        { ...project, command },
+        onOutput
+      );
+      output += result.output;
+    }
+    return { output };
+  });
 }
 
 // An empty compose source means the repository no longer has the file.

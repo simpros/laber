@@ -21,15 +21,17 @@ import { join } from "path";
 import { tmpdir } from "os";
 import {
   db,
+  deploymentLogs,
   repositories,
   stackEnvVars,
   stacks,
   stackSecrets,
 } from "@laber/db";
-import { eq } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import { app } from "../src/app";
 import { getRepoDir, getRepoPinsDir } from "../src/lib/config";
-import { fetchOriginCommit } from "../src/lib/git";
+import { ActionFailedError } from "../src/lib/errors";
+import { fetchOriginCommit, pullRepo } from "../src/lib/git";
 import type {
   RepositoryWire,
   StackStateWire,
@@ -78,6 +80,7 @@ const composeFor = (image: string) =>
 type Fixture = {
   bare: string;
   push: (message: string, files: Record<string, string>) => string;
+  remove: (path: string) => void;
 };
 
 function createOrigin(): Fixture {
@@ -100,6 +103,11 @@ function createOrigin(): Fixture {
       git(work, "commit", "-m", message);
       git(work, "push", "origin", "main");
       return git(work, "rev-parse", "HEAD");
+    },
+    remove(path) {
+      git(work, "rm", "-r", path);
+      git(work, "commit", "-m", `remove ${path}`);
+      git(work, "push", "origin", "main");
     },
   };
 }
@@ -149,8 +157,12 @@ async function mutate(path: string, method: string, body?: unknown) {
 
 const deploy = (name = STACK) =>
   mutate(`/api/stacks/${name}/deploy`, "POST");
-const sync = (repoId: string) =>
-  mutate(`/api/repositories/${repoId}/sync`, "POST");
+const redeploy = (name = STACK) =>
+  call(`/api/stacks/${name}/redeploy`, "POST");
+const sync = async (repoId: string) =>
+  (await mutate(`/api/repositories/${repoId}/sync`, "POST")) as {
+    affectedStacks: string[];
+  };
 const pin = (commit: string | null) =>
   mutate(`/api/stacks/${STACK}/pin`, "PUT", { commit });
 
@@ -579,5 +591,268 @@ describe("repository origin state", () => {
       10_000
     ).catch((e: Error) => e.message);
     expect(error).not.toContain("hunter2");
+  });
+});
+
+describe("pullRepo", () => {
+  it("gives up on a remote that never answers and hides credentials", async () => {
+    const { repoId } = await setup();
+    const dir = getRepoDir(repoId);
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() {} },
+    });
+    const pull = (timeoutMs: number) =>
+      pullRepo(dir, undefined, timeoutMs).then(
+        () => "",
+        (e: Error) => e.message
+      );
+    try {
+      git(
+        dir,
+        "remote",
+        "set-url",
+        "origin",
+        `http://user:hunter2@127.0.0.1:${server.port}/x.git`
+      );
+      const started = performance.now();
+      expect(await pull(500)).toContain("timed out");
+      expect(performance.now() - started).toBeLessThan(5_000);
+    } finally {
+      server.stop(true);
+    }
+    const error = await pull(10_000);
+    expect(error).toContain("127.0.0.1");
+    expect(error).not.toContain("hunter2");
+  });
+});
+
+type ComposeCall = { command: string[]; compose: string };
+
+function recordCompose(
+  respond: (command: string[]) => void = () => {}
+): ComposeCall[] {
+  const calls: ComposeCall[] = [];
+  dockerStub.runComposeCommand = async (path, command) => {
+    calls.push({ command, compose: readFileSync(path, "utf-8") });
+    respond(command);
+    return { output: `${command[0]} ok\n` };
+  };
+  return calls;
+}
+
+const logsOf = async (stackId: string) =>
+  (
+    await db
+      .select()
+      .from(deploymentLogs)
+      .where(eq(deploymentLogs.stackId, stackId))
+  ).filter((log) => log.action === "redeploy");
+
+describe("POST /api/stacks/:name/redeploy", () => {
+  it("syncs the source, pulls the images and recreates the containers", async () => {
+    const { origin, repoId } = await setup();
+    await deploy();
+    const bump = origin.push("bump", {
+      [composePath(STACK)]: composeFor("nginx:2"),
+    });
+    later(6 * 60_000);
+    expect((await repoWire(repoId)).behindOrigin).toBe(1);
+
+    const calls = recordCompose();
+    const res = await redeploy();
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body as object)).toEqual(["output"]);
+    const { output } = res.body as { output: string };
+    expect(output).toContain("Pull complete");
+    expect(output).toContain(`Deploying commit ${bump}`);
+    expect(output).toEndWith("pull ok\nup ok\n");
+    expect(calls).toEqual([
+      {
+        command: ["pull", "--ignore-buildable"],
+        compose: composeFor("nginx:2"),
+      },
+      { command: ["up", "-d"], compose: composeFor("nginx:2") },
+    ]);
+
+    const row = await stackRow();
+    expect(row.status).toBe("deployed");
+    expect(row.deployedCommit).toBe(bump);
+    expect((await logsOf(row.id)).map((log) => log.status)).toEqual([
+      "success",
+    ]);
+    const synced = await repoWire(repoId);
+    expect(synced.headCommit).toBe(bump);
+    expect(synced.behindOrigin).toBe(0);
+    expect((await stateOf()).pendingCommits).toEqual([]);
+  });
+
+  it("deploys a pinned stack from its pin without touching the checkout", async () => {
+    const { origin, first, repoId } = await setup();
+    await pin(first);
+    origin.push("bump", { [composePath(STACK)]: composeFor("nginx:2") });
+
+    const calls = recordCompose();
+    expect((await redeploy()).status).toBe(200);
+    expect(calls).toEqual([
+      {
+        command: ["pull", "--ignore-buildable"],
+        compose: composeFor("nginx:1"),
+      },
+      { command: ["up", "-d"], compose: composeFor("nginx:1") },
+    ]);
+    expect(git(getRepoDir(repoId), "rev-parse", "HEAD")).toBe(first);
+    const row = await stackRow();
+    expect(row.deployedCommit).toBe(first);
+    expect(row.deployedPinCommit).toBe(first);
+  });
+
+  it("stops before up when the image pull fails and keeps the deployed commit", async () => {
+    const { origin, first } = await setup();
+    await deploy();
+    const { deployedAt } = await stackRow();
+    origin.push("bump", { [composePath(STACK)]: composeFor("nginx:2") });
+    later(60_000);
+
+    const calls = recordCompose(() => {
+      throw new ActionFailedError("Compose pull failed");
+    });
+    const downs: string[] = [];
+    dockerStub.downProject = async ({ projectName }) => {
+      downs.push(projectName);
+      return { output: "" };
+    };
+    const res = await redeploy();
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: `Redeploying ${STACK} failed` });
+    expect(calls.map((c) => c.command)).toEqual([
+      ["pull", "--ignore-buildable"],
+    ]);
+    expect(downs).toEqual([]);
+
+    const row = await stackRow();
+    expect(row.status).toBe("error");
+    expect(row.deployedCommit).toBe(first);
+    expect(row.deployedAt).toEqual(deployedAt);
+    const [log] = await logsOf(row.id);
+    expect(log.status).toBe("error");
+    expect(log.output).toContain("Compose pull failed");
+  });
+
+  it("rebuilds services that are built from the repository", async () => {
+    const { origin } = await setup();
+    origin.push("build", {
+      [composePath(STACK)]:
+        "services:\n  web:\n    image: local/web:1\n    build: .\n",
+    });
+    const calls = recordCompose();
+    expect((await redeploy()).status).toBe(200);
+    expect(calls.map((c) => c.command)).toEqual([
+      ["pull", "--ignore-buildable"],
+      ["build"],
+      ["up", "-d"],
+    ]);
+  });
+
+  it("runs no compose command when the source cannot be synced", async () => {
+    const { origin, first } = await setup();
+    await deploy();
+    renameSync(origin.bare, `${origin.bare}.gone`);
+    const calls = recordCompose();
+    expect((await redeploy()).status).toBe(500);
+    expect(calls).toEqual([]);
+    const row = await stackRow();
+    expect(row.status).toBe("error");
+    expect(row.deployedCommit).toBe(first);
+  });
+
+  it("reports a stack that the repository no longer contains", async () => {
+    const { origin } = await setup();
+    const { id } = await stackRow();
+    origin.remove(`stacks/${STACK}`);
+    dockerStub.listContainers = async () => [];
+    const calls = recordCompose();
+    const res = await redeploy();
+    expect(res.status).toBe(404);
+    expect((res.body as { error: string }).error).toContain(
+      `stack ${STACK} no longer exists`
+    );
+    expect(calls).toEqual([]);
+    expect(await stackRow()).toBeUndefined();
+    expect(await logsOf(id)).toEqual([]);
+    const orphaned = await db
+      .select()
+      .from(deploymentLogs)
+      .where(isNull(deploymentLogs.stackId));
+    expect(
+      orphaned.some(
+        (log) =>
+          log.action === "redeploy" &&
+          log.status === "error" &&
+          log.output?.includes(`stack ${STACK} no longer exists`)
+      )
+    ).toBe(true);
+  });
+
+  it("serializes with a concurrent sync and keeps the checkout still meanwhile", async () => {
+    const { origin, first, repoId } = await setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let pulling!: () => void;
+    const pullStarted = new Promise<void>(
+      (resolve) => (pulling = resolve)
+    );
+    dockerStub.runComposeCommand = async (_path, command) => {
+      if (command.includes("pull")) {
+        pulling();
+        await gate;
+      }
+      return { output: "ok\n" };
+    };
+    const running = redeploy();
+    await pullStarted;
+    const second = origin.push("bump", {
+      [composePath(STACK)]: composeFor("nginx:2"),
+    });
+    let synced = false;
+    const syncing = sync(repoId).then((result) => {
+      synced = true;
+      return result;
+    });
+    await Bun.sleep(300);
+    expect(synced).toBe(false);
+    expect(git(getRepoDir(repoId), "rev-parse", "HEAD")).toBe(first);
+
+    release();
+    expect((await running).status).toBe(200);
+    // Relative to the redeploy that finished first.
+    expect((await syncing).affectedStacks).toEqual([STACK]);
+    expect((await stackRow()).deployedCommit).toBe(first);
+    expect(git(getRepoDir(repoId), "rev-parse", "HEAD")).toBe(second);
+  });
+});
+
+describe("affected stacks of a sync", () => {
+  it("names only the stacks that the sync gave new work", async () => {
+    const { origin, first, repoId } = await setup();
+    await deploy();
+    await deploy(OTHER);
+    expect((await sync(repoId)).affectedStacks).toEqual([]);
+
+    origin.push("bump", { [composePath(STACK)]: composeFor("nginx:2") });
+    expect((await sync(repoId)).affectedStacks).toEqual([STACK]);
+    // Still pending, but not because of this sync.
+    expect((await sync(repoId)).affectedStacks).toEqual([]);
+
+    origin.push("docs", { "README.md": "hi\n" });
+    expect((await sync(repoId)).affectedStacks).toEqual([]);
+
+    await pin(first);
+    origin.push("both", {
+      [composePath(STACK)]: composeFor("nginx:3"),
+      [composePath(OTHER)]: composeFor("redis:2"),
+    });
+    expect((await sync(repoId)).affectedStacks).toEqual([OTHER, STACK]);
   });
 });

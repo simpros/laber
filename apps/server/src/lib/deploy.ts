@@ -2,7 +2,11 @@ import { writeFileSync, unlinkSync, readFileSync, rmdirSync } from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
 import { errorDetails, errorMessage, getLogger } from "@laber/logging";
-import { runComposeCommand, downProject } from "./compose-cli";
+import {
+  downProject,
+  readComposeConfig,
+  runComposeCommand,
+} from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
 import { serializeEnvFile } from "./env-file";
 import { ActionFailedError, ValidationError } from "./errors";
@@ -15,7 +19,11 @@ import {
   writeFileAtomic,
 } from "./stack-secret-files";
 import type { HostRow } from "./ssh-host";
-import { deployRemoteStack } from "./remote-stack";
+import {
+  deployRemoteStack,
+  refreshRemoteStackImages,
+} from "./remote-stack";
+import { imageCommands } from "./stack-images";
 
 export { assertValidEnvKey, escapeEnvValue } from "./env-file";
 
@@ -56,6 +64,13 @@ type DeployOptions = {
 
 export type { DeployOptions };
 
+type PreparedDeploy = {
+  deploy: Omit<DeployOptions, "onOutput">;
+  commit?: string | null;
+  // Omitted to deploy with the images that are already present.
+  images?: "pull" | "pull-and-build";
+};
+
 function writeEnvFile(envVars: Record<string, string>): string {
   const content = serializeEnvFile(envVars);
   const envPath = join(tmpdir(), `laber-env-${Date.now()}.env`);
@@ -75,6 +90,7 @@ export async function withEnvFile<T>(
   envVars: Record<string, string>,
   run: (envArgs: string[]) => Promise<T>
 ): Promise<T> {
+  if (Object.keys(envVars).length === 0) return run([]);
   const envPath = writeEnvFile(envVars);
   try {
     return await run(["--env-file", envPath]);
@@ -145,6 +161,78 @@ function rollbackStagedSecretFiles(staged: StagedSecretFile[]): void {
   }
 }
 
+function remoteInput(
+  options: DeployOptions,
+  remote: NonNullable<DeployOptions["remote"]>
+) {
+  return {
+    ...remote,
+    stackId: options.stackId ?? "",
+    projectName: options.projectName,
+    composePath: options.composePath,
+    raw: options.composeBytes,
+    secrets: options.composeSecrets ?? [],
+    envVars: options.envVars,
+    onOutput: options.onOutput,
+  };
+}
+
+function withDeploySnapshot<T>(
+  options: DeployOptions,
+  run: (composePath: string) => Promise<T>
+): Promise<T> {
+  return withStackComposeSnapshot(
+    options.stackId ?? "",
+    {
+      composePath: options.composePath,
+      raw: options.composeBytes,
+      secrets: options.composeSecrets ?? [],
+    },
+    run,
+    {
+      alwaysSnapshot: true,
+      managedPaths: new Map(
+        options.secretFiles?.map((file) => [file.name, file.filePath])
+      ),
+    }
+  );
+}
+
+function refreshStackImages(
+  options: DeployOptions,
+  { rebuild }: { rebuild: boolean }
+): Promise<{ output: string }> {
+  const { projectName, remote, onOutput } = options;
+  if (remote) {
+    return refreshRemoteStackImages(remoteInput(options, remote), {
+      rebuild,
+    });
+  }
+  return withDeploySnapshot(options, (composePath) =>
+    withEnvFile(options.envVars, async (envArgs) => {
+      const config = await readComposeConfig(
+        composePath,
+        envArgs,
+        projectName
+      );
+      let output = "";
+      for (const command of imageCommands(config, {
+        projectName,
+        rebuild,
+      })) {
+        const result = await runComposeCommand(
+          composePath,
+          [...envArgs, ...command],
+          projectName,
+          onOutput
+        );
+        output += result.output;
+      }
+      return { output };
+    })
+  );
+}
+
 export async function deployStack(
   options: DeployOptions
 ): Promise<{ output: string }> {
@@ -155,117 +243,89 @@ export async function deployStack(
   }
   if (options.remote) {
     const result = await deployRemoteStack({
-      ...options.remote,
-      stackId: options.stackId ?? "",
-      projectName: options.projectName,
-      composePath: options.composePath,
-      raw: options.composeBytes,
-      secrets: options.composeSecrets ?? [],
-      envVars: options.envVars,
+      ...remoteInput(options, options.remote),
       secretFiles: options.secretFiles ?? [],
-      onOutput: options.onOutput,
     });
     if (options.commitLive) {
       writeFileSync(options.composePath, options.composeBytes, "utf-8");
     }
     return result;
   }
-  let envFilePath: string | undefined;
   const stagedSecretFiles: StagedSecretFile[] = [];
   const secretFiles = options.secretFiles ?? [];
-  const managedPaths = new Map(
-    secretFiles.map((file) => [file.name, file.filePath])
-  );
-  try {
-    return await withStackComposeSnapshot(
-      options.stackId ?? "",
-      {
-        composePath: options.composePath,
-        raw: options.composeBytes,
-        secrets: options.composeSecrets ?? [],
-      },
-      async (composePath) => {
-        let composeUp = false;
-        try {
-          if (secretFiles.length > 0) {
-            stageSecretFiles(secretFiles, stagedSecretFiles);
-          }
+  return withDeploySnapshot(options, async (composePath) => {
+    let composeUp = false;
+    try {
+      if (secretFiles.length > 0) {
+        stageSecretFiles(secretFiles, stagedSecretFiles);
+      }
 
-          const envArgs: string[] = [];
-          if (Object.keys(options.envVars).length > 0) {
-            envFilePath = writeEnvFile(options.envVars);
-            envArgs.push("--env-file", envFilePath);
-          }
-
+      const { output: base } = await withEnvFile(
+        options.envVars,
+        async (envArgs) => {
           await ensureNetworks(options.networks ?? [], options.onOutput);
-
-          const { output: base } = await runComposeCommand(
+          return runComposeCommand(
             composePath,
             [...envArgs, "up", "-d"],
             options.projectName,
             options.onOutput
           );
-          composeUp = true;
-
-          let output = base;
-
-          if (options.attachTraefikTo) {
-            try {
-              await connectTraefikToNetwork(options.attachTraefikTo);
-            } catch (e) {
-              const reason = e instanceof Error ? e.message : String(e);
-              const detail = `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}\n`;
-              output += detail;
-              options.onOutput?.(detail);
-              throw new ActionFailedError(
-                `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}`
-              );
-            }
-          }
-
-          if (options.commitLive) {
-            writeFileSync(
-              options.composePath,
-              options.composeBytes,
-              "utf-8"
-            );
-          }
-          return { output };
-        } catch (e) {
-          if (stagedSecretFiles.length > 0) {
-            rollbackStagedSecretFiles(stagedSecretFiles);
-          }
-          if (composeUp) {
-            try {
-              await downProject({
-                projectName: options.projectName,
-                composePath,
-                onOutput: options.onOutput,
-              });
-            } catch (downError) {
-              options.onOutput?.(
-                `Deploy cleanup (down) also failed: ${errorMessage(downError)}\n`
-              );
-            }
-          }
-          throw e;
         }
-      },
-      { alwaysSnapshot: true, managedPaths }
-    );
-  } finally {
-    if (envFilePath) removeEnvFile(envFilePath);
-  }
+      );
+      composeUp = true;
+
+      let output = base;
+
+      if (options.attachTraefikTo) {
+        try {
+          await connectTraefikToNetwork(options.attachTraefikTo);
+        } catch (e) {
+          const reason = e instanceof Error ? e.message : String(e);
+          const detail = `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}\n`;
+          output += detail;
+          options.onOutput?.(detail);
+          throw new ActionFailedError(
+            `Could not attach Traefik to network ${options.attachTraefikTo}: ${reason}`
+          );
+        }
+      }
+
+      if (options.commitLive) {
+        writeFileSync(options.composePath, options.composeBytes, "utf-8");
+      }
+      return { output };
+    } catch (e) {
+      if (stagedSecretFiles.length > 0) {
+        rollbackStagedSecretFiles(stagedSecretFiles);
+      }
+      if (composeUp) {
+        try {
+          await downProject({
+            projectName: options.projectName,
+            composePath,
+            onOutput: options.onOutput,
+          });
+        } catch (downError) {
+          options.onOutput?.(
+            `Deploy cleanup (down) also failed: ${errorMessage(downError)}\n`
+          );
+        }
+      }
+      throw e;
+    }
+  });
 }
 
+// Order matters: a failing prepare, pull or build leaves every container alone.
 export function runLoggedDeploy(options: {
   title: string;
   action: string;
   identity: ActionIdentity;
   failureMessage?: string;
-  commit?: string | null;
+  prepare: (
+    onOutput: (chunk: string) => void
+  ) => PreparedDeploy | Promise<PreparedDeploy>;
   beforeDeploy?: (onOutput: (chunk: string) => void) => Promise<void>;
-  deploy: Omit<DeployOptions, "onOutput">;
 }): Promise<{ output: string }> {
   return runLoggedAction({
     title: options.title,
@@ -273,19 +333,23 @@ export function runLoggedDeploy(options: {
     identity: options.identity,
     failureMessage: options.failureMessage,
     run: async (onOutput) => {
-      const commitLine = options.commit
-        ? `Deploying commit ${options.commit}\n`
-        : "";
-      if (commitLine) onOutput(commitLine);
-      let beforeOutput = "";
-      if (options.beforeDeploy) {
-        await options.beforeDeploy((chunk) => {
-          beforeOutput += chunk;
-          onOutput(chunk);
-        });
+      let output = "";
+      const record = (chunk: string) => {
+        output += chunk;
+        onOutput(chunk);
+      };
+      const { deploy, commit, images } = await options.prepare(record);
+      if (commit) record(`Deploying commit ${commit}\n`);
+      if (images) {
+        const refreshed = await refreshStackImages(
+          { ...deploy, onOutput },
+          { rebuild: images === "pull-and-build" }
+        );
+        output += refreshed.output;
       }
-      const result = await deployStack({ ...options.deploy, onOutput });
-      return { output: commitLine + beforeOutput + result.output };
+      await options.beforeDeploy?.(record);
+      const result = await deployStack({ ...deploy, onOutput });
+      return { output: output + result.output };
     },
   });
 }

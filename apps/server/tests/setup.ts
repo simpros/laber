@@ -112,6 +112,11 @@ mock.module("../src/lib/compose-cli.ts", () => ({
       projectName,
       onOutput
     ),
+  readComposeConfig: (
+    composePath: string,
+    envArgs: string[],
+    projectName: string
+  ) => dockerStub.readComposeConfig(composePath, envArgs, projectName),
   downProject: (options: {
     projectName: string;
     composePath?: string;

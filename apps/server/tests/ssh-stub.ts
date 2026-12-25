@@ -24,6 +24,8 @@ type Responder = (
   call: SshCall
 ) => CannedResult | CannedStream | undefined;
 
+const CONFIG_COMMAND = "'config' '--format' 'json'";
+
 const encoder = new TextEncoder();
 
 export function rejectSsh(): void {
@@ -73,6 +75,9 @@ export function stubSsh(respond: Responder = () => undefined): {
         return;
       }
       let result = canned;
+      if (!result && call.command.endsWith(CONFIG_COMMAND)) {
+        result = { stdout: '{"services":{}}' };
+      }
       if (!result && !call.command.startsWith("'docker'")) {
         const proc = Bun.spawnSync(["/bin/sh", "-c", call.command], {
           stdin: input,

@@ -1,7 +1,10 @@
 import { Elysia } from "elysia";
 import * as v from "valibot";
 import { listStacks, getStackDetail } from "../lib/stacks";
-import { deployStackByName } from "../lib/stack-deploy";
+import {
+  deployStackByName,
+  redeployStackByName,
+} from "../lib/stack-deploy";
 import { runStackOp } from "../lib/compose-actions";
 import {
   replaceStackEnv,
@@ -54,6 +57,9 @@ export const stackRoutes = new Elysia()
   })
   .post("/api/stacks/:name/deploy", async ({ params }) => {
     return deployStackByName(params.name);
+  })
+  .post("/api/stacks/:name/redeploy", async ({ params }) => {
+    return redeployStackByName(params.name);
   })
   .post("/api/stacks/:name/stop", async ({ params }) => {
     return runStackOp(params.name, "stop");

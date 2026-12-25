@@ -73,14 +73,32 @@ export async function cloneRepo(
   });
 }
 
+// Bounds how long an unresponsive remote can hold the repo lock.
+const REMOTE_TIMEOUT_MS = 5 * 60_000;
+
+// git echoes the remote URL, which may embed an access token.
+function remoteGitError(stderr: string, fallback: string): Error {
+  return new Error(
+    stderr.trim().replace(/\/\/[^/\s]+@/g, "//***@") || fallback
+  );
+}
+
 export async function pullRepo(
   repoDir: string,
-  sshKey?: string
+  sshKey?: string,
+  timeoutMs = REMOTE_TIMEOUT_MS
 ): Promise<void> {
-  await withSshKey(sshKey, async (gitEnv) => {
-    const git = simpleGit(repoDir, SSH_OPTIONS);
-    await git.env(gitEnv).pull();
-  });
+  const res = await withSshKey(sshKey, (gitEnv) =>
+    runGit(
+      repoDir,
+      ["pull"],
+      { ...gitEnv, GIT_TERMINAL_PROMPT: "0" },
+      timeoutMs
+    )
+  );
+  if (!res.ok) {
+    throw remoteGitError(res.stderr || res.stdout, "git pull failed");
+  }
 }
 
 type GitResult = {
@@ -541,11 +559,7 @@ export async function fetchOriginCommit(
     )
   );
   if (!res.ok) {
-    // git echoes the remote URL, which may embed an access token.
-    throw new Error(
-      res.stderr.trim().replace(/\/\/[^/\s]+@/g, "//***@") ||
-        "git fetch failed"
-    );
+    throw remoteGitError(res.stderr, "git fetch failed");
   }
   const parsed = await runGit(repoDir, ["rev-parse", "--verify", ref]);
   const sha = parsed.stdout.trim();
@@ -586,7 +600,8 @@ export async function fetchRecentHistoryBestEffort(
       await runGit(
         repoDir,
         ["fetch", `--deepen=${depth}`, "origin", branch],
-        { ...gitEnv, GIT_TERMINAL_PROMPT: "0" }
+        { ...gitEnv, GIT_TERMINAL_PROMPT: "0" },
+        REMOTE_TIMEOUT_MS
       );
     });
   } catch {

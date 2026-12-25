@@ -181,28 +181,50 @@ export function followRemoteContainerLogs(
   });
 }
 
+type RemoteComposeProject = {
+  remoteComposePath: string;
+  projectName: string;
+  envFile?: string;
+};
+
+function remoteComposeCommand(
+  project: RemoteComposeProject,
+  command: string[]
+): string {
+  return remoteCommand([
+    "docker",
+    "compose",
+    "-f",
+    project.remoteComposePath,
+    "--project-name",
+    project.projectName,
+    ...(project.envFile ? ["--env-file", project.envFile] : []),
+    ...command,
+  ]);
+}
+
+// Never logged: the resolved config contains env file values.
+export async function readRemoteComposeConfig(
+  host: HostRow,
+  project: RemoteComposeProject
+): Promise<string> {
+  const { stdout } = await runSshOrThrow(
+    host,
+    `resolve the compose configuration of ${project.projectName}`,
+    remoteComposeCommand(project, ["config", "--format", "json"]),
+    { timeoutMs: QUERY_TIMEOUT_MS }
+  );
+  return stdout;
+}
+
 export async function runRemoteCompose(
   host: HostRow,
-  options: {
-    remoteComposePath: string;
-    projectName: string;
-    command: string[];
-    envFile?: string;
-  },
+  options: RemoteComposeProject & { command: string[] },
   onOutput?: (chunk: string) => void
 ): Promise<{ output: string }> {
   const result = await runSsh(
     host,
-    remoteCommand([
-      "docker",
-      "compose",
-      "-f",
-      options.remoteComposePath,
-      "--project-name",
-      options.projectName,
-      ...(options.envFile ? ["--env-file", options.envFile] : []),
-      ...options.command,
-    ]),
+    remoteComposeCommand(options, options.command),
     { onOutput }
   );
   if (result.exitCode !== 0) {
