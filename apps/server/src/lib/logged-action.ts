@@ -11,6 +11,8 @@ export type ActionIdentity =
       stackId: string;
       onSuccess: "deployed";
       deployedPinCommit: string | null;
+      deployedCommit: string | null;
+      deployedAt: Date;
     }
   | { kind: "stack"; stackId: string; onSuccess: "stopped" }
   | { kind: "stack-log"; stackId: string }
@@ -53,10 +55,13 @@ async function recordActionOutcome(options: {
           updatedAt: new Date(),
         };
         if (options.result.success) {
-          updates.deployedPinCommit =
-            options.identity.onSuccess === "deployed"
-              ? options.identity.deployedPinCommit
-              : null;
+          if (options.identity.onSuccess === "deployed") {
+            updates.deployedPinCommit = options.identity.deployedPinCommit;
+            updates.deployedCommit = options.identity.deployedCommit;
+            updates.deployedAt = options.identity.deployedAt;
+          } else {
+            updates.deployedPinCommit = null;
+          }
         }
         tx.update(stacks).set(updates).where(eq(stacks.id, stackId)).run();
       }

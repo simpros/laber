@@ -1557,12 +1557,16 @@ describe("repositories", () => {
     const DUMMY_KEY =
       "-----BEGIN OPENSSH PRIVATE KEY-----\nnot-a-real-key\n-----END OPENSSH PRIVATE KEY-----\n";
     const WIRE_KEYS = [
+      "behindOrigin",
       "branch",
+      "checkedAt",
       "createdAt",
       "hasSshKey",
+      "headCommit",
       "id",
       "lastSyncedAt",
       "name",
+      "originCommit",
       "stacksPath",
       "updatedAt",
       "url",

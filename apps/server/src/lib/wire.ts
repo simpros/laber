@@ -32,6 +32,14 @@ type RunRow = typeof backupRuns.$inferSelect;
 type ArtifactRow = typeof backupArtifacts.$inferSelect;
 type RestoreRow = typeof backupRestores.$inferSelect;
 
+export type RepositoryRemoteWire = {
+  headCommit: string | null;
+  originCommit: string | null;
+  behindOrigin: number | null;
+  // Last successful origin check.
+  checkedAt: string | null;
+};
+
 export type RepositoryWire = {
   id: string;
   name: string;
@@ -42,6 +50,34 @@ export type RepositoryWire = {
   createdAt: string;
   updatedAt: string;
   hasSshKey: boolean;
+} & RepositoryRemoteWire;
+
+export type StackCommitWire = {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  date: string | null;
+  compose: boolean;
+};
+
+export type StackStateWire = {
+  // Newest commit touching the stack path at or before the deployed one.
+  deployedCommit: string | null;
+  deployedShortSha: string | null;
+  deployedAt: string | null;
+  targetCommit: string | null;
+  targetShortSha: string | null;
+  // Newest first, capped.
+  pendingCommits: StackCommitWire[];
+  // Commits to go back when the target is older than the deployed commit.
+  targetBehindBy: number;
+  composeChanged: boolean;
+  envChanged: string[];
+  secretsChanged: string[];
+  newerImages: string[];
+  // Null when the stack is not pinned.
+  behindMain: number | null;
+  incomingCommits: StackCommitWire[];
 };
 
 export type StackWire = {
@@ -57,6 +93,7 @@ export type StackWire = {
   hostId: string | null;
   hostName: string;
   hostIsLocal: boolean;
+  state: StackStateWire;
   createdAt: string;
   updatedAt: string;
 };
@@ -118,7 +155,8 @@ export const toWireHost = (
 
 export const toWireStack = (
   row: StackRow,
-  host: Pick<HostRow, "name"> | null
+  host: Pick<HostRow, "name"> | null,
+  state: StackStateWire
 ): StackWire => ({
   id: row.id,
   repositoryId: row.repositoryId,
@@ -138,6 +176,7 @@ export const toWireStack = (
   hostId: row.hostId,
   hostName: host?.name ?? LOCAL_HOST_NAME,
   hostIsLocal: row.hostId === null,
+  state,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -156,7 +195,10 @@ export const toWireEnvVar = (
   updatedAt: row.updatedAt.toISOString(),
 });
 
-export const toWireRepository = (row: RepositoryRow): RepositoryWire => ({
+export const toWireRepository = (
+  row: RepositoryRow,
+  remote: RepositoryRemoteWire
+): RepositoryWire => ({
   id: row.id,
   name: row.name,
   url: row.url,
@@ -166,6 +208,7 @@ export const toWireRepository = (row: RepositoryRow): RepositoryWire => ({
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
   hasSshKey: Boolean(row.sshPrivateKey),
+  ...remote,
 });
 
 export type BackupJobLastRunWire = {

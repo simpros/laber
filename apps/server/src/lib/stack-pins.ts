@@ -25,7 +25,8 @@ import {
 import { NotFoundError, ValidationError } from "./errors";
 import { withRepoLock } from "./repo-lock";
 import { findStackHost } from "./hosts";
-import { toWireStack, type StackWire } from "./wire";
+import { loadStackWire } from "./stack-state";
+import type { StackWire } from "./wire";
 
 const logger = getLogger("server", "pins");
 
@@ -58,7 +59,7 @@ async function getStackWire(id: string): Promise<StackWire> {
     .where(eq(stacks.id, id))
     .limit(1);
   if (!row) throw new NotFoundError("Stack not found");
-  return toWireStack(row, await findStackHost(row.name));
+  return loadStackWire(row, await findStackHost(row.name));
 }
 
 export async function ensurePinnedTreeForStack(

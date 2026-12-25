@@ -13,6 +13,7 @@ import { listHostContainers } from "./host-containers";
 import { testHost } from "./remote-docker";
 import { removeRemoteStackSecrets } from "./remote-stack";
 import { withRepoLock } from "./repo-lock";
+import { loadStackWire } from "./stack-state";
 import {
   assertRemoteRoot,
   assertSshHost,
@@ -24,7 +25,6 @@ import { removeStackSecretsDir } from "./stack-secret-files";
 import {
   LOCAL_HOST_NAME,
   toWireHost,
-  toWireStack,
   type HostWire,
   type LocalHostWire,
   type StackWire,
@@ -230,7 +230,7 @@ export async function setStackHost(
   const { stack: pre } = await getStackWithHost(name);
   return withRepoLock(pre.repositoryId, async () => {
     const { stack, host: current } = await getStackWithHost(name);
-    if (hostId === stack.hostId) return toWireStack(stack, current);
+    if (hostId === stack.hostId) return loadStackWire(stack, current);
     if (hostId !== null) await getHostRow(hostId);
     await assertNoContainers(name, current);
 
@@ -275,6 +275,6 @@ export async function setStackHost(
         }
       );
     }
-    return toWireStack(updated, next);
+    return loadStackWire(updated, next);
   });
 }

@@ -105,10 +105,13 @@ export async function resolveStackDeployInputsFor(
 export async function deployStackByName(name: string) {
   return withLockedStack(name, async (ctx) => {
     const { stack, host, composePath, repoDir } = ctx;
-    const { stackId, deploy, composeRaw, loaded, secretValues } =
-      await resolveStackDeployInputsFor(stack, composePath, repoDir, host);
+    // Taken before the inputs are read, so a sync or a config edit that lands
+    // during the deploy still counts as pending afterwards.
+    const deployedAt = new Date();
     const deployedCommit =
       stack.pinnedCommit ?? (await getHeadSha(repoDir));
+    const { stackId, deploy, composeRaw, loaded, secretValues } =
+      await resolveStackDeployInputsFor(stack, composePath, repoDir, host);
     const result = await runLoggedDeploy({
       title: `Deploying ${name}`,
       action: "deploy",
@@ -117,6 +120,8 @@ export async function deployStackByName(name: string) {
         stackId,
         onSuccess: "deployed",
         deployedPinCommit: stack.pinnedCommit,
+        deployedCommit,
+        deployedAt,
       },
       failureMessage: `Deploying ${name} failed`,
       commit: deployedCommit,

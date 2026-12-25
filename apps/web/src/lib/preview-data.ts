@@ -24,6 +24,10 @@ export function previewFetcher(mode: string | null) {
     stacksPath: "clusters/production/eu-central/stacks",
     hasSshKey: false,
     lastSyncedAt: createdAt,
+    headCommit: null,
+    originCommit: null,
+    behindOrigin: null,
+    checkedAt: null,
   };
   const service = "benachrichtigungseinstellungenverwaltung";
   const image = `registry.example.org/platform/${service}@sha256:${"c174af59".repeat(8)}`;
@@ -69,6 +73,21 @@ export function previewFetcher(mode: string | null) {
       hostId: host?.id ?? null,
       hostName: host?.name ?? localHost.name,
       hostIsLocal: host === null,
+      state: {
+        deployedCommit: null,
+        deployedShortSha: null,
+        deployedAt: null,
+        targetCommit: null,
+        targetShortSha: null,
+        pendingCommits: [],
+        targetBehindBy: 0,
+        composeChanged: false,
+        envChanged: [],
+        secretsChanged: [],
+        newerImages: [],
+        behindMain: null,
+        incomingCommits: [],
+      },
       status: statuses[i % statuses.length],
     };
     return {
@@ -171,6 +190,7 @@ export function previewFetcher(mode: string | null) {
               },
             ]
           : [],
+      composeDiff: null,
       composeRaw: `services:\n  ${service}:\n    image: ${image}\n    environment:\n      - ${key}\n`,
     } satisfies NonNullable<ReturnType<typeof useStackDetail>["data"]>);
   }
