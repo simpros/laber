@@ -1,7 +1,19 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutationState, useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "@/lib/api";
-import { queryKeys, useLifecycleAction } from "./actions";
-import type { LifecycleActionItem } from "./actions";
+import {
+  STACK_PENDING_LABEL,
+  stackPrimaryAction,
+  type StackAction,
+  type StackLike,
+} from "@/lib/stack-state";
+import {
+  queryKeys,
+  useApiMutation,
+  useLifecycleAction,
+  type LifecycleActionItem,
+} from "./actions";
+
+export type { StackAction };
 
 export function useStacks() {
   return useQuery({
@@ -17,6 +29,10 @@ export function useStackDetail(name: string, enabled = true) {
     enabled: enabled && name !== "",
   });
 }
+
+export type StackListItem = NonNullable<
+  ReturnType<typeof useStacks>["data"]
+>[number];
 
 export type StackDeploymentLog = NonNullable<
   ReturnType<typeof useStackDetail>["data"]
@@ -60,65 +76,85 @@ export function stackPinSave(name: string) {
   };
 }
 
-export type StackAction = "deploy" | "stop" | "restart" | "pull";
+export function useSetStackPin(name: string) {
+  return useApiMutation({
+    mutationFn: async (commit: string | null) =>
+      unwrap(await api.api.stacks({ name }).pin.put({ commit })),
+    invalidate: [
+      queryKeys.stacks,
+      queryKeys.stack(name),
+      queryKeys.dashboard,
+    ],
+    awaitRefetch: true,
+  });
+}
 
 function stackEndpoints(name: string) {
   const stack = api.api.stacks({ name });
   return {
     deploy: () => stack.deploy.post(),
-    stop: () => stack.stop.post(),
+    redeploy: () => stack.redeploy.post(),
+    // Stop removes the containers, so starting creates them again.
+    start: () => stack.deploy.post(),
     restart: () => stack.restart.post(),
-    pull: () => stack.pull.post(),
+    stop: () => stack.stop.post(),
   } as const;
 }
 
 export const STACK_ACTION_LABEL: Record<StackAction, string> = {
   deploy: "Deploy",
-  stop: "Stop",
+  redeploy: "Redeploy",
+  start: "Start",
   restart: "Restart",
-  pull: "Pull",
+  stop: "Stop",
 };
 
+const stackActionKey = (name: string) => ["stack-action", name] as const;
+
 export function useStackAction(name: string) {
-  return useLifecycleAction({
+  const mutation = useLifecycleAction({
     endpoints: stackEndpoints(name),
     labels: STACK_ACTION_LABEL,
-    invalidate: [queryKeys.stack(name), queryKeys.stacks, queryKeys.dashboard],
+    mutationKey: stackActionKey(name),
+    invalidate: [
+      queryKeys.stack(name),
+      queryKeys.stacks,
+      queryKeys.repositories,
+      queryKeys.dashboard,
+    ],
+    awaitRefetch: true,
   });
+  // Read from the cache: an action outlives the page that started it.
+  const [pendingAction] = useMutationState({
+    filters: { mutationKey: stackActionKey(name), status: "pending" },
+    select: (entry) => entry.state.variables as StackAction,
+  });
+  return {
+    ...mutation,
+    pendingAction,
+    isPending: pendingAction !== undefined,
+  };
 }
 
 export function stackLifecycleActions(
-  isRunning: boolean,
-  hasContainers: boolean,
+  stack: StackLike,
+  live: { running: boolean; hasContainers: boolean }
 ): LifecycleActionItem<StackAction>[] {
-  const pull = {
-    action: "pull",
-    label: "Pull",
-    pendingLabel: "Pulling...",
-  } as const;
-  const stop = {
-    action: "stop",
-    label: "Stop",
-    pendingLabel: "Stopping...",
-    variant: "danger",
-  } as const;
-  if (isRunning) {
-    return [
-      pull,
-      { action: "restart", label: "Restart", pendingLabel: "Restarting..." },
-      stop,
-    ];
-  }
+  const disabled = !stack.state;
   return [
-    pull,
-    {
-      action: "deploy",
-      label: "Deploy",
-      pendingLabel: "Deploying...",
-      variant: "primary",
-    },
+    { ...stackPrimaryAction(stack, live.running), disabled },
     // Exited containers still block a host change until stop removes them.
-    ...(hasContainers ? [stop] : []),
+    ...(live.hasContainers
+      ? [
+          {
+            action: "stop",
+            label: "Stop",
+            pendingLabel: STACK_PENDING_LABEL.stop,
+            variant: "danger",
+            disabled,
+          } as const,
+        ]
+      : []),
   ];
 }
 

@@ -1,4 +1,5 @@
 import type {
+  StackCommitWire,
   HostWire,
   LocalHostWire,
   RepositoryWire,
@@ -24,10 +25,37 @@ export function previewFetcher(mode: string | null) {
     stacksPath: "clusters/production/eu-central/stacks",
     hasSshKey: false,
     lastSyncedAt: createdAt,
-    headCommit: null,
-    originCommit: null,
-    behindOrigin: null,
-    checkedAt: null,
+    headCommit: "8d10e77".padEnd(40, "0"),
+    originCommit: "e41b6d3".padEnd(40, "0"),
+    behindOrigin: 1284,
+    checkedAt: createdAt,
+  };
+  const commits = Array.from({ length: 30 }, (_, i): StackCommitWire => {
+    const sha = (0xa100000 + i * 4099).toString(16).padEnd(40, "0");
+    return {
+      sha,
+      shortSha: sha.slice(0, 7),
+      subject:
+        i === 0
+          ? "migrate the recorder from sqlite to postgres and drop host networking"
+          : i === 1
+            ? ""
+            : `change ${30 - i}`,
+      date: createdAt,
+      compose: true,
+    };
+  });
+  const deployedState = {
+    deployedCommit: commits[20].sha,
+    deployedShortSha: commits[20].shortSha,
+    deployedAt: createdAt,
+  };
+  const pendingState = {
+    ...deployedState,
+    pendingCommits: commits.slice(0, 20),
+    composeChanged: true,
+    envChanged: ["OIDC_NOTIFICATION_SERVICE_REDIRECT_URIS"],
+    secretsChanged: ["openid_connect_notification_service_client_secret"],
   };
   const service = "benachrichtigungseinstellungenverwaltung";
   const image = `registry.example.org/platform/${service}@sha256:${"c174af59".repeat(8)}`;
@@ -68,7 +96,7 @@ export function previewFetcher(mode: string | null) {
       relativePath: `${repo.stacksPath}/${name}`,
       composeFile: "docker-compose.yaml",
       networkName: null,
-      pinnedCommit: null,
+      pinnedCommit: i % 8 === 5 ? commits[20].sha : null,
       presentInMain: true,
       hostId: host?.id ?? null,
       hostName: host?.name ?? localHost.name,
@@ -77,16 +105,17 @@ export function previewFetcher(mode: string | null) {
         deployedCommit: null,
         deployedShortSha: null,
         deployedAt: null,
-        targetCommit: null,
-        targetShortSha: null,
+        targetCommit: commits[0].sha,
+        targetShortSha: commits[0].shortSha,
         pendingCommits: [],
         targetBehindBy: 0,
         composeChanged: false,
         envChanged: [],
         secretsChanged: [],
         newerImages: [],
-        behindMain: null,
+        behindMain: i % 8 === 5 ? 20 : null,
         incomingCommits: [],
+        ...(i % 4 !== 0 && (i < 4 ? pendingState : deployedState)),
       },
       status: statuses[i % statuses.length],
     };
@@ -140,7 +169,7 @@ export function previewFetcher(mode: string | null) {
       });
     }
     if (path.startsWith("/api/stacks/") && path.endsWith("/commits")) {
-      return Response.json({ commits: [] });
+      return Response.json({ commits });
     }
     if (!path.startsWith("/api/stacks/")) return fetch(request);
     const target = stacks.find(

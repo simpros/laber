@@ -72,5 +72,6 @@ export function useSetStackHost(stackName: string) {
       queryKeys.stacks,
       queryKeys.hosts,
     ],
+    awaitRefetch: true,
   });
 }

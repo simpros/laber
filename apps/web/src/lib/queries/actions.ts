@@ -2,6 +2,7 @@ import {
   useMutation,
   useQueryClient,
   type MutateOptions,
+  type MutationKey,
   type QueryKey,
 } from "@tanstack/react-query";
 import { unwrap } from "@/lib/api";
@@ -49,17 +50,30 @@ export type LifecycleActionItem<TAction extends string> = {
 
 export function useApiMutation<TData, TVariables>(opts: {
   mutationFn: (variables: TVariables) => Promise<TData>;
+  mutationKey?: MutationKey;
   invalidate?: readonly QueryKey[];
+  // Also refetch after a failure, and stay pending until the refetch lands,
+  // so controls never come back enabled on top of the old state.
+  awaitRefetch?: boolean;
   onSuccess?: (data: TData, variables: TVariables) => void;
 }) {
   const queryClient = useQueryClient();
+  const refetch = () =>
+    Promise.all(
+      (opts.invalidate ?? []).map((queryKey) =>
+        queryClient.invalidateQueries({ queryKey })
+      )
+    );
   const mutation = useMutation({
+    mutationKey: opts.mutationKey,
     mutationFn: opts.mutationFn,
-    onSuccess: (data, variables) => {
+    onSuccess: async (data, variables) => {
       opts.onSuccess?.(data, variables);
-      for (const queryKey of opts.invalidate ?? []) {
-        void queryClient.invalidateQueries({ queryKey });
-      }
+      const refetched = refetch();
+      if (opts.awaitRefetch) await refetched;
+    },
+    onError: async () => {
+      if (opts.awaitRefetch) await refetch();
     },
   });
   type Options = MutateOptions<TData, unknown, TVariables> | undefined;
@@ -81,14 +95,18 @@ type EdenResult = { data: unknown; error: unknown };
 export function useLifecycleAction<TAction extends string>(opts: {
   endpoints: Record<TAction, () => Promise<EdenResult>>;
   labels: Record<TAction, string>;
+  mutationKey?: MutationKey;
   invalidate?: readonly QueryKey[];
+  awaitRefetch?: boolean;
 }) {
   const mutation = useApiMutation({
     mutationFn: async (action: TAction) => {
       unwrap(await opts.endpoints[action]());
       return `${opts.labels[action]} finished — full log in Activity.`;
     },
+    mutationKey: opts.mutationKey,
     invalidate: opts.invalidate,
+    awaitRefetch: opts.awaitRefetch,
   });
   return {
     ...mutation,

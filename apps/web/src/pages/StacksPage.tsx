@@ -1,28 +1,46 @@
-import { Link } from "@tanstack/react-router";
-import { Card, Icon, StatusBadge } from "@laber/ui";
-import { stackTone } from "@/lib/status-tone";
-import { useStacks } from "@/lib/queries/stacks";
-import HostBadge from "@/components/HostBadge";
+import { useState } from "react";
+import { Alert, Card, Icon } from "@laber/ui";
 import QueryStatus from "@/components/QueryStatus";
+import RepositoryStrip from "@/components/RepositoryStrip";
+import StackRow, { StackTableHead } from "@/components/StackRow";
+import { toErrorMessage } from "@/lib/queries/actions";
+import { useRepositories } from "@/lib/queries/repositories";
+import { useStacks } from "@/lib/queries/stacks";
 
 export default function StacksPage() {
   const query = useStacks();
+  const repositoriesQuery = useRepositories();
+  const repositories = repositoriesQuery.data?.repositories;
+  const [announcement, setAnnouncement] = useState("");
 
   return (
     <QueryStatus query={query} failedMessage="Failed to load stacks">
       {(stacks) => (
-        <div className="space-y-6">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">
-              Stacks
-            </h1>
-            <p className="text-text-secondary mt-1 text-sm">
-              Manage your deployed services
-            </p>
+        <div className="@container">
+          <h1 className="text-2xl font-semibold tracking-tight">Stacks</h1>
+          <p className="text-text-secondary mt-1 text-sm">
+            Manage your deployed services
+          </p>
+
+          <div className="mt-6 mb-3 grid gap-3 empty:hidden">
+            {repositories?.map((repo) => (
+              <RepositoryStrip key={repo.id} repo={repo} />
+            ))}
+            {!repositories && repositoriesQuery.isPending && (
+              <div aria-hidden className="skeleton h-[60px]" />
+            )}
+            {!repositories && repositoriesQuery.isError && (
+              <Alert variant="error" className="wrap-anywhere">
+                {toErrorMessage(
+                  repositoriesQuery.error,
+                  "Failed to load repositories"
+                )}
+              </Alert>
+            )}
           </div>
 
           {stacks.length === 0 ? (
-            <Card className="px-6 py-16 text-center">
+            <Card className="mt-6 px-6 py-16 text-center">
               <Icon size="lg" className="mx-auto h-12 w-12 opacity-20">
                 <path d="M8 1.5L14.5 5.5L8 9.5L1.5 5.5Z" />
                 <path d="M1.5 8L8 12L14.5 8" />
@@ -33,65 +51,25 @@ export default function StacksPage() {
               </p>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="border-border overflow-hidden rounded-[10px] border">
+              <StackTableHead />
               {stacks.map((stack) => (
-                <Link
-                  key={stack.name}
-                  to="/stacks/$name"
-                  params={{ name: stack.name }}
-                  search={{ tab: undefined }}
-                  className="bg-surface-2 border-border hover:border-accent/40 rounded-xl border p-5 shadow-sm shadow-black/5 active:scale-[0.98]"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="wrap-anywhere">
-                      <h3 className="font-mono text-sm font-semibold">
-                        {stack.name}
-                      </h3>
-                      <p className="text-text-muted mt-0.5 text-xs">
-                        {stack.relativePath}
-                      </p>
-                    </div>
-                    <StatusBadge
-                      tone={stackTone(stack.status)}
-                      className="rounded-full px-2"
-                    >
-                      {stack.status}
-                    </StatusBadge>
-                  </div>
-
-                  <div className="mt-3 flex">
-                    <HostBadge
-                      name={stack.hostName}
-                      isLocal={stack.hostIsLocal}
-                    />
-                  </div>
-
-                  <div className="text-text-muted mt-3 flex items-center gap-3 text-xs">
-                    <span className="shrink-0">
-                      {stack.envVarCount.toLocaleString()} env var
-                      {stack.envVarCount === 1 ? "" : "s"}
-                    </span>
-                    {stack.pinnedCommit && (
-                      <span
-                        className="text-accent shrink-0 font-mono"
-                        title={`Fixiert auf ${stack.pinnedCommit}`}
-                      >
-                        {stack.pinnedCommit.slice(0, 7)} fixiert
-                      </span>
-                    )}
-                    {stack.repoName && (
-                      <span
-                        className="ml-auto truncate"
-                        title={stack.repoName}
-                      >
-                        {stack.repoName}
-                      </span>
-                    )}
-                  </div>
-                </Link>
+                <StackRow
+                  key={stack.id}
+                  stack={stack}
+                  branch={
+                    repositories?.find(
+                      (repo) => repo.id === stack.repositoryId
+                    )?.branch ?? "main"
+                  }
+                  onAnnounce={setAnnouncement}
+                />
               ))}
             </div>
           )}
+          <p role="status" className="sr-only">
+            {announcement}
+          </p>
         </div>
       )}
     </QueryStatus>

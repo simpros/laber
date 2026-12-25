@@ -95,10 +95,10 @@ export default function StackDetailPage({
   return (
     <QueryStatus query={query} failedMessage="Failed to load stack">
       {(data) => {
-        const lifecycleActions = stackLifecycleActions(
-          stackIsRunning(data),
-          data.containers.length > 0
-        );
+        const lifecycleActions = stackLifecycleActions(data.stack, {
+          running: stackIsRunning(data),
+          hasContainers: data.containers.length > 0,
+        });
 
         return (
     <div className="space-y-6">
