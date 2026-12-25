@@ -2208,7 +2208,7 @@ describe("pre-deploy backups", () => {
     });
     const deploy = await api(`/api/stacks/${stack.name}/deploy`, "POST");
     expect(deploy.status).toBeGreaterThanOrEqual(400);
-    expect(commands).toEqual(["pull"]);
+    expect(commands).toEqual(["pull --ignore-buildable"]);
     const runs = await api(`/api/backups/runs?jobId=${job.id}`);
     expect(runs.json.runs).toHaveLength(1);
     const run = runs.json.runs[0];

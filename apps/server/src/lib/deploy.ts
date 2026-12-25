@@ -2,7 +2,11 @@ import { writeFileSync, unlinkSync, readFileSync, rmdirSync } from "fs";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
 import { errorDetails, errorMessage, getLogger } from "@laber/logging";
-import { runComposeCommand, downProject } from "./compose-cli";
+import {
+  downProject,
+  readComposeConfig,
+  runComposeCommand,
+} from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
 import { serializeEnvFile } from "./env-file";
 import { ActionFailedError, ValidationError } from "./errors";
@@ -15,7 +19,11 @@ import {
   writeFileAtomic,
 } from "./stack-secret-files";
 import type { HostRow } from "./ssh-host";
-import { deployRemoteStack, runRemoteStackCompose } from "./remote-stack";
+import {
+  deployRemoteStack,
+  refreshRemoteStackImages,
+} from "./remote-stack";
+import { imageCommands } from "./stack-images";
 
 export { assertValidEnvKey, escapeEnvValue } from "./env-file";
 
@@ -59,8 +67,8 @@ export type { DeployOptions };
 type PreparedDeploy = {
   deploy: Omit<DeployOptions, "onOutput">;
   commit?: string | null;
-  // Compose command that pulls the images first; omitted to skip the pull.
-  pullCommand?: string[];
+  // Omitted to deploy with the images that are already present.
+  images?: "pull" | "pull-and-build";
 };
 
 function writeEnvFile(envVars: Record<string, string>): string {
@@ -190,25 +198,38 @@ function withDeploySnapshot<T>(
   );
 }
 
-function pullStackImages(
+function refreshStackImages(
   options: DeployOptions,
-  pullCommand: string[]
+  { rebuild }: { rebuild: boolean }
 ): Promise<{ output: string }> {
-  if (options.remote) {
-    return runRemoteStackCompose(
-      remoteInput(options, options.remote),
-      pullCommand
-    );
+  const { projectName, remote, onOutput } = options;
+  if (remote) {
+    return refreshRemoteStackImages(remoteInput(options, remote), {
+      rebuild,
+    });
   }
   return withDeploySnapshot(options, (composePath) =>
-    withEnvFile(options.envVars, (envArgs) =>
-      runComposeCommand(
+    withEnvFile(options.envVars, async (envArgs) => {
+      const config = await readComposeConfig(
         composePath,
-        [...envArgs, ...pullCommand],
-        options.projectName,
-        options.onOutput
-      )
-    )
+        envArgs,
+        projectName
+      );
+      let output = "";
+      for (const command of imageCommands(config, {
+        projectName,
+        rebuild,
+      })) {
+        const result = await runComposeCommand(
+          composePath,
+          [...envArgs, ...command],
+          projectName,
+          onOutput
+        );
+        output += result.output;
+      }
+      return { output };
+    })
   );
 }
 
@@ -295,7 +316,7 @@ export async function deployStack(
   });
 }
 
-// Order matters: a failing prepare or image pull leaves every container alone.
+// Order matters: a failing prepare, pull or build leaves every container alone.
 export function runLoggedDeploy(options: {
   title: string;
   action: string;
@@ -317,15 +338,14 @@ export function runLoggedDeploy(options: {
         output += chunk;
         onOutput(chunk);
       };
-      const { deploy, commit, pullCommand } =
-        await options.prepare(record);
+      const { deploy, commit, images } = await options.prepare(record);
       if (commit) record(`Deploying commit ${commit}\n`);
-      if (pullCommand) {
-        const pulled = await pullStackImages(
+      if (images) {
+        const refreshed = await refreshStackImages(
           { ...deploy, onOutput },
-          pullCommand
+          { rebuild: images === "pull-and-build" }
         );
-        output += pulled.output;
+        output += refreshed.output;
       }
       await options.beforeDeploy?.(record);
       const result = await deployStack({ ...deploy, onOutput });

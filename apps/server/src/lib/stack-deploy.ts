@@ -103,7 +103,10 @@ export async function resolveStackDeployInputsFor(
   };
 }
 
-async function prepareStackDeploy(ctx: StackContext) {
+async function prepareStackDeploy(
+  ctx: StackContext,
+  images: "pull" | "pull-and-build"
+) {
   const { stack, host, composePath, repoDir } = ctx;
   // Taken before the inputs are read, so a sync or a config edit that lands
   // during the deploy still counts as pending afterwards.
@@ -111,10 +114,6 @@ async function prepareStackDeploy(ctx: StackContext) {
   const commit = stack.pinnedCommit ?? (await getHeadSha(repoDir));
   const { deploy, composeRaw, loaded, secretValues } =
     await resolveStackDeployInputsFor(stack, composePath, repoDir, host);
-  // A plain pull fails on the image name of a service that is built locally.
-  const buildable = Object.values(loaded.doc.services).some(
-    (service) => service.build !== undefined
-  );
   return {
     ctx,
     commit,
@@ -122,7 +121,7 @@ async function prepareStackDeploy(ctx: StackContext) {
     loaded,
     secretValues,
     deploy: { ...deploy, composeBytes: composeRaw },
-    pullCommand: buildable ? ["pull", "--ignore-buildable"] : ["pull"],
+    images,
   };
 }
 
@@ -183,7 +182,7 @@ export async function deployStackByName(name: string) {
   return withLockedStack(name, async (ctx) => {
     // Outside the logged action: invalid inputs are rejected without marking
     // the stack as failed.
-    const prepared = await prepareStackDeploy(ctx);
+    const prepared = await prepareStackDeploy(ctx, "pull");
     return runStackDeploy({
       stack: ctx.stack,
       action: "deploy",
@@ -218,7 +217,9 @@ export async function redeployStackByName(name: string) {
         prepareStackDeploy(
           ctx.stack.pinnedCommit
             ? ctx
-            : await syncStackSource(ctx, onOutput)
+            : await syncStackSource(ctx, onOutput),
+          // up reuses an existing image even when its build context changed.
+          "pull-and-build"
         ),
     })
   );

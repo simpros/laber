@@ -458,7 +458,10 @@ describe("POST /api/stacks/:name/deploy", () => {
     const body = (await res.json()) as {
       output: string;
     };
-    expect(commands).toEqual([["pull"], ["up", "-d"]]);
+    expect(commands).toEqual([
+      ["pull", "--ignore-buildable"],
+      ["up", "-d"],
+    ]);
     expect(body.output).toBe("pulled\ndeployed\n");
 
     const [updated] = await db
@@ -737,6 +740,38 @@ describe("POST /api/stacks/:name/deploy", () => {
     expect(res.status).toBe(200);
     expect(commands).toEqual([
       ["pull", "--ignore-buildable"],
+      ["up", "-d"],
+    ]);
+  });
+
+  it("pulls no image that another service builds, also through a merge key", async () => {
+    await seedStack(
+      "deploy-shared-image",
+      [
+        "x-app: &app",
+        "  build: .",
+        "  image: local/app:1",
+        "services:",
+        "  web:",
+        "    <<: *app",
+        "  worker:",
+        "    image: local/app:1",
+        "  db:",
+        "    image: postgres:17",
+        "",
+      ].join("\n")
+    );
+    const commands: string[][] = [];
+    dockerStub.runComposeCommand = async (_composePath, command) => {
+      commands.push(command);
+      return { output: "ok\n" };
+    };
+    const res = await app.handle(
+      jsonReq("/api/stacks/deploy-shared-image/deploy", "POST", {}, cookie)
+    );
+    expect(res.status).toBe(200);
+    expect(commands).toEqual([
+      ["pull", "--ignore-buildable", "web", "db"],
       ["up", "-d"],
     ]);
   });

@@ -1,4 +1,6 @@
+import { readFileSync } from "fs";
 import type { ContainerInspectInfo } from "dockerode";
+import { parse } from "yaml";
 import type { ContainerInfo } from "../src/lib/types";
 
 const unavailable = () => {
@@ -41,6 +43,14 @@ const defaults = {
   ): Promise<{ output: string }> => ({
     output: "mocked",
   }),
+  readComposeConfig: async (
+    composePath: string,
+    _envArgs: string[],
+    _projectName: string
+  ): Promise<string> =>
+    JSON.stringify(
+      parse(readFileSync(composePath, "utf-8"), { merge: true })
+    ),
   connectTraefikToNetwork: async (
     _networkName: string
   ): Promise<void> => {},

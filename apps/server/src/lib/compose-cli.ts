@@ -88,6 +88,25 @@ export async function runComposeCommand(
   return { output };
 }
 
+// Never logged: the resolved config contains env file values.
+export async function readComposeConfig(
+  composePath: string,
+  envArgs: string[],
+  projectName: string
+): Promise<string> {
+  const result = await execCompose({
+    composePath,
+    command: [...envArgs, "config", "--format", "json"],
+    projectName,
+  });
+  if (result.exitCode !== 0) {
+    throw new ActionFailedError(
+      `Could not resolve the compose configuration of ${projectName}: ${result.stderr.trim()}`
+    );
+  }
+  return result.stdout;
+}
+
 export async function downProject(options: {
   projectName: string;
   composePath?: string;

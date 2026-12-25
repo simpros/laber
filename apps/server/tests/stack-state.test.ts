@@ -31,7 +31,7 @@ import { eq, isNull } from "drizzle-orm";
 import { app } from "../src/app";
 import { getRepoDir, getRepoPinsDir } from "../src/lib/config";
 import { ActionFailedError } from "../src/lib/errors";
-import { fetchOriginCommit } from "../src/lib/git";
+import { fetchOriginCommit, pullRepo } from "../src/lib/git";
 import type {
   RepositoryWire,
   StackStateWire,
@@ -594,6 +594,40 @@ describe("repository origin state", () => {
   });
 });
 
+describe("pullRepo", () => {
+  it("gives up on a remote that never answers and hides credentials", async () => {
+    const { repoId } = await setup();
+    const dir = getRepoDir(repoId);
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() {} },
+    });
+    const pull = (timeoutMs: number) =>
+      pullRepo(dir, undefined, timeoutMs).then(
+        () => "",
+        (e: Error) => e.message
+      );
+    try {
+      git(
+        dir,
+        "remote",
+        "set-url",
+        "origin",
+        `http://user:hunter2@127.0.0.1:${server.port}/x.git`
+      );
+      const started = performance.now();
+      expect(await pull(500)).toContain("timed out");
+      expect(performance.now() - started).toBeLessThan(5_000);
+    } finally {
+      server.stop(true);
+    }
+    const error = await pull(10_000);
+    expect(error).toContain("127.0.0.1");
+    expect(error).not.toContain("hunter2");
+  });
+});
+
 type ComposeCall = { command: string[]; compose: string };
 
 function recordCompose(
@@ -635,7 +669,10 @@ describe("POST /api/stacks/:name/redeploy", () => {
     expect(output).toContain(`Deploying commit ${bump}`);
     expect(output).toEndWith("pull ok\nup ok\n");
     expect(calls).toEqual([
-      { command: ["pull"], compose: composeFor("nginx:2") },
+      {
+        command: ["pull", "--ignore-buildable"],
+        compose: composeFor("nginx:2"),
+      },
       { command: ["up", "-d"], compose: composeFor("nginx:2") },
     ]);
 
@@ -659,7 +696,10 @@ describe("POST /api/stacks/:name/redeploy", () => {
     const calls = recordCompose();
     expect((await redeploy()).status).toBe(200);
     expect(calls).toEqual([
-      { command: ["pull"], compose: composeFor("nginx:1") },
+      {
+        command: ["pull", "--ignore-buildable"],
+        compose: composeFor("nginx:1"),
+      },
       { command: ["up", "-d"], compose: composeFor("nginx:1") },
     ]);
     expect(git(getRepoDir(repoId), "rev-parse", "HEAD")).toBe(first);
@@ -686,7 +726,9 @@ describe("POST /api/stacks/:name/redeploy", () => {
     const res = await redeploy();
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: `Redeploying ${STACK} failed` });
-    expect(calls.map((c) => c.command)).toEqual([["pull"]]);
+    expect(calls.map((c) => c.command)).toEqual([
+      ["pull", "--ignore-buildable"],
+    ]);
     expect(downs).toEqual([]);
 
     const row = await stackRow();
@@ -696,6 +738,21 @@ describe("POST /api/stacks/:name/redeploy", () => {
     const [log] = await logsOf(row.id);
     expect(log.status).toBe("error");
     expect(log.output).toContain("Compose pull failed");
+  });
+
+  it("rebuilds services that are built from the repository", async () => {
+    const { origin } = await setup();
+    origin.push("build", {
+      [composePath(STACK)]:
+        "services:\n  web:\n    image: local/web:1\n    build: .\n",
+    });
+    const calls = recordCompose();
+    expect((await redeploy()).status).toBe(200);
+    expect(calls.map((c) => c.command)).toEqual([
+      ["pull", "--ignore-buildable"],
+      ["build"],
+      ["up", "-d"],
+    ]);
   });
 
   it("runs no compose command when the source cannot be synced", async () => {
