@@ -257,10 +257,16 @@ async function createJob(body: Record<string, unknown>) {
   return res.json.job as { id: string; name: string };
 }
 
+// The run row turns terminal before retention and the final log write, so
+// wait for the closing log line too.
+const SETTLED_LOG =
+  /^Backup (completed successfully\.|finished with \d+ failed destination\(s\)\.|failed: )/m;
+
 async function waitRun(runId: string) {
   for (let i = 0; i < 400; i++) {
     const res = await api(`/api/backups/runs/${runId}`);
-    if (res.json.run.status !== "running") return res.json.run;
+    const run = res.json.run;
+    if (run.status !== "running" && SETTLED_LOG.test(run.log)) return run;
     await Bun.sleep(15);
   }
   throw new Error("run timeout");
