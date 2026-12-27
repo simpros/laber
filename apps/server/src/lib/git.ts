@@ -8,7 +8,7 @@ import {
   mkdirSync,
   renameSync,
 } from "fs";
-import { dirname, join, resolve } from "path";
+import { basename, delimiter, dirname, join, resolve } from "path";
 import { tmpdir } from "os";
 import { errorMessage } from "@laber/logging";
 import { buildGitEnv } from "./compose-env";
@@ -16,6 +16,17 @@ import { confineComposePath } from "./path-confinement";
 import { ValidationError } from "./errors";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
+
+function resolveBunExecutable(): string {
+  // Under `bun run`, execPath is bun. A compiled server would relaunch itself
+  // from the shebang instead of running the wrapper, so use the image's bun.
+  if (basename(process.execPath) === "bun") return process.execPath;
+  const fromPath = (process.env.PATH ?? "")
+    .split(delimiter)
+    .map((dir) => join(dir, "bun"))
+    .find((candidate) => existsSync(candidate));
+  return fromPath ?? "/usr/local/bin/bun";
+}
 
 function withSshKey<T>(
   sshKey: string | undefined,
@@ -33,7 +44,7 @@ function withSshKey<T>(
   // run by the current Bun binary to pass the key options without a shell.
   writeFileSync(
     wrapperPath,
-    `#!${process.execPath}
+    `#!${resolveBunExecutable()}
 const proc = Bun.spawnSync(
   ["/usr/bin/ssh", "-i", ${JSON.stringify(keyPath)}, "-o", "StrictHostKeyChecking=no", ...process.argv.slice(2)],
   { stdin: "inherit", stdout: "inherit", stderr: "inherit" }

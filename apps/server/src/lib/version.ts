@@ -16,9 +16,6 @@ function packageJsonCandidates(): string[] {
   // Compiled binary: cwd is /app/apps/server and the binary sits in dist/.
   candidates.push(resolve(process.cwd(), "package.json"));
   candidates.push(resolve(dirname(process.execPath), "../package.json"));
-  candidates.push(
-    resolve(dirname(process.execPath), "../../../package.json")
-  );
   return candidates;
 }
 

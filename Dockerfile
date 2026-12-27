@@ -104,7 +104,6 @@ ENV DATABASE_PATH=/data/laber.db
 ENV DATA_DIR=/data
 
 COPY --from=builder --chown=1001:1001 /app/apps/server ./apps/server
-COPY --from=builder --chown=1001:1001 /app/apps/server/dist/laber-server ./apps/server/dist/laber-server
 COPY --from=builder --chown=1001:1001 /app/packages/db/drizzle ./apps/server/drizzle
 COPY --from=builder --chown=1001:1001 /app/packages ./packages
 COPY --from=builder --chown=1001:1001 /app/apps/web/build ./apps/web/build

@@ -13,14 +13,7 @@ function resolveMigrationsFolder(): string {
     // packages/db/drizzle is copied next to the compiled binary
     // (/app/apps/server/drizzle).
     fileURLToPath(new URL("../drizzle", import.meta.url).href),
-    // Compiled binary at <app>/dist/laber-server with the source tree kept
-    // alongside (<app>/src, <app>/package.json) or the monorepo layout.
     resolve(dirname(process.execPath), "../drizzle"),
-    resolve(dirname(process.execPath), "../../../packages/db/drizzle"),
-    resolve(process.cwd(), "drizzle"),
-    resolve(process.cwd(), "packages/db/drizzle"),
-    resolve(process.cwd(), "../packages/db/drizzle"),
-    resolve(process.cwd(), "../../packages/db/drizzle"),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;

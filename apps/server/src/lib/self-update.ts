@@ -66,10 +66,6 @@ function resolveHelperSource(): string {
   candidates.push(
     resolve(dirname(process.execPath), "../src/lib/update-helper.ts")
   );
-  candidates.push(
-    resolve(dirname(process.execPath), "../lib/update-helper.ts")
-  );
-  candidates.push(resolve("apps/server/src/lib/update-helper.ts"));
   return (
     candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!
   );
