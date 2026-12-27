@@ -16,3 +16,5 @@ jobs:
       packages: write
     with:
       dockerfile: Dockerfile
+    secrets:
+      KIT_NPM_TOKEN: ${{ secrets.KIT_NPM_TOKEN }}

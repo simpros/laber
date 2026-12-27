@@ -9,10 +9,15 @@ Homelab stack manager: an **Elysia API** (`apps/server`) plus a **React SPA**
 Requirements: Bun (pinned by `packageManager` in `package.json`).
 
 ```sh
+export KIT_NPM_TOKEN=...   # read token for the private @prosen GitLab npm registry (.npmrc)
 bun install
 cp .env.example .env   # then set BETTER_AUTH_SECRET
 bun run dev            # api on :3001, web on :5173 (/api proxied to the api)
 ```
+
+`KIT_NPM_TOKEN` is required for `bun install` and image builds because the
+server's compile toolchain lives in the private `@prosen` npm registry; CI
+reads it from the `KIT_NPM_TOKEN` repository secret.
 
 Open the web dev server; on a fresh database you land on `/setup` to create
 the first admin, then `/login`.
@@ -153,8 +158,8 @@ docker compose -f docker-compose.prod.yml up -d
   If Traefik was never deployed from an existing `laber_data` volume, Docker
   creates `core` in that volume as root; `chown 1001:1001` it once.
 - Build the combined image locally with
-  `sh scripts/build-image.sh -t laber:local` (it derives `BUN_VERSION` from
-  the `packageManager` pin).
+  `KIT_NPM_TOKEN=... sh scripts/build-image.sh -t laber:local` (it derives
+  `BUN_VERSION` from the `packageManager` pin and passes the token to the build).
 
 ## Publishing an image
 

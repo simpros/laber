@@ -2,6 +2,7 @@ import { errorMessage, getLogger } from "@laber/logging";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -50,9 +51,27 @@ const READ_TIMEOUT_MS = 30_000;
 const SYSTEM_DIR = join(DATA_DIR, "system");
 // Self-update requires DATA_DIR to be the same path on the host.
 export const UPDATE_LOG_PATH = updateLogPath(SYSTEM_DIR);
-const HELPER_SOURCE = fileURLToPath(
-  new URL("./update-helper.ts", import.meta.url).href
-);
+function resolveHelperSource(): string {
+  const candidates: string[] = [];
+  try {
+    candidates.push(
+      fileURLToPath(new URL("./update-helper.ts", import.meta.url).href)
+    );
+  } catch {
+    // import.meta.url is not a file URL in every runtime layout.
+  }
+  // Compiled binary at <app>/dist/laber-server with the source tree kept
+  // alongside it (<app>/src/lib/update-helper.ts, cwd <app>).
+  candidates.push(resolve(process.cwd(), "src/lib/update-helper.ts"));
+  candidates.push(
+    resolve(dirname(process.execPath), "../src/lib/update-helper.ts")
+  );
+  return (
+    candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!
+  );
+}
+
+const HELPER_SOURCE = resolveHelperSource();
 
 const stateSchema = v.object({
   from: v.string(),

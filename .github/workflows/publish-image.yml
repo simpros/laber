@@ -6,6 +6,9 @@ on:
       dockerfile:
         required: true
         type: string
+    secrets:
+      KIT_NPM_TOKEN:
+        required: true
 
 permissions: {}
 
@@ -118,6 +121,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             BUN_VERSION=${{ steps.bun.outputs.version }}
+          secrets: kit_npm_token=${{ secrets.KIT_NPM_TOKEN }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

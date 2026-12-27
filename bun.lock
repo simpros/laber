@@ -32,6 +32,7 @@
       },
       "devDependencies": {
         "@laber/eslint-config": "workspace:*",
+        "@prosen/kit-compile": "0.19.0",
         "@types/bun": "catalog:",
         "@types/dockerode": "^4.0.1",
         "typescript": "catalog:",
@@ -396,6 +397,8 @@
     "@opentelemetry/semantic-conventions": ["@opentelemetry/semantic-conventions@1.43.0", "", {}, "sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg=="],
 
     "@playwright/test": ["@playwright/test@1.58.2", "", { "dependencies": { "playwright": "1.58.2" }, "bin": { "playwright": "cli.js" } }, "sha512-akea+6bHYBBfA9uQqSYmlJXn61cTa+jbO87xVLCWbTqbWadRVmhxlXATaOjOgcBaWU4ePo0wB41KMFv3o35IXA=="],
+
+    "@prosen/kit-compile": ["@prosen/kit-compile@0.19.0", "https://gitlab.com/api/v4/projects/89570071/packages/npm/@prosen/kit-compile/-/@prosen/kit-compile-0.19.0.tgz", {}, "sha1-AIYUsXsKHQi8Lc94gLrHCGgkmwU="],
 
     "@protobufjs/aspromise": ["@protobufjs/aspromise@1.1.2", "", {}, "sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ=="],
 
