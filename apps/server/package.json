@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "bun run src/index.ts",
+    "compile": "bun run src/scripts/compile.ts",
     "check": "tsc --noEmit",
     "lint": "eslint .",
     "test": "bun test --timeout 60000 --parallel"
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@laber/eslint-config": "workspace:*",
+    "@prosen/kit-compile": "0.19.0",
     "@types/bun": "catalog:",
     "@types/dockerode": "^4.0.1",
     "typescript": "catalog:"

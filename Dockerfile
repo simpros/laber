@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 ARG BUN_VERSION
 
 FROM oven/bun:${BUN_VERSION} AS base
@@ -14,15 +16,18 @@ RUN turbo prune @laber/server @laber/web --docker
 FROM base AS builder
 
 COPY --from=pruner /app/out/json/ .
-RUN bun install --frozen-lockfile
+RUN --mount=type=secret,id=kit_npm_token,env=KIT_NPM_TOKEN \
+    bun install --frozen-lockfile
 
 COPY --from=pruner /app/out/full/ .
-RUN bun run build --filter=@laber/web
+RUN bun run build --filter=@laber/web \
+    && bun run --filter=@laber/server compile
 
 FROM base AS prod-deps
 
 COPY --from=pruner /app/out/json/ .
-RUN bun install --production --frozen-lockfile
+RUN --mount=type=secret,id=kit_npm_token,env=KIT_NPM_TOKEN \
+    bun install --production --frozen-lockfile
 
 # Digest must match the BUN_VERSION tag; verify:toolchain enforces it.
 FROM oven/bun:${BUN_VERSION}-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2 AS runtime
@@ -99,6 +104,8 @@ ENV DATABASE_PATH=/data/laber.db
 ENV DATA_DIR=/data
 
 COPY --from=builder --chown=1001:1001 /app/apps/server ./apps/server
+COPY --from=builder --chown=1001:1001 /app/apps/server/dist/laber-server ./apps/server/dist/laber-server
+COPY --from=builder --chown=1001:1001 /app/packages/db/drizzle ./apps/server/drizzle
 COPY --from=builder --chown=1001:1001 /app/packages ./packages
 COPY --from=builder --chown=1001:1001 /app/apps/web/build ./apps/web/build
 COPY --from=builder --chown=1001:1001 /app/apps/web/package.json ./apps/web/package.json
@@ -125,4 +132,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD ["/usr/local/bin/bun", "-e", "const r = await fetch('http://127.0.0.1:3001/health').catch(() => null); process.exit(r?.ok ? 0 : 1)"]
 
 ENTRYPOINT []
-CMD ["bun", "run", "src/index.ts"]
+CMD ["/app/apps/server/dist/laber-server"]
