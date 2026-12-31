@@ -587,6 +587,65 @@ describe("backup runs", () => {
     }
   });
 
+  it("reports each backup job's own newest run", async () => {
+    const first = await createJob({
+      name: "multi-run-first",
+      recipe: "sqlite",
+      config: {},
+    });
+    const second = await createJob({
+      name: "multi-run-second",
+      recipe: "sqlite",
+      config: {},
+    });
+    const [firstOlder, firstNewest, secondNewest] = await db
+      .insert(backupRuns)
+      .values([
+        {
+          jobId: first.id,
+          status: "error",
+          error: "older failure",
+          startedAt: new Date("2026-01-01T00:00:00Z"),
+          finishedAt: new Date("2026-01-01T00:01:00Z"),
+        },
+        {
+          jobId: first.id,
+          status: "success",
+          startedAt: new Date("2026-01-02T00:00:00Z"),
+          finishedAt: new Date("2026-01-02T00:01:00Z"),
+        },
+        {
+          jobId: second.id,
+          status: "success",
+          startedAt: new Date("2026-01-03T00:00:00Z"),
+          finishedAt: new Date("2026-01-03T00:01:00Z"),
+        },
+      ])
+      .returning();
+
+    const jobs = await api("/api/backups/jobs");
+    expect(jobs.status).toBe(200);
+    const listedFirst = jobs.json.jobs.find(
+      (job: { id: string }) => job.id === first.id
+    );
+    const listedSecond = jobs.json.jobs.find(
+      (job: { id: string }) => job.id === second.id
+    );
+    expect(listedFirst.lastRun.id).toBe(firstNewest.id);
+    expect(listedFirst.lastRun.id).not.toBe(firstOlder.id);
+    expect(listedFirst.lastRun.status).toBe("success");
+    expect(listedSecond.lastRun.id).toBe(secondNewest.id);
+
+    const firstDetail = await api(`/api/backups/jobs/${first.id}`);
+    expect(firstDetail.status).toBe(200);
+    expect(firstDetail.json.job.lastRun.id).toBe(firstNewest.id);
+    expect(firstDetail.json.job.lastRun.status).toBe("success");
+
+    const secondDetail = await api(`/api/backups/jobs/${second.id}`);
+    expect(secondDetail.status).toBe(200);
+    expect(secondDetail.json.job.lastRun.id).toBe(secondNewest.id);
+  });
+
   it("captures exec-export output with stubbed Docker and cleans up", async () => {
     const execCalls: Array<{ argv: string[]; user?: string }> = [];
     const existingDirs = new Set<string>();

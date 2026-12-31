@@ -539,9 +539,9 @@ async function loadLastRuns(
       and(
         inArray(backupRuns.jobId, jobIds),
         sql`${backupRuns.id} = (
-          SELECT id FROM backup_runs
-          WHERE job_id = ${backupRuns.jobId}
-          ORDER BY started_at DESC
+          SELECT latest_runs.id FROM backup_runs AS latest_runs
+          WHERE latest_runs.job_id = ${backupRuns.jobId}
+          ORDER BY latest_runs.started_at DESC
           LIMIT 1
         )`
       )
