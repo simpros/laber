@@ -1,5 +1,6 @@
 import { t } from "elysia";
 import type { UnwrapSchema } from "elysia";
+import { validationMessage } from "../../libs/validation";
 import {
   REMOTE_ROOT_PATTERN,
   SSH_HOST_PATTERN,
@@ -9,11 +10,30 @@ import {
 const sshHost = t.String({
   maxLength: 253,
   pattern: SSH_HOST_PATTERN,
+  error: validationMessage("SSH host must be a DNS name or IPv4 address"),
 });
-const sshUser = t.String({ pattern: SSH_USER_PATTERN });
-const sshPort = t.Integer({ minimum: 1, maximum: 65535 });
-const remoteRoot = t.String({ pattern: REMOTE_ROOT_PATTERN });
-const hostName = t.String({ minLength: 1, pattern: "\\S" });
+const sshUser = t.String({
+  pattern: SSH_USER_PATTERN,
+  error: validationMessage(
+    "SSH user may only contain letters, digits, dots, underscores and dashes, and cannot start with a dash"
+  ),
+});
+const sshPort = t.Integer({
+  minimum: 1,
+  maximum: 65535,
+  error: validationMessage("SSH port must be between 1 and 65535"),
+});
+const remoteRoot = t.String({
+  pattern: REMOTE_ROOT_PATTERN,
+  error: validationMessage(
+    'Remote root must be a normalized absolute path without "..", "$", a backslash or a trailing slash, and cannot be "/"'
+  ),
+});
+const hostName = t.String({
+  minLength: 1,
+  pattern: "\\S",
+  error: validationMessage("Host name is required"),
+});
 
 export const Post = {
   Body: t.Object(
@@ -21,12 +41,23 @@ export const Post = {
       name: hostName,
       sshHost,
       sshPort: t.Optional(
-        t.Integer({ minimum: 1, maximum: 65535, default: 22 })
+        t.Integer({
+          minimum: 1,
+          maximum: 65535,
+          default: 22,
+          error: validationMessage("SSH port must be between 1 and 65535"),
+        })
       ),
       sshUser,
       sshPrivateKey: t.Optional(t.Nullable(t.String({ default: null }))),
       remoteRoot: t.Optional(
-        t.String({ pattern: REMOTE_ROOT_PATTERN, default: "/opt/laber" })
+        t.String({
+          pattern: REMOTE_ROOT_PATTERN,
+          default: "/opt/laber",
+          error: validationMessage(
+            'Remote root must be a normalized absolute path without "..", "$", a backslash or a trailing slash, and cannot be "/"'
+          ),
+        })
       ),
     },
     { additionalProperties: true }

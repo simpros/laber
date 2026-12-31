@@ -1,7 +1,9 @@
 import { t } from "elysia";
 import type { UnwrapSchema } from "elysia";
 import { logsQuerySchema } from "../../plugins/log-response";
+import { validationMessage } from "../../libs/validation";
 import { CORE_KEYS } from "./core-keys";
+import { nameProblem } from "./core-dynamic";
 
 const configValue = t.Optional(t.Nullable(t.String()));
 
@@ -28,6 +30,11 @@ const dynamicName = t.String({
   maxLength: 255,
   pattern:
     "^(?!\\.)(?!.*\\.\\.)(?!.*[/\\\\])(?!.*%2[fF])(?!.*%5[cC])[^\\u0000-\\u001f\\u007f]+\\.ya?ml$",
+  error: validationMessage((value) => {
+    const name = (value as { name?: unknown } | undefined)?.name;
+    if (typeof name !== "string") return "Invalid file name";
+    return nameProblem(name) ?? "Invalid file name";
+  }),
 });
 
 export const DynamicByName = {
