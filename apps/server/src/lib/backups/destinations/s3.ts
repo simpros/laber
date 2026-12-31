@@ -2,7 +2,7 @@ import { chmodSync, rmSync } from "fs";
 import { open } from "fs/promises";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
-import { ValidationError } from "../../errors";
+import { InputError } from "../../errors";
 import { isRecord } from "../../is-record";
 import { assertSafeRelativePath } from "../archive";
 
@@ -34,10 +34,10 @@ const rawConfigSchema = v.object({
 export function normalizeS3Prefix(raw: string | undefined): string {
   if (raw === undefined || raw === null) return "";
   if (typeof raw !== "string") {
-    throw new ValidationError("S3 prefix must be a string");
+    throw new InputError("S3 prefix must be a string");
   }
   if (raw.includes("\\") || raw.includes("\0")) {
-    throw new ValidationError(
+    throw new InputError(
       "S3 prefix must not contain backslashes or NUL bytes"
     );
   }
@@ -47,12 +47,12 @@ export function normalizeS3Prefix(raw: string | undefined): string {
   for (const segment of trimmed.split("/")) {
     if (segment === "") continue;
     if (segment === "." || segment === "..") {
-      throw new ValidationError(
+      throw new InputError(
         `S3 prefix contains an invalid path segment: ${JSON.stringify(raw)}`
       );
     }
     if (Array.from(segment).some((char) => char.charCodeAt(0) < 32)) {
-      throw new ValidationError("S3 prefix contains control characters");
+      throw new InputError("S3 prefix contains control characters");
     }
     segments.push(segment);
   }
@@ -65,43 +65,41 @@ function validateEndpoint(raw: string): string {
   try {
     url = new URL(trimmed);
   } catch {
-    throw new ValidationError(
+    throw new InputError(
       `Invalid S3 endpoint URL: ${JSON.stringify(raw)}`
     );
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new ValidationError("S3 endpoint must use http or https");
+    throw new InputError("S3 endpoint must use http or https");
   }
   if (url.hostname === "") {
-    throw new ValidationError("S3 endpoint must include a host");
+    throw new InputError("S3 endpoint must include a host");
   }
   return trimmed.replace(/\/+$/g, "");
 }
 
 export function parseS3Config(input: unknown): S3DestinationConfig {
   if (!isRecord(input)) {
-    throw new ValidationError(
-      "S3 destination config must be a JSON object"
-    );
+    throw new InputError("S3 destination config must be a JSON object");
   }
   const parsed = v.safeParse(rawConfigSchema, input);
   if (!parsed.success) {
     const issue = parsed.issues[0];
     const message = issue?.message ?? "invalid value";
-    throw new ValidationError(`Invalid S3 destination config: ${message}`);
+    throw new InputError(`Invalid S3 destination config: ${message}`);
   }
   const data = parsed.output;
   const bucket = data.bucket.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bucket)) {
-    throw new ValidationError(
+    throw new InputError(
       `Invalid S3 bucket name: ${JSON.stringify(data.bucket)}`
     );
   }
   if (data.accessKeyId.trim() === "") {
-    throw new ValidationError("S3 access key id must not be empty");
+    throw new InputError("S3 access key id must not be empty");
   }
   if (data.secretAccessKey === "") {
-    throw new ValidationError("S3 secret access key must not be empty");
+    throw new InputError("S3 secret access key must not be empty");
   }
   return {
     endpoint: validateEndpoint(data.endpoint),
@@ -155,7 +153,7 @@ export function hasS3SessionToken(
 
 function assertS3Key(key: string): string {
   if (key.startsWith("/")) {
-    throw new ValidationError("S3 object key must be relative");
+    throw new InputError("S3 object key must be relative");
   }
   return assertSafeRelativePath(key, "S3 object key");
 }

@@ -1,4 +1,4 @@
-import { status } from "elysia";
+import { problem } from "elysia";
 import * as v from "valibot";
 import { sseResponse, encodeEvent, cancelQuietly } from "./sse";
 
@@ -16,7 +16,13 @@ export async function respondWithLogs(options: {
   const { request, query } = options;
   const seen = new Set<string>();
   for (const key of new URL(request.url).searchParams.keys()) {
-    if (seen.has(key)) return status(400, { error: "Invalid request" });
+    if (seen.has(key)) {
+      return problem(400, {
+        type: "INVALID_REQUEST",
+        code: "INVALID_REQUEST",
+        detail: "Invalid request",
+      });
+    }
     seen.add(key);
   }
 

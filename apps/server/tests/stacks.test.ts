@@ -128,8 +128,8 @@ describe("GET /api/stacks/:name", () => {
       req("/api/stacks/no-such-stack", { headers: { cookie } })
     );
     expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toBe("Stack not found");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toBe("Stack not found");
   });
 
   it("masks secret values and reports hasValue only", async () => {
@@ -782,8 +782,10 @@ describe("POST /api/stacks/:name/deploy", () => {
       jsonReq("/api/stacks/missing-secret/deploy", "POST", {}, cookie)
     );
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("missing values for secret(s): mysecret");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain(
+      "missing values for secret(s): mysecret"
+    );
   });
 
   it("returns 400 when the compose file is broken", async () => {
@@ -796,8 +798,8 @@ describe("POST /api/stacks/:name/deploy", () => {
       jsonReq("/api/stacks/broken-compose/deploy", "POST", {}, cookie)
     );
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("failed to parse compose file");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("failed to parse compose file");
   });
 
   it("returns 404 for an unknown stack", async () => {
@@ -825,9 +827,9 @@ describe("POST /api/stacks/:name/deploy", () => {
       jsonReq("/api/stacks/failed-deploy/deploy", "POST", {}, cookie)
     );
     expect(res.status).toBe(500);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("Deploying failed-deploy failed");
-    expect(body.error).not.toContain("boom");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("Deploying failed-deploy failed");
+    expect(body.detail).not.toContain("boom");
 
     const logs = await db
       .select()
@@ -1343,9 +1345,9 @@ describe("POST /api/stacks/:name/stop|restart|pull", () => {
       jsonReq("/api/stacks/unstoppable/stop", "POST", {}, cookie)
     );
     expect(res.status).toBe(500);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("Stopping unstoppable failed");
-    expect(body.error).not.toContain("down blew up");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("Stopping unstoppable failed");
+    expect(body.detail).not.toContain("down blew up");
 
     const logs = await db
       .select()
@@ -1486,7 +1488,7 @@ describe("PUT /api/stacks/:name/env", () => {
         cookie
       )
     );
-    expect(bad.status).toBe(400);
+    expect(bad.status).toBe(422);
 
     const badKey = await app.handle(
       jsonReq(
@@ -1576,7 +1578,7 @@ describe("PUT /api/stacks/:name/compose", () => {
         cookie
       )
     );
-    expect(empty.status).toBe(400);
+    expect(empty.status).toBe(422);
 
     const garbage = await app.handle(
       jsonReq(

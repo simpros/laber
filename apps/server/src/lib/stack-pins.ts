@@ -22,7 +22,7 @@ import {
   materializeCommitTree,
   type CommitInfo,
 } from "./git";
-import { NotFoundError, ValidationError } from "./errors";
+import { NotFoundError, InputError } from "./errors";
 import { withRepoLock } from "./repo-lock";
 import { findStackHost } from "./hosts";
 import { loadStackWire } from "./stack-state";
@@ -285,7 +285,7 @@ export async function setStackPin(
         stack.relativePath
       );
       if (composeFile === null) {
-        throw new ValidationError(
+        throw new InputError(
           `Cannot pin stack ${stack.name}: no compose file at ${stack.relativePath} in commit ${sha}`
         );
       }

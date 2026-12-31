@@ -20,7 +20,7 @@ import {
   updateBackupJob,
   type BackupJobInput,
 } from "../lib/backups/service";
-import { ValidationError } from "../lib/errors";
+import { InputError } from "../lib/errors";
 import { listRecipes } from "../lib/backups/recipes";
 import { previewCronSchedule } from "../lib/backups/scheduler";
 
@@ -176,7 +176,7 @@ export const backupRoutes = new Elysia()
     async ({ params, body, set }) => {
       const parsed = v.safeParse(restoreBodySchema, body ?? {});
       if (!parsed.success) {
-        throw new ValidationError("Invalid restore request body");
+        throw new InputError("Invalid restore request body");
       }
       const result = await startBackupRestore(params.id, {
         force: parsed.output.force === true,

@@ -101,7 +101,7 @@ describe("repositories", () => {
     const res = await app.handle(
       jsonReq("/api/repositories", "POST", { name: "", url: "" }, cookie)
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
   });
 
   it("adds, syncs and removes a repository end to end", async () => {
@@ -816,9 +816,9 @@ describe("repositories", () => {
       )
     );
     expect(secondRes.status).toBe(409);
-    const body = (await secondRes.json()) as { error: string };
-    expect(body.error).toMatch(/already registered/);
-    expect(body.error).toContain("collision-demo");
+    const body = (await secondRes.json()) as { detail: string };
+    expect(body.detail).toMatch(/already registered/);
+    expect(body.detail).toContain("collision-demo");
 
     const ghosts = await db
       .select()

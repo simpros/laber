@@ -794,7 +794,13 @@ describe("POST /api/stacks/:name/redeploy", () => {
     };
     const res = await redeploy();
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: `Redeploying ${STACK} failed` });
+    expect(res.body).toEqual({
+      type: "ACTION_FAILED",
+      code: "ACTION_FAILED",
+      title: "Internal Server Error",
+      status: 500,
+      detail: `Redeploying ${STACK} failed`,
+    });
     expect(calls.map((c) => c.command)).toEqual([
       ["pull", "--ignore-buildable"],
     ]);
@@ -844,7 +850,7 @@ describe("POST /api/stacks/:name/redeploy", () => {
     const calls = recordCompose();
     const res = await redeploy();
     expect(res.status).toBe(404);
-    expect((res.body as { error: string }).error).toContain(
+    expect((res.body as { detail: string }).detail).toContain(
       `stack ${STACK} no longer exists`
     );
     expect(calls).toEqual([]);

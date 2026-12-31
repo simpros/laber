@@ -5,9 +5,6 @@ import { enterApp } from "@/lib/auth";
 export default function SetupPage() {
   const router = useRouter();
   return (
-    <AuthCredentialsForm
-      mode="setup"
-      onSuccess={() => enterApp(router)}
-    />
+    <AuthCredentialsForm mode="setup" onSuccess={() => enterApp(router)} />
   );
 }

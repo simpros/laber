@@ -1,9 +1,4 @@
-import {
-  db,
-  stacks,
-  repositories,
-  deploymentLogs,
-} from "@laber/db";
+import { db, stacks, repositories, deploymentLogs } from "@laber/db";
 import { count, desc, eq } from "drizzle-orm";
 import { getCoreSnapshot } from "./core-stack";
 import { toWireLog } from "./wire";

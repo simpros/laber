@@ -2,7 +2,7 @@ import { resolveDataDir } from "@laber/db/paths";
 import { existsSync } from "fs";
 import { resolve } from "path";
 import { confineComposePath, isWithin } from "./path-confinement";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 
 export const DATA_DIR = resolveDataDir();
 
@@ -33,7 +33,7 @@ export function getRepoPinsDir(repoId: string) {
   const root = getPinsRoot();
   const dir = resolve(root, repoId);
   if (!isWithin(root, dir)) {
-    throw new ValidationError(
+    throw new InputError(
       `Invalid repository id: ${JSON.stringify(repoId)}`
     );
   }
@@ -43,9 +43,7 @@ export function getRepoPinsDir(repoId: string) {
 export function getPinTreeDir(repoId: string, commit: string) {
   const repoPinsDir = getRepoPinsDir(repoId);
   if (!/^[0-9a-f]{40}$/i.test(commit)) {
-    throw new ValidationError(
-      `Invalid commit SHA: ${JSON.stringify(commit)}`
-    );
+    throw new InputError(`Invalid commit SHA: ${JSON.stringify(commit)}`);
   }
   return resolve(repoPinsDir, commit.toLowerCase());
 }

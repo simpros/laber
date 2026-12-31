@@ -1,7 +1,7 @@
 import "../setup";
 import { describe, it, expect } from "bun:test";
 import { interpolateComposeString } from "../../src/lib/compose-interpolation";
-import { ValidationError } from "../../src/lib/errors";
+import { InputError } from "../../src/lib/errors";
 
 describe("interpolateComposeString", () => {
   it("resolves bare and braced references", () => {
@@ -38,9 +38,9 @@ describe("interpolateComposeString", () => {
     ).toBe("value");
     expect(() =>
       interpolateComposeString("${MISSING:?boom}", env)
-    ).toThrow(ValidationError);
+    ).toThrow(InputError);
     expect(() => interpolateComposeString("${MISSING?boom}", env)).toThrow(
-      ValidationError
+      InputError
     );
   });
 

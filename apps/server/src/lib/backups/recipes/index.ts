@@ -1,4 +1,4 @@
-import { ValidationError } from "../../errors";
+import { InputError } from "../../errors";
 import type { BackupRecipe, RecipeMeta } from "../types";
 import { containerFilesRecipe } from "./container-files";
 import { execExportRecipe } from "./exec-export";
@@ -28,9 +28,7 @@ export function listRecipes(): RecipeMeta[] {
 export function getRecipe(kind: string): BackupRecipe {
   const recipe = recipes.get(kind);
   if (!recipe) {
-    throw new ValidationError(
-      `Unknown backup recipe: ${JSON.stringify(kind)}`
-    );
+    throw new InputError(`Unknown backup recipe: ${JSON.stringify(kind)}`);
   }
   return recipe;
 }

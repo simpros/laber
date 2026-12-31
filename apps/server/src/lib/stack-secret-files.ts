@@ -14,7 +14,7 @@ import { nanoid } from "nanoid";
 import { parse, stringify } from "yaml";
 import { DATA_DIR } from "./config";
 import type { SecretDefinition } from "./compose-parse";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 import { isWithin } from "./path-confinement";
 
 const STACK_SECRETS_ROOT = resolve(DATA_DIR, "stack-secrets");
@@ -125,9 +125,7 @@ export function safeSegment(value: string, label: string): string {
     value.includes("/") ||
     value.includes("\\")
   ) {
-    throw new ValidationError(
-      `Invalid ${label}: ${JSON.stringify(value)}`
-    );
+    throw new InputError(`Invalid ${label}: ${JSON.stringify(value)}`);
   }
   return value;
 }
@@ -150,7 +148,7 @@ export function getManagedSecretPath(
 export function assertManagedSecretTarget(filePath: string): string {
   const target = resolve(filePath);
   if (!isManagedSecretPath(target)) {
-    throw new ValidationError(
+    throw new InputError(
       `Secret file target "${filePath}" is outside the managed stack secrets directory`
     );
   }
@@ -160,7 +158,7 @@ export function assertManagedSecretTarget(filePath: string): string {
 export function removeStackSecretsDir(stackId: string): void {
   const dir = getStackSecretsDir(stackId);
   if (!isManagedSecretPath(dir)) {
-    throw new ValidationError(
+    throw new InputError(
       `Stack secrets directory "${dir}" escapes the managed root`
     );
   }

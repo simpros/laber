@@ -118,7 +118,17 @@ describe("SystemPage", () => {
   });
 
   it("shows an error when the version cannot be loaded", async () => {
-    respond = () => Response.json({ error: "Boom" }, { status: 500 });
+    respond = () =>
+      Response.json(
+        {
+          type: "INTERNAL_ERROR",
+          code: "INTERNAL_ERROR",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "Boom",
+        },
+        { status: 500 }
+      );
     renderPage();
     expect(await screen.findByText("Boom")).toBeTruthy();
   });
@@ -152,7 +162,17 @@ describe("SystemPage", () => {
   it("reports a failed re-check without losing the versions", async () => {
     renderPage();
     await loaded();
-    respond = () => Response.json({ error: "Boom" }, { status: 500 });
+    respond = () =>
+      Response.json(
+        {
+          type: "INTERNAL_ERROR",
+          code: "INTERNAL_ERROR",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "Boom",
+        },
+        { status: 500 }
+      );
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(statusText()).toBe("Boom"));
     expect(screen.getAllByText("0.2.0")).toHaveLength(2);
@@ -266,7 +286,16 @@ describe("updating laber", () => {
 
   it("shows why the server refused and allows a retry", async () => {
     respondUpdate = () =>
-      Response.json({ error: "Update it on the host" }, { status: 500 });
+      Response.json(
+        {
+          type: "ACTION_FAILED",
+          code: "ACTION_FAILED",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "Update it on the host",
+        },
+        { status: 500 }
+      );
     await startUpdate();
     expect(await screen.findByText("Update it on the host")).toBeTruthy();
     expect((await updateButton()).disabled).toBe(false);

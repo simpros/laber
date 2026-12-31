@@ -213,7 +213,13 @@ describe("CorePage logs", () => {
   it("explains when no Traefik container exists", async () => {
     snapshot = () =>
       Response.json(
-        { error: "No Traefik container found" },
+        {
+          type: "NOT_FOUND",
+          code: "NOT_FOUND",
+          title: "Not Found",
+          status: 404,
+          detail: "No Traefik container found",
+        },
         { status: 404 }
       );
     const { dialog, output, source } = await openLogs();

@@ -1,7 +1,7 @@
 import { db, hosts, stacks, repositories } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { getComposePathInDir, getRepoDir } from "./config";
-import { NotFoundError, ValidationError } from "./errors";
+import { NotFoundError, InputError } from "./errors";
 import { withRepoLock } from "./repo-lock";
 import { ensurePinnedTreeForStack } from "./stack-pins";
 
@@ -39,7 +39,7 @@ export async function getStackAndRepo(stackName: string) {
 }
 
 export function assertStackName(name: string): string {
-  if (!name) throw new ValidationError("Stack name must not be empty");
+  if (!name) throw new InputError("Stack name must not be empty");
   return name;
 }
 

@@ -1,7 +1,7 @@
 import { backupJobs, db } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { errorMessage, getLogger } from "@laber/logging";
-import { ValidationError } from "../errors";
+import { InputError } from "../errors";
 import { startScheduledBackupRun } from "./service";
 
 const logger = getLogger("server", "backups");
@@ -112,7 +112,7 @@ export function previewCronSchedule(
 export function validateCronSchedule(expression: string): string {
   const preview = previewCronSchedule(expression);
   if (!preview.valid) {
-    throw new ValidationError(
+    throw new InputError(
       `Invalid cron schedule ${JSON.stringify(expression)}: ${preview.error ?? "invalid expression"}`
     );
   }

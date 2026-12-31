@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { ValidationError } from "../../errors";
+import { InputError } from "../../errors";
 import { isRecord } from "../../is-record";
 import { assertContainerPath } from "../archive";
 
@@ -105,7 +105,7 @@ export function parseRecipeConfig<TSchema extends v.GenericSchema>(
   recipeKind: string
 ): v.InferOutput<TSchema> {
   if (!isRecord(input)) {
-    throw new ValidationError(
+    throw new InputError(
       `Config for recipe "${recipeKind}" must be a JSON object`
     );
   }
@@ -117,7 +117,7 @@ export function parseRecipeConfig<TSchema extends v.GenericSchema>(
       .filter((key) => typeof key === "string" || typeof key === "number")
       .join(".");
     const where = path ? `${path}: ` : "";
-    throw new ValidationError(
+    throw new InputError(
       `Invalid config for recipe "${recipeKind}": ${where}${issue?.message ?? "invalid value"}`
     );
   }

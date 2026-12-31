@@ -38,6 +38,7 @@ drizzle/
 .DS_Store
 
 # Misc
+.agents/
 .env
 .env.*
 !.env.example

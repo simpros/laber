@@ -20,7 +20,7 @@ import {
   listContainersSoft,
   startContainer,
 } from "../docker-engine";
-import { ConflictError, NotFoundError, ValidationError } from "../errors";
+import { ConflictError, NotFoundError, InputError } from "../errors";
 import { isRecord } from "../is-record";
 import { appendOutput, createActivity, finishActivity } from "../activity";
 import { getStackAndRepo } from "../stack-context";
@@ -135,7 +135,7 @@ function asConfigObject(
   label: string
 ): Record<string, unknown> {
   if (!isRecord(value)) {
-    throw new ValidationError(`${label} must be a JSON object`);
+    throw new InputError(`${label} must be a JSON object`);
   }
   return value;
 }
@@ -143,11 +143,9 @@ function asConfigObject(
 export function validateJobName(raw: string): string {
   const name = raw.trim();
   if (name === "")
-    throw new ValidationError("Backup job name must not be empty");
+    throw new InputError("Backup job name must not be empty");
   if (name.length > 80) {
-    throw new ValidationError(
-      "Backup job name must be at most 80 characters"
-    );
+    throw new InputError("Backup job name must be at most 80 characters");
   }
   if (
     name.startsWith(".") ||
@@ -155,7 +153,7 @@ export function validateJobName(raw: string): string {
     name.includes("\\") ||
     Array.from(name).some((char) => char.charCodeAt(0) < 32)
   ) {
-    throw new ValidationError(
+    throw new InputError(
       "Backup job name must be a single path segment (no slashes, control characters, or leading dot)"
     );
   }
@@ -235,7 +233,7 @@ export async function createBackupDestination(
 ): Promise<{ destination: BackupDestinationWire }> {
   const name = input.name.trim();
   if (name === "")
-    throw new ValidationError("Destination name must not be empty");
+    throw new InputError("Destination name must not be empty");
   const kind = assertDestinationKind(input.kind ?? "local");
   const config = validateDestinationConfig(kind, input.config);
   const [existing] = await db
@@ -268,7 +266,7 @@ export async function updateBackupDestination(
   const nextName =
     input.name !== undefined ? input.name.trim() : existing.name;
   if (nextName === "") {
-    throw new ValidationError("Destination name must not be empty");
+    throw new InputError("Destination name must not be empty");
   }
   if (existing.name === "local" && nextName !== "local") {
     throw new ConflictError(
@@ -400,9 +398,9 @@ async function assertStackBackupable(stackId: string | null | undefined) {
     .from(stacks)
     .where(eq(stacks.id, stackId))
     .limit(1);
-  if (!stack) throw new ValidationError("Stack not found");
+  if (!stack) throw new InputError("Stack not found");
   if (stack.hostId !== null) {
-    throw new ValidationError(
+    throw new InputError(
       `Cannot back up stack ${stack.name}: it runs on an external host, and backups only support stacks on the local host`
     );
   }
@@ -413,12 +411,12 @@ function destinationIdsFromInput(
 ): string[] | undefined {
   if (input.destinationIds === undefined) return undefined;
   if (!Array.isArray(input.destinationIds)) {
-    throw new ValidationError("destinationIds must be an array");
+    throw new InputError("destinationIds must be an array");
   }
   const ids: string[] = [];
   for (const raw of input.destinationIds) {
     if (typeof raw !== "string" || raw.trim() === "") {
-      throw new ValidationError(
+      throw new InputError(
         "destinationIds must contain non-empty destination ids"
       );
     }
@@ -437,7 +435,7 @@ async function validateDestinationIds(ids: string[]): Promise<string[]> {
   const foundIds = new Set(found.map((row) => row.id));
   const missing = ids.filter((id) => !foundIds.has(id));
   if (missing.length > 0) {
-    throw new ValidationError(
+    throw new InputError(
       `Backup destination not found: ${missing.join(", ")}`
     );
   }
@@ -561,10 +559,10 @@ export async function createBackupJob(
   input: BackupJobInput
 ): Promise<{ job: BackupJobWire }> {
   if (input.name === undefined) {
-    throw new ValidationError("Backup job name is required");
+    throw new InputError("Backup job name is required");
   }
   if (input.recipe === undefined || input.recipe === "") {
-    throw new ValidationError("Backup recipe is required");
+    throw new InputError("Backup recipe is required");
   }
   const name = validateJobName(input.name);
   const recipe = input.recipe;
@@ -640,7 +638,7 @@ export async function updateBackupJob(
   }
   const nextRecipe = input.recipe ?? existing.recipe;
   if (nextRecipe === "") {
-    throw new ValidationError("Backup recipe is required");
+    throw new InputError("Backup recipe is required");
   }
   const nextConfigInput =
     input.config !== undefined ? input.config : parseJson(existing.config);
@@ -807,15 +805,13 @@ function validateRecipeFiles(files: BackupFile[]): BackupFile[] {
     const safe = assertSafeRelativePath(file.name, "Artifact file");
     file.name = safe;
     if (file.bytes === undefined && file.path === undefined) {
-      throw new ValidationError(`Recipe produced no content for ${safe}`);
+      throw new InputError(`Recipe produced no content for ${safe}`);
     }
     if (safe === "manifest.json") {
-      throw new ValidationError("Recipe may not produce manifest.json");
+      throw new InputError("Recipe may not produce manifest.json");
     }
     if (seen.has(safe)) {
-      throw new ValidationError(
-        `Recipe produced duplicate file path: ${safe}`
-      );
+      throw new InputError(`Recipe produced duplicate file path: ${safe}`);
     }
     seen.add(safe);
   }
@@ -1316,7 +1312,7 @@ function isBackupActiveFor(
 
 function parseRestoreManifest(input: unknown): BackupManifest {
   if (!isRecord(input)) {
-    throw new ValidationError("Backup archive manifest.json is invalid");
+    throw new InputError("Backup archive manifest.json is invalid");
   }
   const record = input;
   const job = record.job;
@@ -1325,19 +1321,19 @@ function parseRestoreManifest(input: unknown): BackupManifest {
     typeof job.id !== "string" ||
     typeof job.name !== "string"
   ) {
-    throw new ValidationError(
+    throw new InputError(
       "Backup archive manifest.json is missing job metadata"
     );
   }
   if (typeof record.recipe !== "string") {
-    throw new ValidationError(
+    throw new InputError(
       "Backup archive manifest.json is missing recipe metadata"
     );
   }
   const stack = record.stack;
   if (stack !== null && stack !== undefined) {
     if (!isRecord(stack) || typeof stack.name !== "string") {
-      throw new ValidationError(
+      throw new InputError(
         "Backup archive manifest.json has invalid stack metadata"
       );
     }
@@ -1347,7 +1343,7 @@ function parseRestoreManifest(input: unknown): BackupManifest {
     !Array.isArray(files) ||
     files.some((file) => !isRecord(file) || typeof file.path !== "string")
   ) {
-    throw new ValidationError(
+    throw new InputError(
       "Backup archive manifest.json has invalid file metadata"
     );
   }
@@ -1422,7 +1418,7 @@ export async function startBackupRestore(
   const recipe = getRecipe(job.recipe);
   const config = recipe.parseConfig(parseJson(job.config));
   if (!recipe.restore) {
-    throw new ValidationError(
+    throw new InputError(
       `Recipe "${recipe.kind}" does not support restore`
     );
   }
@@ -1453,21 +1449,21 @@ export async function startBackupRestore(
       fingerprint.sha256 !== artifact.sha256 ||
       fingerprint.bytes !== artifact.bytes
     ) {
-      throw new ValidationError(
+      throw new InputError(
         `Backup artifact checksum mismatch for ${artifact.key}: expected sha256 ${artifact.sha256} (${artifact.bytes} bytes), got ${fingerprint.sha256} (${fingerprint.bytes} bytes)`
       );
     }
     try {
       await extractBackupArchive(archivePath, contentsDir);
     } catch (error) {
-      if (error instanceof ValidationError) throw error;
-      throw new ValidationError(
+      if (error instanceof InputError) throw error;
+      throw new InputError(
         `Could not extract backup archive: ${errorMessage(error)}`
       );
     }
     const manifestPath = join(contentsDir, "manifest.json");
     if (!existsSync(manifestPath)) {
-      throw new ValidationError("Backup archive is missing manifest.json");
+      throw new InputError("Backup archive is missing manifest.json");
     }
     let manifest: BackupManifest;
     try {
@@ -1475,8 +1471,8 @@ export async function startBackupRestore(
         JSON.parse(readFileSync(manifestPath, "utf-8"))
       );
     } catch (error) {
-      if (error instanceof ValidationError) throw error;
-      throw new ValidationError(
+      if (error instanceof InputError) throw error;
+      throw new InputError(
         "Backup archive manifest.json is not valid JSON"
       );
     }
@@ -1499,7 +1495,7 @@ export async function startBackupRestore(
         .where(eq(stacks.id, job.stackId))
         .limit(1);
       if (!stackRow) {
-        throw new ValidationError("Backup job stack no longer exists");
+        throw new InputError("Backup job stack no longer exists");
       }
       currentStack = stackRow;
     }
@@ -1535,7 +1531,7 @@ export async function startBackupRestore(
       );
     }
     if (mismatches.length > 0 && !options.force) {
-      throw new ValidationError(
+      throw new InputError(
         `Backup artifact does not match the current job: ${mismatches.join("; ")}`
       );
     }
@@ -1547,7 +1543,7 @@ export async function startBackupRestore(
     if (currentStack) {
       liveContainers = await listContainers(currentStack.name);
       if (liveContainers.length === 0) {
-        throw new ValidationError(
+        throw new InputError(
           `Target stack "${currentStack.name}" has no containers; refusing to restore`
         );
       }
@@ -1558,7 +1554,7 @@ export async function startBackupRestore(
           (container) => container.name === targetContainer
         )
       ) {
-        throw new ValidationError(
+        throw new InputError(
           `Target container "${targetContainer}" for stack "${currentStack.name}" is missing; refusing to restore`
         );
       }

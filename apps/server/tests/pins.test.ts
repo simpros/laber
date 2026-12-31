@@ -308,8 +308,8 @@ describe("per-stack commit pins", () => {
       ]) {
         const res = await setPin("pin-monitoring", bad);
         expect(res.status).toBe(400);
-        const body = (await res.json()) as { error: string };
-        expect(body.error.toLowerCase()).toContain("commit");
+        const body = (await res.json()) as { detail: string };
+        expect(body.detail.toLowerCase()).toContain("commit");
         const [row] = await db
           .select()
           .from(stacks)
@@ -320,8 +320,8 @@ describe("per-stack commit pins", () => {
       const unknown = "f".repeat(40);
       const unknownRes = await setPin("pin-monitoring", unknown);
       expect(unknownRes.status).toBe(400);
-      const unknownBody = (await unknownRes.json()) as { error: string };
-      expect(unknownBody.error).toContain(unknown);
+      const unknownBody = (await unknownRes.json()) as { detail: string };
+      expect(unknownBody.detail).toContain(unknown);
       const [row] = await db
         .select()
         .from(stacks)
@@ -470,8 +470,8 @@ describe("per-stack commit pins", () => {
 
       const res = await setPin("pin-later", before);
       expect(res.status).toBe(400);
-      const body = (await res.json()) as { error: string };
-      expect(body.error).toContain("pin-later");
+      const body = (await res.json()) as { detail: string };
+      expect(body.detail).toContain("pin-later");
       const [row] = await db
         .select()
         .from(stacks)

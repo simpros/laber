@@ -96,7 +96,17 @@ describe("StackHostDialog", () => {
   it("shows a rejected change and keeps the choice", async () => {
     const error =
       "Cannot change host: stack web still has containers on Local. Stop it first.";
-    assign = () => Response.json({ error }, { status: 409 });
+    assign = () =>
+      Response.json(
+        {
+          type: "CONFLICT",
+          code: "CONFLICT",
+          title: "Conflict",
+          status: 409,
+          detail: error,
+        },
+        { status: 409 }
+      );
     const saved = renderDialog();
     await screen.findByRole("option", { name: "nas" });
     fireEvent.change(select(), { target: { value: "host-1" } });
@@ -107,7 +117,17 @@ describe("StackHostDialog", () => {
   });
 
   it("keeps showing the assigned host when hosts fail to load", async () => {
-    listHosts = () => Response.json({ error: "boom" }, { status: 500 });
+    listHosts = () =>
+      Response.json(
+        {
+          type: "INTERNAL_ERROR",
+          code: "INTERNAL_ERROR",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "boom",
+        },
+        { status: 500 }
+      );
     renderDialog("host-1");
     expect(
       await screen.findByText("Could not load hosts: boom")

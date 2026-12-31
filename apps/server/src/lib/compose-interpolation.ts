@@ -1,6 +1,6 @@
 import { db, coreConfig, stackEnvVars } from "@laber/db";
 import { eq } from "drizzle-orm";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 
 export type StackEnvRow = { key: string; value: string };
 
@@ -83,7 +83,7 @@ function applyParameter(
     case ":?":
       if (empty) {
         if (missing()) return "";
-        throw new ValidationError(
+        throw new InputError(
           `Required variable ${name} is missing a value: ${substitute(argument)}`
         );
       }
@@ -91,7 +91,7 @@ function applyParameter(
     case "?":
       if (unset) {
         if (missing()) return "";
-        throw new ValidationError(
+        throw new InputError(
           `Required variable ${name} is missing a value: ${substitute(argument)}`
         );
       }

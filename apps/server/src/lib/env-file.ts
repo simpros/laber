@@ -1,8 +1,8 @@
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 
 export function assertValidEnvKey(key: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-    throw new ValidationError(
+    throw new InputError(
       `Invalid environment variable key: ${JSON.stringify(key)}`
     );
   }

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import * as v from "valibot";
 import { parse } from "yaml";
 import { errorMessage } from "@laber/logging";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 import { confineComposePath, confineSecretFile } from "./path-confinement";
 
 const portLongSchema = v.object({
@@ -78,7 +78,7 @@ function extractSecrets(
   if (!doc.secrets) {
     if (serviceMap.size > 0) {
       const [ref, svcNames] = [...serviceMap.entries()][0];
-      throw new ValidationError(
+      throw new InputError(
         `Invalid compose file: service "${svcNames.join(", ")}" refers to undefined secret "${ref}"`
       );
     }
@@ -87,7 +87,7 @@ function extractSecrets(
 
   for (const [ref, svcNames] of serviceMap) {
     if (!(ref in doc.secrets)) {
-      throw new ValidationError(
+      throw new InputError(
         `Invalid compose file: service "${svcNames.join(", ")}" refers to undefined secret "${ref}"`
       );
     }
@@ -100,7 +100,7 @@ function extractSecrets(
     const file = def.file;
     if (typeof file !== "string" || file === "") {
       if (referenced) {
-        throw new ValidationError(
+        throw new InputError(
           `Invalid compose file: secret "${name}" has no "file" (only file-based secrets or explicit "external: true" are supported)`
         );
       }
@@ -110,8 +110,8 @@ function extractSecrets(
     try {
       filePath = confineSecretFile(file, composePath);
     } catch (e) {
-      if (e instanceof ValidationError) {
-        throw new ValidationError(
+      if (e instanceof InputError) {
+        throw new InputError(
           `Invalid compose file: secret "${name}" ${e.message}`
         );
       }
@@ -134,7 +134,7 @@ export function parseComposeDocument(
   try {
     parsed = parse(content);
   } catch (e) {
-    throw new ValidationError(`Invalid compose file: ${errorMessage(e)}`);
+    throw new InputError(`Invalid compose file: ${errorMessage(e)}`);
   }
   const result = v.safeParse(composeDocumentSchema, parsed);
   if (!result.success) {
@@ -143,7 +143,7 @@ export function parseComposeDocument(
       parsed === null ||
       !("services" in parsed)
     ) {
-      throw new ValidationError(
+      throw new InputError(
         "Invalid compose file: missing 'services' section"
       );
     }
@@ -162,7 +162,7 @@ export function parseComposeDocument(
         return path ? `${path}: ${message}` : message;
       })
       .join("; ");
-    throw new ValidationError(`Invalid compose file: ${detail}`);
+    throw new InputError(`Invalid compose file: ${detail}`);
   }
   const secrets = extractSecrets(result.output, composePathHint);
   return { doc: result.output, secrets };
@@ -218,7 +218,7 @@ export function loadCompose(
   if (!existsSync(confinedPath)) {
     if (opts.missing === "empty")
       return { raw: "", doc: null, secrets: [] };
-    throw new ValidationError(
+    throw new InputError(
       opts.errorPrefix
         ? `${opts.errorPrefix}: compose file is missing`
         : `Compose file is missing: ${composePath}`
@@ -227,8 +227,8 @@ export function loadCompose(
   try {
     return readConfined(confinedPath);
   } catch (e) {
-    if (e instanceof ValidationError && opts.errorPrefix) {
-      throw new ValidationError(
+    if (e instanceof InputError && opts.errorPrefix) {
+      throw new InputError(
         `${opts.errorPrefix}: failed to parse compose file (${e.message})`
       );
     }

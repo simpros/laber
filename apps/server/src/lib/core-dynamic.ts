@@ -11,15 +11,11 @@ import {
   writeFile,
 } from "fs/promises";
 import { join } from "path";
+import { HTTPError } from "elysia";
 import { errorMessage } from "@laber/logging";
 import { parse } from "yaml";
 import { getCoreDynamicDir } from "./core-identity";
-import {
-  ActionFailedError,
-  DomainError,
-  NotFoundError,
-  ValidationError,
-} from "./errors";
+import { ActionFailedError, NotFoundError, InputError } from "./errors";
 
 export const MAX_DYNAMIC_FILE_BYTES = 256 * 1024;
 const MAX_NAME_BYTES = 255;
@@ -54,7 +50,7 @@ function nameProblem(name: string): string | null {
 
 function assertName(name: string): void {
   const problem = nameProblem(name);
-  if (problem) throw new ValidationError(problem);
+  if (problem) throw new InputError(problem);
 }
 
 function errnoCode(e: unknown): string | undefined {
@@ -71,7 +67,7 @@ async function withDynamicDir<T>(
     await mkdir(dir, { recursive: true });
     return await run(dir);
   } catch (e) {
-    if (e instanceof DomainError) throw e;
+    if (e instanceof HTTPError) throw e;
     throw new ActionFailedError(
       `Cannot access the dynamic configuration directory "${dir}": ${errorMessage(e)}`
     );
@@ -93,7 +89,7 @@ async function regularFileOrNull(
 ): Promise<Stats | null> {
   const stats = await lstatOrNull(join(dir, name));
   if (stats && !stats.isFile()) {
-    throw new ValidationError(`"${name}" is not a regular file`);
+    throw new InputError(`"${name}" is not a regular file`);
   }
   return stats;
 }
@@ -117,14 +113,14 @@ function toEntry(name: string, stats: Stats): CoreDynamicFile {
 
 function assertContent(content: string): void {
   if (Buffer.byteLength(content) > MAX_DYNAMIC_FILE_BYTES) {
-    throw new ValidationError(
+    throw new InputError(
       `File content exceeds the ${MAX_DYNAMIC_FILE_BYTES / 1024} KiB limit`
     );
   }
   try {
     parse(content, { logLevel: "error" });
   } catch (e) {
-    throw new ValidationError(`Invalid YAML: ${errorMessage(e).trim()}`);
+    throw new InputError(`Invalid YAML: ${errorMessage(e).trim()}`);
   }
 }
 

@@ -300,7 +300,11 @@ describe("hosts API", () => {
     const denied = await send(path, "POST");
     expect(denied.status).toBe(500);
     expect(await denied.json()).toEqual({
-      error: `Could not run docker on host ${host.name}: SSH authentication failed`,
+      type: "ACTION_FAILED",
+      code: "ACTION_FAILED",
+      title: "Internal Server Error",
+      status: 500,
+      detail: `Could not run docker on host ${host.name}: SSH authentication failed`,
     });
     expect((await send("/api/hosts/nope/test", "POST")).status).toBe(404);
   });
@@ -352,7 +356,7 @@ describe("PUT /api/stacks/:name/host", () => {
     dockerStub.listContainers = async () => [];
     const path = `/api/stacks/${name}/host`;
     expect((await send(path, "PUT", { hostId: "nope" })).status).toBe(404);
-    expect((await send(path, "PUT", {})).status).toBe(400);
+    expect((await send(path, "PUT", {})).status).toBe(422);
     expect(
       (await send("/api/stacks/nope/host", "PUT", { hostId: null })).status
     ).toBe(404);
@@ -368,7 +372,7 @@ describe("PUT /api/stacks/:name/host", () => {
       hostId: target.id,
     });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toContain(
+    expect(((await res.json()) as { detail: string }).detail).toContain(
       "Stop it first"
     );
 
@@ -395,9 +399,9 @@ describe("PUT /api/stacks/:name/host", () => {
       stackId: remote.stack.id,
     });
     expect(refused.status).toBe(400);
-    expect(((await refused.json()) as { error: string }).error).toContain(
-      "external host"
-    );
+    expect(
+      ((await refused.json()) as { detail: string }).detail
+    ).toContain("external host");
 
     const [existing] = await db
       .insert(backupJobs)
@@ -416,9 +420,9 @@ describe("PUT /api/stacks/:name/host", () => {
       hostId: host.id,
     });
     expect(switched.status).toBe(409);
-    expect(((await switched.json()) as { error: string }).error).toContain(
-      existing.name
-    );
+    expect(
+      ((await switched.json()) as { detail: string }).detail
+    ).toContain(existing.name);
   });
 });
 

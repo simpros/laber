@@ -41,15 +41,15 @@ test.describe("Dashboard", () => {
   test("should show Traefik not configured message", async ({ page }) => {
     await page.goto("/");
 
-    await expect(
-      page.getByText("Traefik not configured")
-    ).toBeVisible();
+    await expect(page.getByText("Traefik not configured")).toBeVisible();
   });
 
   test("should have navigation sidebar links", async ({ page }) => {
     await page.goto("/");
 
-    await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Dashboard" })
+    ).toBeVisible();
     await expect(page.getByRole("link", { name: "Stacks" })).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Traefik" })

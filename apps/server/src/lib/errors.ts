@@ -1,43 +1,15 @@
-export type DomainErrorKind =
-  | "not_found"
-  | "conflict"
-  | "validation"
-  | "action_failed";
+import { HTTPError } from "elysia";
 
-export class DomainError extends Error {
-  readonly kind: DomainErrorKind;
+export class DomainError extends HTTPError.id("ACTION_FAILED", 500) {}
 
-  constructor(message: string, kind: DomainErrorKind) {
-    super(message);
-    this.name = "DomainError";
-    this.kind = kind;
-  }
-}
+export class NotFoundError extends HTTPError.id("NOT_FOUND", 404) {}
 
-export class NotFoundError extends DomainError {
-  constructor(message: string) {
-    super(message, "not_found");
-    this.name = "NotFoundError";
-  }
-}
+export class ConflictError extends HTTPError.id("CONFLICT", 409) {}
 
-export class ConflictError extends DomainError {
-  constructor(message: string) {
-    super(message, "conflict");
-    this.name = "ConflictError";
-  }
-}
+export class InputError extends HTTPError.id("VALIDATION", 400) {}
 
-export class ValidationError extends DomainError {
-  constructor(message: string) {
-    super(message, "validation");
-    this.name = "ValidationError";
-  }
-}
+export class ActionFailedError extends DomainError {}
 
-export class ActionFailedError extends DomainError {
-  constructor(message: string) {
-    super(message, "action_failed");
-    this.name = "ActionFailedError";
-  }
+export class UnauthorizedError extends HTTPError.id("UNAUTHORIZED", 401) {
+  override readonly detail = "Unauthorized";
 }

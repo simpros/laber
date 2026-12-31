@@ -7,7 +7,7 @@ import {
   ActionFailedError,
   ConflictError,
   NotFoundError,
-  ValidationError,
+  InputError,
 } from "./errors";
 import { listHostContainers } from "./host-containers";
 import { testHost } from "./remote-docker";
@@ -45,9 +45,9 @@ export type HostInput = {
 
 function assertHostName(value: string): string {
   const name = value.trim();
-  if (name === "") throw new ValidationError("Host name is required");
+  if (name === "") throw new InputError("Host name is required");
   if (name.toLowerCase() === LOCAL_HOST_NAME.toLowerCase()) {
-    throw new ValidationError(
+    throw new InputError(
       `Host name "${LOCAL_HOST_NAME}" is reserved for the machine laber runs on`
     );
   }

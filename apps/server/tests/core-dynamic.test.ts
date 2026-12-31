@@ -31,7 +31,7 @@ import {
   removeCoreDynamicFile,
   writeCoreDynamicFile,
 } from "../src/lib/core-dynamic";
-import { ValidationError } from "../src/lib/errors";
+import { InputError } from "../src/lib/errors";
 import { jsonReq, ownerSession, req } from "./helpers";
 
 const previousHostDir = process.env.HOST_DATA_DIR;
@@ -71,7 +71,8 @@ async function send(method: string, name: string, content?: string) {
   return {
     status: res.status,
     body: (await res.json()) as {
-      error?: string;
+      detail?: string;
+      code?: string;
       file?: { name: string; size: number; content?: string };
     },
   };
@@ -129,8 +130,8 @@ describe("core dynamic files API", () => {
     seed("a.yml", "http: {}\n");
     const res = await send("PUT", "a.yml", "a: b: c");
     expect(res.status).toBe(400);
-    expect(res.body.error).toContain("Invalid YAML");
-    expect(res.body.error).toContain("line 1");
+    expect(res.body.detail).toContain("Invalid YAML");
+    expect(res.body.detail).toContain("line 1");
     expect(readFileSync(join(dir, "a.yml"), "utf-8")).toBe("http: {}\n");
     expect(readdirSync(dir)).toEqual(["a.yml"]);
   });
@@ -141,13 +142,17 @@ describe("core dynamic files API", () => {
     const multibyte = `# ${"ü".repeat(MAX_DYNAMIC_FILE_BYTES / 2)}`;
     const res = await send("PUT", "b.yml", multibyte);
     expect(res.status).toBe(400);
-    expect(res.body.error).toContain("256 KiB");
+    expect(res.body.detail).toContain("256 KiB");
     expect(existsSync(join(dir, "b.yml"))).toBe(false);
   });
 
   it("rejects a body without content", async () => {
     const res = await app.handle(jsonReq(url("a.yml"), "PUT", {}, cookie));
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
+    expect(res.headers.get("content-type")).toBe(
+      "application/problem+json"
+    );
+    expect(await res.json()).toMatchObject({ code: "validation" });
   });
 
   it("reports an inaccessible directory with its cause", async () => {
@@ -156,7 +161,9 @@ describe("core dynamic files API", () => {
       req("/api/core/dynamic", { headers: { cookie } })
     );
     expect(res.status).toBe(500);
-    expect(((await res.json()) as { error: string }).error).toContain(dir);
+    expect(((await res.json()) as { detail: string }).detail).toContain(
+      dir
+    );
   });
 });
 
@@ -184,7 +191,7 @@ describe("core dynamic name confinement", () => {
         await send("DELETE", name),
       ]) {
         expect(res.status).toBe(400);
-        expect(res.body.error).toContain("File name");
+        expect(res.body.detail).toContain("File name");
       }
       expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
     });
@@ -198,7 +205,7 @@ describe("core dynamic name confinement", () => {
         removeCoreDynamicFile(name),
       ]) {
         expect(await attempt.catch((e: unknown) => e)).toBeInstanceOf(
-          ValidationError
+          InputError
         );
       }
     }

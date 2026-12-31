@@ -10,12 +10,12 @@ import {
   withLockedStack,
 } from "./stack-context";
 import type { ConfigValue } from "./config";
-import { ConflictError, ValidationError } from "./errors";
+import { ConflictError, InputError } from "./errors";
 import type { StackTx } from "./db-tx";
 
 export async function saveComposeContent(name: string, content: string) {
   if (!content) {
-    throw new ValidationError("Compose content must not be empty");
+    throw new InputError("Compose content must not be empty");
   }
   return withLockedStack(name, async ({ stack, composePath }) => {
     if (stack.pinnedCommit) {

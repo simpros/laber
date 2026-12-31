@@ -10,7 +10,7 @@ import { dirname, resolve } from "path";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
 import { createGunzip, createGzip, gunzipSync } from "zlib";
-import { ValidationError } from "../errors";
+import { InputError } from "../errors";
 import { isWithin } from "../path-confinement";
 import { ensurePrivateDir } from "./fs";
 
@@ -29,12 +29,12 @@ export function assertSafeRelativePath(
     raw.includes("\0") ||
     raw.startsWith("/")
   ) {
-    throw new ValidationError(`${label} must be a relative path`);
+    throw new InputError(`${label} must be a relative path`);
   }
   const segments = raw.split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") {
-      throw new ValidationError(
+      throw new InputError(
         `${label} contains an invalid path segment: "${raw}"`
       );
     }
@@ -44,17 +44,15 @@ export function assertSafeRelativePath(
 
 export function assertContainerPath(raw: string, label: string): string {
   if (!raw.startsWith("/")) {
-    throw new ValidationError(
-      `${label} must be an absolute container path`
-    );
+    throw new InputError(`${label} must be an absolute container path`);
   }
   if (raw === "/" || raw.includes("\0") || raw.includes("\\")) {
-    throw new ValidationError(`${label} is not a valid container path`);
+    throw new InputError(`${label} is not a valid container path`);
   }
   const segments = raw.split("/").slice(1);
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") {
-      throw new ValidationError(
+      throw new InputError(
         `${label} contains an invalid path segment: "${raw}"`
       );
     }
@@ -542,9 +540,7 @@ async function readTarExtension(
   size: number
 ): Promise<Uint8Array> {
   if (size > MAX_TAR_EXTENSION_BYTES) {
-    throw new ValidationError(
-      "Backup archive has an oversized tar header"
-    );
+    throw new InputError("Backup archive has an oversized tar header");
   }
   const data = size > 0 ? await cursor.readExact(size) : new Uint8Array(0);
   if (data === null) throw new Error("Unexpected end of tar archive");
@@ -618,7 +614,7 @@ async function extractTarStream(
     );
     const target = resolve(root, name);
     if (!isWithin(root, target) || target === root) {
-      throw new ValidationError(
+      throw new InputError(
         `Archive entry escapes the extracted backup directory: ${entryName}`
       );
     }
@@ -663,8 +659,8 @@ export async function extractBackupArchive(
     source.destroy();
     gunzip.destroy();
     await pumping.catch(() => {});
-    if (error instanceof ValidationError) throw error;
-    throw new ValidationError(
+    if (error instanceof InputError) throw error;
+    throw new InputError(
       `Backup archive is not a readable tar.gz archive: ${error instanceof Error ? error.message : String(error)}`
     );
   } finally {
