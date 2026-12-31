@@ -162,11 +162,15 @@ const drivers = new Map<string, DestinationDriver>([
         ...localDestination.parseConfig(input),
       }),
       mergeConfig(_existingKind, existingConfig, incomingConfig) {
-        return {
-          ...localDestination.parseConfig(
-            incomingConfig === undefined ? existingConfig : incomingConfig
-          ),
-        };
+        if (incomingConfig === undefined) {
+          return { ...localDestination.parseConfig(existingConfig) };
+        }
+        if (!isRecord(incomingConfig)) {
+          throw new ValidationError(
+            "Destination config must be a JSON object"
+          );
+        }
+        return { ...localDestination.parseConfig(incomingConfig) };
       },
       sanitizeConfig: (config) => localDestination.sanitizeConfig(config),
       hasSecret: () => false,

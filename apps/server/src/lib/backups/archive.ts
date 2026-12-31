@@ -679,6 +679,7 @@ type ParsedPaxHeader = {
   changed: boolean;
   hasPath: boolean;
   hasLinkpath: boolean;
+  size: number | null;
 };
 
 type PendingExtension = {
@@ -786,12 +787,19 @@ function rewritePaxData(
 ): ParsedPaxHeader {
   const records = parsePaxRecords(data);
   if (!records) {
-    return { data, changed: false, hasPath: false, hasLinkpath: false };
+    return {
+      data,
+      changed: false,
+      hasPath: false,
+      hasLinkpath: false,
+      size: null,
+    };
   }
   const decoder = new TextDecoder();
   let changed = false;
   let hasPath = false;
   let hasLinkpath = false;
+  let size: number | null = null;
   const chunks: Uint8Array[] = [];
   for (const record of records) {
     let value = record.value;
@@ -804,6 +812,12 @@ function rewritePaxData(
         value = textEncoder.encode(rewritten);
         changed = true;
       }
+    } else if (record.key === "size") {
+      const decoded = decoder.decode(record.value);
+      if (/^[0-9]+$/.test(decoded)) {
+        const parsed = Number.parseInt(decoded, 10);
+        if (Number.isSafeInteger(parsed)) size = parsed;
+      }
     }
     chunks.push(serializePaxRecord(record.key, value));
   }
@@ -812,6 +826,7 @@ function rewritePaxData(
     changed,
     hasPath,
     hasLinkpath,
+    size,
   };
 }
 
@@ -935,6 +950,7 @@ export async function rewriteTarRootName(options: {
   const source = createReadStream(options.sourcePath);
   const cursor = new TarStreamCursor(source);
   const pending: PendingExtension[] = [];
+  let paxSize: number | null = null;
   const handle = await open(options.destPath, "w", 0o600);
   const write = (bytes: Uint8Array) => writeAll(handle, bytes);
   try {
@@ -948,7 +964,6 @@ export async function rewriteTarRootName(options: {
       }
       const header = new Uint8Array(rawHeader);
       const rawSize = parseTarNumber(header, 124, 12);
-      const paddedSize = roundUpTarSize(rawSize);
       const typeByte = header[156];
       const type = typeByte === 0 ? "0" : String.fromCharCode(typeByte);
 
@@ -960,6 +975,7 @@ export async function rewriteTarRootName(options: {
             options.fromRoot,
             options.toRoot
           );
+          paxSize = parsed.size;
           pending.push({
             kind: "pax",
             header,
@@ -998,6 +1014,9 @@ export async function rewriteTarRootName(options: {
         continue;
       }
 
+      const size = paxSize ?? rawSize;
+      paxSize = null;
+      const paddedSize = roundUpTarSize(size);
       let headerChanged = false;
       const magic = parseTarString(header, 257, 5);
       const prefix =

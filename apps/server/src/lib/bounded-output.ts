@@ -1,7 +1,6 @@
 export const MAX_CAPTURED_OUTPUT_BYTES = 64 * 1024;
 const HEAD_BYTES = 32 * 1024;
 const TAIL_BYTES = 32 * 1024;
-const MARKER_PATTERN = /\n\[\.\.\. \d+ bytes omitted \.\.\.\]\n/;
 
 function marker(omitted: number): string {
   return `\n[... ${omitted} bytes omitted ...]\n`;
@@ -11,17 +10,30 @@ export function boundOutputText(
   text: string,
   maxBytes = MAX_CAPTURED_OUTPUT_BYTES
 ): string {
-  if (MARKER_PATTERN.test(text)) return text;
   const bytes = Buffer.from(text);
   if (bytes.length <= maxBytes) return text;
-  const head = Math.floor(maxBytes / 2);
-  const tail = maxBytes - head;
-  const omitted = bytes.length - head - tail;
-  return Buffer.concat([
-    bytes.subarray(0, head),
-    Buffer.from(marker(omitted)),
-    bytes.subarray(bytes.length - tail),
-  ]).toString("utf8");
+  const headLimit = Math.floor(maxBytes / 2);
+  const tailLimit = maxBytes - headLimit;
+  let trim = 0;
+  for (;;) {
+    const keptTarget = Math.max(0, maxBytes - trim);
+    const headLen = Math.min(headLimit, keptTarget);
+    const tailLen = Math.min(tailLimit, keptTarget - headLen);
+    const omitted = bytes.length - headLen - tailLen;
+    const markerBuffer = Buffer.from(marker(omitted));
+    const overflow = headLen + tailLen + markerBuffer.length - maxBytes;
+    if (overflow <= 0) {
+      return Buffer.concat([
+        bytes.subarray(0, headLen),
+        markerBuffer,
+        bytes.subarray(bytes.length - tailLen),
+      ]).toString("utf8");
+    }
+    if (keptTarget === 0) {
+      return markerBuffer.subarray(0, maxBytes).toString("utf8");
+    }
+    trim += overflow;
+  }
 }
 
 export class BoundedOutput {
@@ -68,11 +80,26 @@ export class BoundedOutput {
     if (this.totalBytes <= kept) {
       return Buffer.concat([head, tail]).toString("utf8");
     }
-    const omitted = this.totalBytes - kept;
-    return Buffer.concat([
-      head,
-      Buffer.from(marker(omitted)),
-      tail,
-    ]).toString("utf8");
+    const maxBytes = this.headLimit + this.tailLimit;
+    let trim = 0;
+    for (;;) {
+      const keptTarget = Math.max(0, maxBytes - trim);
+      const headLen = Math.min(head.length, keptTarget);
+      const tailLen = Math.min(tail.length, keptTarget - headLen);
+      const omitted = this.totalBytes - headLen - tailLen;
+      const markerBuffer = Buffer.from(marker(omitted));
+      const overflow = headLen + tailLen + markerBuffer.length - maxBytes;
+      if (overflow <= 0) {
+        return Buffer.concat([
+          head.subarray(0, headLen),
+          markerBuffer,
+          tail.subarray(tail.length - tailLen),
+        ]).toString("utf8");
+      }
+      if (keptTarget === 0) {
+        return markerBuffer.subarray(0, maxBytes).toString("utf8");
+      }
+      trim += overflow;
+    }
   }
 }

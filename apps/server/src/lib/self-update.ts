@@ -266,7 +266,7 @@ async function readHostFile(path: string, image: string): Promise<string> {
         "process.stdout.write(await Bun.file(process.argv[1]).text())",
         path,
       ],
-      { signal: AbortSignal.timeout(READ_TIMEOUT_MS) }
+      { signal: AbortSignal.timeout(READ_TIMEOUT_MS), bounded: false }
     );
   } catch (e) {
     throw hostSideError(`${path} could not be read (${errorMessage(e)})`);

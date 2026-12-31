@@ -1250,6 +1250,13 @@ export async function runBackupJobToCompletion(
   let started: { run: BackupRunWire };
   for (;;) {
     if (activeRuns.has(jobId)) {
+      if (trigger === "pre-deploy") {
+        // The deploy holds the repo lock, so an in-flight manual/scheduled
+        // run of this job cannot finish until the deploy returns.
+        throw new ConflictError(
+          "A backup run is already in progress for this job"
+        );
+      }
       await waitForActiveBackupRun(jobId);
       continue;
     }
@@ -1258,6 +1265,7 @@ export async function runBackupJobToCompletion(
       break;
     } catch (error) {
       if (error instanceof ConflictError && activeRuns.has(jobId)) {
+        if (trigger === "pre-deploy") throw error;
         await waitForActiveBackupRun(jobId);
         continue;
       }

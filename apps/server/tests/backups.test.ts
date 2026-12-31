@@ -46,9 +46,12 @@ import {
   getScheduledBackupJobIds,
 } from "../src/lib/backups/scheduler";
 import {
+  extractBackupArchive,
   inspectTarBytes,
+  rewriteTarRootName,
   writeGzipArchiveToFile,
 } from "../src/lib/backups/archive";
+import { gzipSync } from "zlib";
 import {
   buildDockerExecArgv,
   buildVolumeArchiveArgv,
@@ -269,6 +272,14 @@ describe("backup configuration API", () => {
         })
       ).status
     ).toBe(400);
+
+    const nullConfig = await api(
+      `/api/backups/destinations/${id}`,
+      "PUT",
+      { config: null }
+    );
+    expect(nullConfig.status).toBe(400);
+    expect(nullConfig.json.error).toContain("JSON object");
 
     const updated = await api(`/api/backups/destinations/${id}`, "PUT", {
       name: "renamed-local",
@@ -1662,6 +1673,98 @@ describe("backup archive writer", () => {
     expect(await inspectTarBytes(tar)).toEqual({ entries: 2 });
   });
 
+  it("rewrites PAX-sized entries without losing tar alignment", async () => {
+    const encoder = new TextEncoder();
+    const paxRecord = (key: string, value: string) => {
+      const body = encoder.encode(`${key}=${value}\n`);
+      let total = body.length + 2;
+      for (;;) {
+        const next = String(total).length + 1 + body.length;
+        if (next === total) break;
+        total = next;
+      }
+      const prefix = encoder.encode(`${total} `);
+      const record = new Uint8Array(prefix.length + body.length);
+      record.set(prefix, 0);
+      record.set(body, prefix.length);
+      return record;
+    };
+    const paxData = new Uint8Array([
+      ...paxRecord("path", "data/Müller-Übersicht.bin"),
+      ...paxRecord("size", "5"),
+    ]);
+    const header = (name: string, type: string, size: number) => {
+      const block = new Uint8Array(512);
+      block.set(encoder.encode(name).subarray(0, 100), 0);
+      writeTarField(block, 100, 8, 0o644);
+      writeTarField(block, 108, 8, 0);
+      writeTarField(block, 116, 8, 0);
+      writeTarField(block, 124, 12, size);
+      writeTarField(block, 136, 12, 1700000000);
+      block.fill(32, 148, 156);
+      block[156] = type.charCodeAt(0);
+      block.set(encoder.encode("ustar"), 257);
+      block[262] = 0;
+      block[263] = 48;
+      block[264] = 48;
+      let checksum = 0;
+      for (const byte of block) checksum += byte;
+      const checksumText = checksum.toString(8).padStart(6, "0");
+      for (let i = 0; i < 6; i++) {
+        block[148 + i] = checksumText.charCodeAt(i);
+      }
+      block[154] = 0;
+      block[155] = 32;
+      return block;
+    };
+    const blocks: Uint8Array[] = [];
+    blocks.push(header("PaxHeaders/x", "x", paxData.length));
+    blocks.push(paxData, new Uint8Array(512 - paxData.length));
+    // Stale header size: only the PAX size record knows the 5-byte payload.
+    blocks.push(header("data/x", "0", 0));
+    blocks.push(encoder.encode("hello"), new Uint8Array(507));
+    blocks.push(header("after.txt", "0", 2));
+    blocks.push(encoder.encode("ok"), new Uint8Array(510));
+    blocks.push(new Uint8Array(1024));
+    const total = blocks.reduce((sum, block) => sum + block.length, 0);
+    const tar = new Uint8Array(total);
+    let offset = 0;
+    for (const block of blocks) {
+      tar.set(block, offset);
+      offset += block.length;
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "laber-rewrite-tar-"));
+    try {
+      const sourcePath = join(dir, "source.tar");
+      const destPath = join(dir, "dest.tar");
+      writeFileSync(sourcePath, tar);
+      await rewriteTarRootName({
+        sourcePath,
+        destPath,
+        fromRoot: "data",
+        toRoot: "renamed",
+      });
+      const rewritten = readFileSync(destPath);
+      expect(await inspectTarBytes(rewritten)).toEqual({ entries: 2 });
+      const archivePath = join(dir, "dest.tar.gz");
+      writeFileSync(archivePath, gzipSync(rewritten));
+      const extractDir = join(dir, "extract");
+      await extractBackupArchive(archivePath, extractDir);
+      expect(
+        readFileSync(
+          join(extractDir, "renamed", "Müller-Übersicht.bin"),
+          "utf8"
+        )
+      ).toBe("hello");
+      expect(readFileSync(join(extractDir, "after.txt"), "utf8")).toBe(
+        "ok"
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects instead of hanging when the archive sink fails", async () => {
     if (!existsSync("/dev/full")) return;
     const payload = new Uint8Array(1024 * 1024);
@@ -2528,5 +2631,54 @@ describe("pre-deploy backups", () => {
       (run: { trigger: string }) => run.trigger === "pre-deploy"
     );
     expect(preDeploy?.status).toBe("success");
+  });
+
+  it("does not deadlock when a manual run queues behind the deploy lock", async () => {
+    let releasePull!: () => void;
+    let pullStarted!: () => void;
+    const pullStartedPromise = new Promise<void>((resolve) => {
+      pullStarted = resolve;
+    });
+    const pullGate = new Promise<void>((resolve) => {
+      releasePull = resolve;
+    });
+    dockerStub.runComposeCommand = async (_path, command) => {
+      if (command.includes("pull")) {
+        pullStarted();
+        await pullGate;
+      }
+      return { output: "deployed\n" };
+    };
+    const stack = await createDeployableStack("predeploy-lock");
+    const job = await createJob({
+      name: "predeploy-lock-backup",
+      stackId: stack.id,
+      recipe: "sqlite",
+      config: {},
+      backupBeforeDeploy: true,
+    });
+
+    const deployPromise = api(`/api/stacks/${stack.name}/deploy`, "POST");
+    await pullStartedPromise;
+    let started: { id: string };
+    try {
+      started = await runJob(job.id);
+    } finally {
+      releasePull();
+    }
+    const outcome = await Promise.race([
+      deployPromise.then((res) => ({ kind: "deploy" as const, res })),
+      Bun.sleep(2000).then(() => ({ kind: "timeout" as const })),
+    ]);
+    expect(outcome.kind).toBe("deploy");
+    if (outcome.kind === "deploy") {
+      expect(outcome.res.status).toBeGreaterThanOrEqual(400);
+      expect(outcome.res.json.error).toContain("predeploy-lock-backup");
+    }
+    const finished = await waitRun(started.id);
+    expect(finished.status).toBe("success");
+    const runs = await api(`/api/backups/runs?jobId=${job.id}`);
+    expect(runs.json.runs).toHaveLength(1);
+    expect(runs.json.runs[0].trigger).toBe("manual");
   });
 });
