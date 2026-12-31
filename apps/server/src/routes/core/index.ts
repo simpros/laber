@@ -57,19 +57,30 @@ export const coreRoutes = new Elysia()
   .get("/api/core/dynamic", async () => {
     return { files: await listCoreDynamicFiles() };
   })
-  .get("/api/core/dynamic/:name", async ({ params }) => {
-    return { file: await readCoreDynamicFile(params.name) };
-  })
+  .get(
+    "/api/core/dynamic/:name",
+    { params: CoreModel.DynamicByName.Params },
+    async ({ params }) => {
+      return { file: await readCoreDynamicFile(params.name) };
+    }
+  )
   .put(
     "/api/core/dynamic/:name",
-    { body: CoreModel.DynamicByNamePut.Body },
+    {
+      params: CoreModel.DynamicByName.Params,
+      body: CoreModel.DynamicByNamePut.Body,
+    },
     async ({ params, body }) => {
       return {
         file: await writeCoreDynamicFile(params.name, body.content),
       };
     }
   )
-  .delete("/api/core/dynamic/:name", async ({ params }) => {
-    await removeCoreDynamicFile(params.name);
-    return { success: true };
-  });
+  .delete(
+    "/api/core/dynamic/:name",
+    { params: CoreModel.DynamicByName.Params },
+    async ({ params }) => {
+      await removeCoreDynamicFile(params.name);
+      return { success: true };
+    }
+  );

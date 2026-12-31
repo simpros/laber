@@ -12,9 +12,13 @@ export const repositoryRoutes = new Elysia()
   .get("/api/repositories", async () => {
     return listRepositories();
   })
-  .get("/api/repositories/:id", async ({ params }) => {
-    return getRepository(params.id);
-  })
+  .get(
+    "/api/repositories/:id",
+    { params: RepositoriesModel.ById.Params },
+    async ({ params }) => {
+      return getRepository(params.id);
+    }
+  )
   .post(
     "/api/repositories",
     { body: RepositoriesModel.Post.Body },
@@ -31,9 +35,17 @@ export const repositoryRoutes = new Elysia()
       return result;
     }
   )
-  .post("/api/repositories/:id/sync", async ({ params }) => {
-    return syncRepository(params.id);
-  })
-  .delete("/api/repositories/:id", async ({ params }) => {
-    return deleteRepository(params.id);
-  });
+  .post(
+    "/api/repositories/:id/sync",
+    { params: RepositoriesModel.ById.Params },
+    async ({ params }) => {
+      return syncRepository(params.id);
+    }
+  )
+  .delete(
+    "/api/repositories/:id",
+    { params: RepositoriesModel.ById.Params },
+    async ({ params }) => {
+      return deleteRepository(params.id);
+    }
+  );

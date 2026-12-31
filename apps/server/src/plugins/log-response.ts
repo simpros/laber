@@ -1,15 +1,20 @@
-import { problem } from "elysia";
-import * as v from "valibot";
+import { problem, t } from "elysia";
+import type { UnwrapSchema } from "elysia";
 import { sseResponse, encodeEvent, cancelQuietly } from "../libs/sse";
 
-export const logsQuerySchema = v.object({
-  follow: v.optional(v.string()),
-  tail: v.optional(v.string()),
-});
+export const logsQuerySchema = t.Object(
+  {
+    follow: t.Optional(t.Union([t.Literal("true"), t.Literal("false")])),
+    tail: t.Optional(t.Integer({ minimum: 0 })),
+  },
+  { additionalProperties: true }
+);
+
+export type LogsQuery = UnwrapSchema<typeof logsQuerySchema>;
 
 export async function respondWithLogs(options: {
   request: Request;
-  query: v.InferOutput<typeof logsQuerySchema>;
+  query: LogsQuery;
   snapshot: (tail: number) => Promise<{ logs: string }>;
   follow: (tail: number) => Promise<ReadableStream<string>>;
 }) {
@@ -26,7 +31,7 @@ export async function respondWithLogs(options: {
     seen.add(key);
   }
 
-  const tail = parseInt(query.tail ?? "100", 10);
+  const tail = query.tail ?? 100;
   if (query.follow !== "true") {
     return options.snapshot(tail);
   }

@@ -371,8 +371,8 @@ export async function cloneAndRegisterRepo(
   const repoDir = getRepoDir(repoId);
   const remote: RemoteTree = {
     url: input.url,
-    branch: input.branch,
-    sshPrivateKey: input.sshPrivateKey,
+    branch: input.branch ?? "main",
+    sshPrivateKey: input.sshPrivateKey ?? null,
   };
 
   try {
@@ -391,11 +391,11 @@ export async function cloneAndRegisterRepo(
           applyDiscoveredRepo({
             repoId,
             repoDir,
-            stacksPath: input.stacksPath,
+            stacksPath: input.stacksPath ?? "stacks",
             remote: {
               id: repoId,
-              branch: input.branch,
-              sshPrivateKey: input.sshPrivateKey,
+              branch: input.branch ?? "main",
+              sshPrivateKey: input.sshPrivateKey ?? null,
             },
             onOutput,
             commitRepoRow: (tx) => {
@@ -405,7 +405,7 @@ export async function cloneAndRegisterRepo(
                   name: input.name,
                   url: input.url,
                   branch: input.branch,
-                  stacksPath: input.stacksPath,
+                  stacksPath: input.stacksPath ?? "stacks",
                   sshPrivateKey: input.sshPrivateKey,
                   lastSyncedAt: new Date(),
                 })

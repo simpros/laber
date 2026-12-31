@@ -13,13 +13,7 @@ import { testHost } from "../../libs/remote-docker";
 import { removeRemoteStackSecrets } from "../../libs/remote-stack";
 import { withRepoLock } from "../../libs/repo-lock";
 import { loadStackWire } from "../../libs/stack-state";
-import {
-  assertRemoteRoot,
-  assertSshHost,
-  assertSshPort,
-  assertSshUser,
-  type HostRow,
-} from "../../libs/ssh-host";
+import type { HostRow } from "../../libs/ssh-host";
 import { removeStackSecretsDir } from "../../libs/stack-secret-files";
 import {
   LOCAL_HOST_NAME,
@@ -53,12 +47,10 @@ function validateHostInput(input: Partial<HostInput>) {
     input;
   return {
     ...(name !== undefined && { name: assertHostName(name) }),
-    ...(sshHost !== undefined && { sshHost: assertSshHost(sshHost) }),
-    ...(sshPort !== undefined && { sshPort: assertSshPort(sshPort) }),
-    ...(sshUser !== undefined && { sshUser: assertSshUser(sshUser) }),
-    ...(remoteRoot !== undefined && {
-      remoteRoot: assertRemoteRoot(remoteRoot),
-    }),
+    ...(sshHost !== undefined && { sshHost }),
+    ...(sshPort !== undefined && { sshPort }),
+    ...(sshUser !== undefined && { sshUser }),
+    ...(remoteRoot !== undefined && { remoteRoot }),
     ...(sshPrivateKey !== undefined &&
       sshPrivateKey !== null && {
         sshPrivateKey: sshPrivateKey.trim() === "" ? null : sshPrivateKey,
@@ -134,8 +126,8 @@ export async function createHost(
 ): Promise<{ host: HostWire }> {
   const values = {
     name: assertHostName(input.name),
-    sshHost: assertSshHost(input.sshHost),
-    sshUser: assertSshUser(input.sshUser),
+    sshHost: input.sshHost,
+    sshUser: input.sshUser,
     ...validateHostInput(input),
   };
   const created = db.transaction((tx) => {

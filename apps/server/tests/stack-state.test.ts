@@ -599,10 +599,10 @@ describe("repository origin state", () => {
   });
 
   it("reports nulls when the origin was never reachable", async () => {
-    const id = `state-test-${crypto.randomUUID()}`;
+    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 21);
     await db.insert(repositories).values({
       id,
-      name: id,
+      name: `state-test-${crypto.randomUUID()}`,
       url: "file:///nonexistent/repo.git",
     });
     expect(await repoWire(id)).toMatchObject({

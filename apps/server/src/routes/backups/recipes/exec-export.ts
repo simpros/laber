@@ -1,7 +1,7 @@
 import { rmSync } from "fs";
 import { basename, join } from "path";
 import { errorMessage } from "@laber/logging";
-import * as v from "valibot";
+import { t } from "elysia";
 import { boundOutputText } from "../../../libs/bounded-output";
 import { ActionFailedError, InputError } from "../../../libs/errors";
 import {
@@ -17,25 +17,42 @@ import {
   argvList,
   containerName,
   containerPathList,
+  optionalContainerPathList,
   parseRecipeConfig,
   userName,
 } from "./schema";
 
-const restoreConfigSchema = v.object({
+const restoreConfigSchema = t.Object({
   argv: argvList(),
-  user: v.optional(userName()),
+  user: t.Optional(userName()),
   paths: containerPathList("Restore path"),
 });
 
-const configSchema = v.object({
+const configSchema = t.Object({
   container: containerName("Container"),
-  user: v.optional(userName()),
+  user: t.Optional(userName()),
   argv: argvList(),
   outputPaths: containerPathList("Output path"),
-  requirePaths: containerPathList("Required path", { optional: true }),
-  createOutputPaths: v.optional(v.boolean(), true),
-  restore: v.optional(restoreConfigSchema),
+  requirePaths: optionalContainerPathList("Required path"),
+  createOutputPaths: t.Optional(t.Boolean({ default: true })),
+  restore: t.Optional(restoreConfigSchema),
 });
+
+type RestoreConfig = {
+  argv: string[];
+  user?: string;
+  paths: string[];
+};
+
+type ExecExportConfig = {
+  container: string;
+  user?: string;
+  argv: string[];
+  outputPaths: string[];
+  requirePaths: string[];
+  createOutputPaths: boolean;
+  restore?: RestoreConfig;
+};
 
 function missingRestoreConfig(): InputError {
   return new InputError(
@@ -125,10 +142,9 @@ export const execExportRecipe: BackupRecipe = {
   ],
   parseConfig: (input) =>
     parseRecipeConfig(configSchema, input, "exec-export"),
-  targetContainer: (config) =>
-    (config as v.InferOutput<typeof configSchema>).container,
+  targetContainer: (config) => (config as ExecExportConfig).container,
   redactConfig: (input) => {
-    const config = input as v.InferOutput<typeof configSchema>;
+    const config = input as ExecExportConfig;
     return {
       ...config,
       argv: config.argv.map((argument, index) =>
@@ -137,7 +153,7 @@ export const execExportRecipe: BackupRecipe = {
     };
   },
   async backup(ctx) {
-    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const config = ctx.config as ExecExportConfig;
     ctx.log(`Running in ${config.container}: ${config.argv[0]}\n`);
 
     const files: BackupFile[] = [];
@@ -257,7 +273,7 @@ export const execExportRecipe: BackupRecipe = {
     return { files };
   },
   validateRestore(input) {
-    const config = input as v.InferOutput<typeof configSchema>;
+    const config = input as ExecExportConfig;
     if (!config.restore) throw missingRestoreConfig();
     if (config.restore.paths.length !== config.outputPaths.length) {
       throw new InputError(
@@ -266,7 +282,7 @@ export const execExportRecipe: BackupRecipe = {
     }
   },
   async restore(ctx) {
-    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const config = ctx.config as ExecExportConfig;
     if (!config.restore) throw missingRestoreConfig();
     const restore = config.restore;
     if (restore.paths.length !== config.outputPaths.length) {

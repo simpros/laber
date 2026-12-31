@@ -1,7 +1,7 @@
 import { readFile } from "fs/promises";
 import { homedir } from "os";
 import { join } from "path";
-import * as v from "valibot";
+import { t, Validator } from "elysia";
 import { env } from "../env";
 
 export type ImageRef = {
@@ -30,15 +30,17 @@ const MANIFEST_TYPES = [
   "application/vnd.docker.distribution.manifest.v2+json",
 ].join(", ");
 
-const tokenSchema = v.object({
-  token: v.optional(v.string()),
-  access_token: v.optional(v.string()),
+const tokenSchema = t.Object({
+  token: t.Optional(t.String()),
+  access_token: t.Optional(t.String()),
 });
-const dockerConfigSchema = v.object({
-  auths: v.optional(
-    v.record(v.string(), v.object({ auth: v.optional(v.string()) }))
+const tokenValidator = Validator.create(tokenSchema);
+const dockerConfigSchema = t.Object({
+  auths: t.Optional(
+    t.Record(t.String(), t.Object({ auth: t.Optional(t.String()) }))
   ),
 });
+const dockerConfigValidator = Validator.create(dockerConfigSchema);
 
 function canonicalRegistry(host: string): string {
   return host === "index.docker.io" ? DOCKER_HUB : host;
@@ -77,10 +79,16 @@ export function formatImageRef(ref: ImageRef): string {
 async function readBasicAuth(registry: string): Promise<string | null> {
   const dir = env.DOCKER_CONFIG || join(homedir(), ".docker");
   try {
-    const { auths = {} } = v.parse(
-      dockerConfigSchema,
-      JSON.parse(await readFile(join(dir, "config.json"), "utf-8"))
+    const raw: unknown = JSON.parse(
+      await readFile(join(dir, "config.json"), "utf-8")
     );
+    if (!dockerConfigValidator.Check(raw as never)) {
+      throw new Error("Invalid Docker config");
+    }
+    const parsed = dockerConfigValidator.FromSync(raw as never) as {
+      auths?: Record<string, { auth?: string }>;
+    };
+    const { auths = {} } = parsed;
     for (const [key, { auth }] of Object.entries(auths)) {
       const host = key.replace(/^https?:\/\//, "").split("/")[0];
       if (auth && canonicalRegistry(host) === registry) {
@@ -119,7 +127,14 @@ async function authorize(
   if (!res.ok) {
     throw new Error(`Registry token request failed with ${res.status}`);
   }
-  const body = v.parse(tokenSchema, await res.json());
+  const rawBody: unknown = await res.json();
+  if (!tokenValidator.Check(rawBody as never)) {
+    throw new Error("Registry sent an unexpected token response");
+  }
+  const body = tokenValidator.FromSync(rawBody as never) as {
+    token?: string;
+    access_token?: string;
+  };
   const token = body.token ?? body.access_token;
   if (!token) throw new Error("Registry sent no token");
   return `Bearer ${token}`;

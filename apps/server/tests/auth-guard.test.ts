@@ -46,8 +46,8 @@ describe("session guard", () => {
       ["POST", "/api/core/deploy"],
       ["POST", "/api/core/stop"],
       ["POST", "/api/core/restart"],
-      ["POST", "/api/repositories/123/sync"],
-      ["DELETE", "/api/repositories/123"],
+      ["POST", "/api/repositories/AAAAAAAAAAAAAAAAAAAAA/sync"],
+      ["DELETE", "/api/repositories/AAAAAAAAAAAAAAAAAAAAA"],
       ["POST", "/api/system/update", {}],
     ];
     for (const [method, path, body] of cases) {

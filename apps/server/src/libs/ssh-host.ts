@@ -58,7 +58,12 @@ export function setSshRunner(next: SshRunner | null): void {
 }
 
 const HOST_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
-const HOST_PATTERN = new RegExp(`^${HOST_LABEL}(?:\\.${HOST_LABEL})*$`);
+export const SSH_HOST_PATTERN = `^${HOST_LABEL}(?:\\.${HOST_LABEL})*$`;
+const HOST_PATTERN = new RegExp(SSH_HOST_PATTERN);
+export const SSH_USER_PATTERN = "^[A-Za-z0-9._][A-Za-z0-9._-]*$";
+const SSH_USER_PATTERN_RE = new RegExp(SSH_USER_PATTERN);
+export const REMOTE_ROOT_PATTERN =
+  "^/(?!(?:[^/]+/)*\\.{1,2}(?:/|$))(?!.*[\\\\$\\u0000-\\u001f\\u007f])[^/]+(?:/[^/]+)*$";
 
 export function assertSshHost(value: string): string {
   if (value.length > 253 || !HOST_PATTERN.test(value)) {
@@ -69,7 +74,7 @@ export function assertSshHost(value: string): string {
 
 export function assertSshUser(value: string): string {
   // A leading dash would let ssh read the destination as an option.
-  if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(value)) {
+  if (!SSH_USER_PATTERN_RE.test(value)) {
     throw new InputError(
       "SSH user may only contain letters, digits, dots, underscores and dashes, and cannot start with a dash"
     );

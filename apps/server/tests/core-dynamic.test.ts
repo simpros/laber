@@ -190,8 +190,8 @@ describe("core dynamic name confinement", () => {
         await send("PUT", name, "http: {}\n"),
         await send("DELETE", name),
       ]) {
-        expect(res.status).toBe(400);
-        expect(res.body.detail).toContain("File name");
+        expect(res.status).toBe(422);
+        expect(res.body.code).toBe("validation");
       }
       expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
     });

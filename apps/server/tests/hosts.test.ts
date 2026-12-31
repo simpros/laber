@@ -243,25 +243,23 @@ describe("hosts API", () => {
 
   it("rejects invalid connection settings on create and update", async () => {
     const host = await seedHost();
-    for (const bad of [
-      { name: " " },
-      { name: "local" },
-      { sshHost: "-oProxyCommand=id" },
-      { sshHost: "a b" },
-      { sshUser: "root;id" },
-      { sshPort: 70000 },
-      { remoteRoot: "relative" },
-      { remoteRoot: "/opt/../etc" },
-    ]) {
+    for (const [bad, status] of [
+      [{ name: " " }, 422],
+      [{ name: "local" }, 400],
+      [{ sshHost: "-oProxyCommand=id" }, 422],
+      [{ sshHost: "a b" }, 422],
+      [{ sshUser: "root;id" }, 422],
+      [{ sshPort: 70000 }, 422],
+      [{ remoteRoot: "relative" }, 422],
+      [{ remoteRoot: "/opt/../etc" }, 422],
+    ] as const) {
       const name = `bad-${++counter}`;
-      const created = await send("/api/hosts", "POST", {
-        ...input,
-        name,
-        ...bad,
-      });
-      expect(created.status).toBe(400);
+      const payload: Record<string, unknown> = { ...input, name };
+      Object.assign(payload, bad);
+      const created = await send("/api/hosts", "POST", payload);
+      expect(created.status).toBe(status);
       const updated = await send(`/api/hosts/${host.id}`, "PUT", bad);
-      expect(updated.status).toBe(400);
+      expect(updated.status).toBe(status);
     }
   });
 
@@ -306,7 +304,10 @@ describe("hosts API", () => {
       status: 500,
       detail: `Could not run docker on host ${host.name}: SSH authentication failed`,
     });
-    expect((await send("/api/hosts/nope/test", "POST")).status).toBe(404);
+    expect((await send("/api/hosts/nope/test", "POST")).status).toBe(422);
+    expect(
+      (await send(`/api/hosts/${"a".repeat(21)}/test`, "POST")).status
+    ).toBe(404);
   });
 });
 
@@ -355,7 +356,10 @@ describe("PUT /api/stacks/:name/host", () => {
     const { name } = await seedStack(null);
     dockerStub.listContainers = async () => [];
     const path = `/api/stacks/${name}/host`;
-    expect((await send(path, "PUT", { hostId: "nope" })).status).toBe(404);
+    expect((await send(path, "PUT", { hostId: "nope" })).status).toBe(422);
+    expect(
+      (await send(path, "PUT", { hostId: "a".repeat(21) })).status
+    ).toBe(404);
     expect((await send(path, "PUT", {})).status).toBe(422);
     expect(
       (await send("/api/stacks/nope/host", "PUT", { hostId: null })).status

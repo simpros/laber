@@ -307,9 +307,12 @@ describe("per-stack commit pins", () => {
         "z".repeat(40),
       ]) {
         const res = await setPin("pin-monitoring", bad);
-        expect(res.status).toBe(400);
-        const body = (await res.json()) as { detail: string };
-        expect(body.detail.toLowerCase()).toContain("commit");
+        expect(res.status).toBe(422);
+        expect(res.headers.get("content-type")).toBe(
+          "application/problem+json"
+        );
+        const body = (await res.json()) as { code: string };
+        expect(body.code).toBe("validation");
         const [row] = await db
           .select()
           .from(stacks)

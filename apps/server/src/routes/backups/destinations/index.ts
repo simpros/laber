@@ -1,6 +1,6 @@
 import type { backupDestinations } from "@laber/db";
+import { t, Validator } from "elysia";
 import { InputError } from "../../../libs/errors";
-import { isRecord } from "../../../libs/is-record";
 import { localDestination } from "./local";
 import {
   hasS3Secret,
@@ -62,6 +62,14 @@ export type DestinationDriver = {
   keyFor: (destination: DestinationRow, relativeKey: string) => string;
 };
 
+const configObjectValidator = Validator.create(
+  t.Record(t.String(), t.Unknown())
+);
+
+function isConfigObject(value: unknown): value is Record<string, unknown> {
+  return configObjectValidator.Check(value as never);
+}
+
 function parseStoredConfig(
   destination: DestinationRow
 ): Record<string, unknown> {
@@ -73,7 +81,7 @@ function parseStoredConfig(
       `Backup destination ${destination.name} has invalid stored config`
     );
   }
-  if (!isRecord(parsed)) {
+  if (!isConfigObject(parsed)) {
     throw new InputError(
       `Backup destination ${destination.name} has invalid stored config`
     );
@@ -93,7 +101,7 @@ const s3Destination: DestinationDriver = {
       }
       return { ...parseS3Config(existingConfig) };
     }
-    if (!isRecord(incomingConfig)) {
+    if (!isConfigObject(incomingConfig)) {
       throw new InputError("Destination config must be a JSON object");
     }
     const merged: Record<string, unknown> = { ...incomingConfig };
@@ -163,7 +171,7 @@ const drivers = new Map<string, DestinationDriver>([
         if (incomingConfig === undefined) {
           return { ...localDestination.parseConfig(existingConfig) };
         }
-        if (!isRecord(incomingConfig)) {
+        if (!isConfigObject(incomingConfig)) {
           throw new InputError("Destination config must be a JSON object");
         }
         return { ...localDestination.parseConfig(incomingConfig) };

@@ -1,58 +1,65 @@
 import { existsSync, readFileSync } from "fs";
-import * as v from "valibot";
 import { parse } from "yaml";
+import { t, Validator } from "elysia";
+import type { UnwrapSchema } from "elysia";
 import { errorMessage } from "@laber/logging";
 import { InputError } from "./errors";
 import { confineComposePath, confineSecretFile } from "./path-confinement";
 
-const portLongSchema = v.object({
-  target: v.union([v.string(), v.number()]),
-  published: v.optional(v.union([v.string(), v.number()])),
+const portLongSchema = t.Object({
+  target: t.Union([t.String(), t.Number()]),
+  published: t.Optional(t.Union([t.String(), t.Number()])),
 });
-const portEntrySchema = v.union([v.string(), v.number(), portLongSchema]);
+const portEntrySchema = t.Union([t.String(), t.Number(), portLongSchema]);
 
-const serviceEnvSchema = v.union([
-  v.array(v.unknown()),
-  v.record(v.string(), v.unknown()),
+const serviceEnvSchema = t.Union([
+  t.Array(t.Unknown()),
+  t.Record(t.String(), t.Unknown()),
 ]);
 
-const serviceLabelsSchema = v.union([
-  v.array(v.unknown()),
-  v.record(v.string(), v.unknown()),
+const serviceLabelsSchema = t.Union([
+  t.Array(t.Unknown()),
+  t.Record(t.String(), t.Unknown()),
 ]);
 
-const serviceSecretsSchema = v.array(v.string());
+const serviceSecretsSchema = t.Array(t.String());
 
-const composeServiceSchema = v.looseObject({
-  image: v.optional(v.string()),
-  container_name: v.optional(v.string()),
-  ports: v.optional(v.array(portEntrySchema)),
-  environment: v.optional(serviceEnvSchema),
-  labels: v.optional(serviceLabelsSchema),
-  secrets: v.optional(serviceSecretsSchema),
+const composeServiceSchema = t.Object({
+  image: t.Optional(t.String()),
+  container_name: t.Optional(t.String()),
+  ports: t.Optional(t.Array(portEntrySchema)),
+  environment: t.Optional(serviceEnvSchema),
+  labels: t.Optional(serviceLabelsSchema),
+  secrets: t.Optional(serviceSecretsSchema),
+  "<<": t.Optional(t.Unknown()),
+  profiles: t.Optional(t.Unknown()),
+  pull_policy: t.Optional(t.Unknown()),
+  build: t.Optional(t.Unknown()),
+  extends: t.Optional(t.Unknown()),
 });
 
-const networkEntrySchema = v.object({
-  external: v.optional(
-    v.union([v.boolean(), v.record(v.string(), v.unknown())])
+const networkEntrySchema = t.Object({
+  external: t.Optional(
+    t.Union([t.Boolean(), t.Record(t.String(), t.Unknown())])
   ),
-  name: v.optional(v.string()),
+  name: t.Optional(t.String()),
 });
 
-const secretEntrySchema = v.object({
-  file: v.optional(v.string()),
-  external: v.optional(v.unknown()),
+const secretEntrySchema = t.Object({
+  file: t.Optional(t.String()),
+  external: t.Optional(t.Unknown()),
 });
 
-const composeDocumentSchema = v.looseObject({
-  services: v.record(v.string(), composeServiceSchema),
-  networks: v.optional(v.record(v.string(), networkEntrySchema)),
-  secrets: v.optional(v.record(v.string(), secretEntrySchema)),
+const composeDocumentSchema = t.Object({
+  services: t.Record(t.String(), composeServiceSchema),
+  networks: t.Optional(t.Record(t.String(), networkEntrySchema)),
+  secrets: t.Optional(t.Record(t.String(), secretEntrySchema)),
 });
+const composeDocumentValidator = Validator.create(composeDocumentSchema);
 
-export type ComposeService = v.InferOutput<typeof composeServiceSchema>;
+export type ComposeService = UnwrapSchema<typeof composeServiceSchema>;
 
-export type ComposeDocument = v.InferOutput<typeof composeDocumentSchema>;
+export type ComposeDocument = UnwrapSchema<typeof composeDocumentSchema>;
 
 export type SecretDefinition = {
   name: string;
@@ -136,8 +143,7 @@ export function parseComposeDocument(
   } catch (e) {
     throw new InputError(`Invalid compose file: ${errorMessage(e)}`);
   }
-  const result = v.safeParse(composeDocumentSchema, parsed);
-  if (!result.success) {
+  if (!composeDocumentValidator.Check(parsed as never)) {
     if (
       typeof parsed !== "object" ||
       parsed === null ||
@@ -147,25 +153,21 @@ export function parseComposeDocument(
         "Invalid compose file: missing 'services' section"
       );
     }
-    const detail = result.issues
+    const detail = composeDocumentValidator
+      .Errors(parsed)
       .map((issue) => {
-        const path = (issue.path ?? [])
-          .map((segment) => {
-            const key = (segment as { key?: unknown }).key;
-            return typeof key === "string" || typeof key === "number"
-              ? String(key)
-              : "";
-          })
-          .filter((part) => part !== "")
-          .join(".");
+        const path = issue.instancePath
+          .replace(/^\//, "")
+          .replaceAll("/", ".");
         const message = issue.message ?? "invalid value";
         return path ? `${path}: ${message}` : message;
       })
       .join("; ");
     throw new InputError(`Invalid compose file: ${detail}`);
   }
-  const secrets = extractSecrets(result.output, composePathHint);
-  return { doc: result.output, secrets };
+  const doc = parsed as ComposeDocument;
+  const secrets = extractSecrets(doc, composePathHint);
+  return { doc, secrets };
 }
 
 function readConfined(confinedPath: string): {

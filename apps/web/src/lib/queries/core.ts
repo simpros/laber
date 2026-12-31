@@ -72,7 +72,7 @@ export function useCoreLogSnapshot(enabled: boolean) {
     queryKey: queryKeys.coreLogs,
     queryFn: async () => {
       const data = unwrap(
-        await api.api.core.logs.get({ query: { tail: String(LOG_TAIL) } })
+        await api.api.core.logs.get({ query: { tail: LOG_TAIL } })
       );
       // The route's type also covers its SSE response, which needs follow=true.
       if (!("logs" in data)) throw new Error("Unexpected log response");

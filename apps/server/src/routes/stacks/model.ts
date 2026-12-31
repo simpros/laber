@@ -1,61 +1,102 @@
-import * as v from "valibot";
-import type { InferOutput } from "valibot";
+import { t } from "elysia";
+import type { UnwrapSchema } from "elysia";
+
+export const STACK_NAME_PATTERN =
+  "^(?!\\.{1,2}$)(?!.*%2[fF])(?!.*%5[cC])[^/\\\\\\u0000-\\u001f\\u007f]+$";
+const commitPattern = "^[0-9a-fA-F]{40}$";
+const secretNamePattern = "^(?!\\.{1,2}$)[^/\\\\]+$";
+const envKeyPattern = "^[A-Za-z_][A-Za-z0-9_]*$";
+
+export const ByName = {
+  Params: t.Object(
+    {
+      name: t.String({
+        minLength: 1,
+        pattern: STACK_NAME_PATTERN,
+      }),
+    },
+    { additionalProperties: true }
+  ),
+};
 
 export const ByNamePinPut = {
-  Body: v.object({
-    commit: v.nullable(v.string()),
-  }),
+  Body: t.Object(
+    {
+      commit: t.Nullable(t.String({ pattern: commitPattern })),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type ByNamePinPut = {
-  Body: InferOutput<typeof ByNamePinPut.Body>;
+  Body: UnwrapSchema<typeof ByNamePinPut.Body>;
 };
 
 export const ByNameHostPut = {
-  Body: v.object({
-    hostId: v.nullable(v.string()),
-  }),
+  Body: t.Object(
+    {
+      hostId: t.Nullable(
+        t.Union([
+          t.Literal("local"),
+          t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }),
+        ])
+      ),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type ByNameHostPut = {
-  Body: InferOutput<typeof ByNameHostPut.Body>;
+  Body: UnwrapSchema<typeof ByNameHostPut.Body>;
 };
 
 export const ByNameComposePut = {
-  Body: v.object({
-    content: v.pipe(
-      v.string(),
-      v.nonEmpty("Compose content must not be empty")
-    ),
-  }),
+  Body: t.Object(
+    {
+      content: t.String({ minLength: 1 }),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type ByNameComposePut = {
-  Body: InferOutput<typeof ByNameComposePut.Body>;
+  Body: UnwrapSchema<typeof ByNameComposePut.Body>;
 };
 
 export const ByNameEnvPut = {
-  Body: v.object({
-    entries: v.array(
-      v.object({
-        key: v.string(),
-        value: v.nullable(v.string()),
-        isSecret: v.boolean(),
-      })
-    ),
-  }),
+  Body: t.Object(
+    {
+      entries: t.Array(
+        t.Object(
+          {
+            key: t.String({ pattern: envKeyPattern }),
+            value: t.Nullable(t.String()),
+            isSecret: t.Boolean(),
+          },
+          { additionalProperties: true }
+        )
+      ),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type ByNameEnvPut = {
-  Body: InferOutput<typeof ByNameEnvPut.Body>;
+  Body: UnwrapSchema<typeof ByNameEnvPut.Body>;
 };
 
 export const ByNameSecretsPut = {
-  Body: v.object({
-    entries: v.array(
-      v.object({
-        name: v.string(),
-        value: v.nullable(v.string()),
-      })
-    ),
-  }),
+  Body: t.Object(
+    {
+      entries: t.Array(
+        t.Object(
+          {
+            name: t.String({ pattern: secretNamePattern }),
+            value: t.Nullable(t.String()),
+          },
+          { additionalProperties: true }
+        )
+      ),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type ByNameSecretsPut = {
-  Body: InferOutput<typeof ByNameSecretsPut.Body>;
+  Body: UnwrapSchema<typeof ByNameSecretsPut.Body>;
 };
