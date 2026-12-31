@@ -44,7 +44,7 @@ export function useMaskedListEditor<
     invalidate: opts.save.invalidate,
     onSuccess: () =>
       setEntries((prev) =>
-        prev.map(opts.fold ?? ((e) => ({ ...e, ...markSaved(e) }))),
+        prev.map(opts.fold ?? ((e) => ({ ...e, ...markSaved(e) })))
       ),
   });
 
@@ -55,25 +55,25 @@ export function useMaskedListEditor<
 
   function update(index: number, patch: Partial<T>) {
     setEntries((prev) =>
-      prev.map((e, i) => (i === index ? { ...e, ...patch } : e)),
+      prev.map((e, i) => (i === index ? { ...e, ...patch } : e))
     );
   }
 
   function updateByKey(key: string, patch: Partial<T>) {
     setEntries((prev) =>
-      prev.map((e) => (keyOf(e) === key ? { ...e, ...patch } : e)),
+      prev.map((e) => (keyOf(e) === key ? { ...e, ...patch } : e))
     );
   }
 
   function touch(index: number, value: string) {
     setEntries((prev) =>
-      prev.map((e, i) => (i === index ? touchEntry(e, value) : e)),
+      prev.map((e, i) => (i === index ? touchEntry(e, value) : e))
     );
   }
 
   function touchByKey(key: string, value: string) {
     setEntries((prev) =>
-      prev.map((e) => (keyOf(e) === key ? touchEntry(e, value) : e)),
+      prev.map((e) => (keyOf(e) === key ? touchEntry(e, value) : e))
     );
   }
 

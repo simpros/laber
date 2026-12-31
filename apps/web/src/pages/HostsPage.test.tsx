@@ -12,6 +12,12 @@ import type { HostWire } from "@laber/api-client";
 import HostsPage from "./HostsPage";
 
 const originalFetch = globalThis.fetch;
+
+const problem = (status: number, detail: string) =>
+  Response.json(
+    { type: "ERROR", code: "ERROR", title: "Error", status, detail },
+    { status }
+  );
 type Captured = { path: string; method: string; body: unknown };
 
 let requests: Captured[];
@@ -123,7 +129,7 @@ describe("HostsPage list", () => {
   it("shows why a connection test failed", async () => {
     const error =
       "Could not run docker on host nas: SSH authentication failed";
-    respond = () => Response.json({ error }, { status: 500 });
+    respond = () => problem(500, error);
     await renderPage();
     click("Test connection");
     expect(await screen.findByText(error)).toBeTruthy();
@@ -134,7 +140,7 @@ describe("HostsPage delete", () => {
   it("keeps the dialog open with the conflict message", async () => {
     const error =
       "Cannot delete host: 2 stack(s) are assigned to it. Move them to another host first.";
-    respond = () => Response.json({ error }, { status: 409 });
+    respond = () => problem(409, error);
     await renderPage();
     click("Delete host nas");
     click("Delete host");
@@ -250,7 +256,7 @@ describe("HostsPage drawer", () => {
     })) {
       fireEvent.click(button);
     }
-    response.resolve(Response.json({ error }, { status: 409 }));
+    response.resolve(problem(409, error));
     expect(
       await within(screen.getByRole("dialog")).findByText(error)
     ).toBeTruthy();
@@ -261,7 +267,7 @@ describe("HostsPage drawer", () => {
 
   it("shows API validation errors and keeps the draft", async () => {
     const error = "SSH port must be between 1 and 65535";
-    respond = () => Response.json({ error }, { status: 400 });
+    respond = () => problem(400, error);
     await renderPage();
     click("Edit host nas");
     fill("Port", "70000");

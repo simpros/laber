@@ -19,7 +19,16 @@ describe("session guard", () => {
     for (const path of paths) {
       const res = await app.handle(req(path));
       expect(res.status).toBe(401);
-      expect(await res.json()).toEqual({ error: "Unauthorized" });
+      expect(res.headers.get("content-type")).toBe(
+        "application/problem+json"
+      );
+      expect(await res.json()).toEqual({
+        type: "UNAUTHORIZED",
+        code: "UNAUTHORIZED",
+        title: "Unauthorized",
+        status: 401,
+        detail: "Unauthorized",
+      });
     }
   });
 
@@ -52,7 +61,16 @@ describe("session guard", () => {
       expect(`${method} ${path} -> ${res.status}`).toBe(
         `${method} ${path} -> 401`
       );
-      expect(await res.json()).toEqual({ error: "Unauthorized" });
+      expect(res.headers.get("content-type")).toBe(
+        "application/problem+json"
+      );
+      expect(await res.json()).toEqual({
+        type: "UNAUTHORIZED",
+        code: "UNAUTHORIZED",
+        title: "Unauthorized",
+        status: 401,
+        detail: "Unauthorized",
+      });
     }
   });
 
@@ -64,7 +82,12 @@ describe("session guard", () => {
         body: JSON.stringify({}),
       })
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
+    expect(res.headers.get("content-type")).toBe(
+      "application/problem+json"
+    );
+    const body = (await res.json()) as { code: string };
+    expect(body.code).toBe("validation");
 
     const list = await app.handle(
       req("/api/repositories", { headers: { cookie: "none" } })

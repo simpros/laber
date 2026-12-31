@@ -34,8 +34,8 @@ describe("GET /api/stacks/:name/logs", () => {
       req("/api/stacks/anything/logs", { headers: { cookie } })
     );
     expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toBe("No containers found for this stack");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toBe("No containers found for this stack");
   });
 
   it("returns container logs as JSON", async () => {

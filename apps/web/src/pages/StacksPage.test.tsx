@@ -330,7 +330,16 @@ describe("StacksPage actions", () => {
     stacks = [pendingStack];
     respond = () => {
       stacks = [{ ...pendingStack, status: "error" }];
-      return Response.json({ error: "no such image" }, { status: 500 });
+      return Response.json(
+        {
+          type: "ACTION_FAILED",
+          code: "ACTION_FAILED",
+          title: "Internal Server Error",
+          status: 500,
+          detail: "no such image",
+        },
+        { status: 500 }
+      );
     };
     await renderPage();
     fireEvent.click(primary());
@@ -443,7 +452,16 @@ describe("StacksPage overlays", () => {
 
   it("asks for a full SHA and keeps a rejected pin open", async () => {
     respond = () =>
-      Response.json({ error: "Unknown commit" }, { status: 400 });
+      Response.json(
+        {
+          type: "VALIDATION",
+          code: "VALIDATION",
+          title: "Bad Request",
+          status: 400,
+          detail: "Unknown commit",
+        },
+        { status: 400 }
+      );
     await renderPage();
     openMenu();
     choose("Pin a commit");
@@ -509,7 +527,16 @@ describe("StacksPage repository strip", () => {
       await screen.findByText(/Synced just now, no stack affected/)
     ).toBeTruthy();
     respond = () =>
-      Response.json({ error: "Sync failed: offline" }, { status: 502 });
+      Response.json(
+        {
+          type: "ACTION_FAILED",
+          code: "ACTION_FAILED",
+          title: "Bad Gateway",
+          status: 502,
+          detail: "Sync failed: offline",
+        },
+        { status: 502 }
+      );
     await waitFor(() => expect(button("Sync").disabled).toBe(false));
     fireEvent.click(button("Sync"));
     expect(await screen.findByText("Sync failed: offline")).toBeTruthy();

@@ -1,4 +1,4 @@
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 import { CORE_NETWORK } from "./core-identity";
 
 // Only these pass as external names without YAML or CLI ambiguity, though Docker accepts more.
@@ -28,9 +28,7 @@ export function assertExtraNetworks(value: string | undefined): void {
   for (const name of splitNetworks(value)) {
     const problem = networkNameError(name);
     if (problem) {
-      throw new ValidationError(
-        `Invalid network name "${name}": ${problem}`
-      );
+      throw new InputError(`Invalid network name "${name}": ${problem}`);
     }
   }
 }

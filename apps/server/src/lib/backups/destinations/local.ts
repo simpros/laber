@@ -10,7 +10,7 @@ import { copyFile, stat } from "fs/promises";
 import { dirname, resolve } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
-import { NotFoundError, ValidationError } from "../../errors";
+import { NotFoundError, InputError } from "../../errors";
 import { getBackupsRoot } from "../../config";
 import { isRecord } from "../../is-record";
 import { isWithin } from "../../path-confinement";
@@ -25,11 +25,11 @@ function parseLocalConfig(input: unknown): LocalDestinationConfig {
   if (input === undefined || input === null)
     return {} as LocalDestinationConfig;
   if (!isRecord(input)) {
-    throw new ValidationError("Destination config must be a JSON object");
+    throw new InputError("Destination config must be a JSON object");
   }
   const result = v.safeParse(configSchema, input);
   if (!result.success) {
-    throw new ValidationError("Invalid local destination config");
+    throw new InputError("Invalid local destination config");
   }
   return {} as LocalDestinationConfig;
 }
@@ -39,7 +39,7 @@ export function localPath(key: string): string {
   const root = getBackupsRoot();
   const target = resolve(root, safeKey);
   if (!isWithin(root, target)) {
-    throw new ValidationError(
+    throw new InputError(
       `Backup artifact path escapes the local destination root: ${key}`
     );
   }

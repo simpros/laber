@@ -26,10 +26,20 @@ export const api = getApiClient();
 
 export class ApiError extends Error {
   status?: number;
-  constructor(message: string, status?: number) {
+  code?: string;
+  extensions: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    status?: number,
+    code?: string,
+    extensions: Record<string, unknown> = {}
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
+    this.extensions = extensions;
   }
 }
 
@@ -43,13 +53,35 @@ export function unwrap<T>(res: { data: T | null; error: unknown }): T {
   return res.data;
 }
 
+const PROBLEM_KEYS = new Set([
+  "type",
+  "code",
+  "title",
+  "status",
+  "detail",
+  "instance",
+]);
+
 function toApiError(error: unknown): ApiError {
   if (!isRecord(error)) return new ApiError("Request failed");
-  let status: number | undefined;
-  if (typeof error.status === "number") status = error.status;
+  const status =
+    typeof error.status === "number" ? error.status : undefined;
   const value = error.value;
-  if (isRecord(value) && typeof value.error === "string") {
-    return new ApiError(value.error, status);
+  if (!isRecord(value)) return new ApiError("Request failed", status);
+
+  const detail =
+    typeof value.detail === "string" ? value.detail : undefined;
+  const title = typeof value.title === "string" ? value.title : undefined;
+  const code = typeof value.code === "string" ? value.code : undefined;
+  const message =
+    detail ??
+    title ??
+    (status === undefined
+      ? "Request failed"
+      : `Request failed (${status})`);
+  const extensions: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    if (!PROBLEM_KEYS.has(key)) extensions[key] = member;
   }
-  return new ApiError("Request failed", status);
+  return new ApiError(message, status, code, extensions);
 }

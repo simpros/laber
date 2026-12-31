@@ -23,9 +23,9 @@ describe("secretStatus", () => {
     expect(secretStatus({ hadValue: true, value: "", dirty: false })).toBe(
       "set"
     );
-    expect(secretStatus({ hadValue: false, value: "", dirty: false })).toBe(
-      "unset"
-    );
+    expect(
+      secretStatus({ hadValue: false, value: "", dirty: false })
+    ).toBe("unset");
     expect(
       secretStatus({ hadValue: true, value: "new", dirty: true })
     ).toBe("modified");
@@ -46,15 +46,17 @@ describe("valueForSave", () => {
     expect(valueForSave({ hadValue: true, value: "", dirty: true })).toBe(
       ""
     );
-    expect(valueForSave({ hadValue: false, value: "x", dirty: true })).toBe(
-      "x"
-    );
+    expect(
+      valueForSave({ hadValue: false, value: "x", dirty: true })
+    ).toBe("x");
   });
 });
 
 describe("isUnset / markSaved", () => {
   it("detects values deploy will skip", () => {
-    expect(isUnset({ hadValue: false, value: "", dirty: false })).toBe(true);
+    expect(isUnset({ hadValue: false, value: "", dirty: false })).toBe(
+      true
+    );
     expect(isUnset({ hadValue: true, value: "", dirty: true })).toBe(true);
     expect(isUnset({ hadValue: true, value: "", dirty: false })).toBe(
       false
@@ -75,14 +77,20 @@ describe("isUnset / markSaved", () => {
 
 describe("maskedFromServer", () => {
   it("blanks secrets with hadValue, carries plain literals", () => {
+    expect(maskedFromServer({ isSecret: true, hasValue: true })).toEqual({
+      value: "",
+      hadValue: true,
+      dirty: false,
+      secrecy: "secret",
+    });
+    expect(maskedFromServer({ isSecret: true, hasValue: false })).toEqual({
+      value: "",
+      hadValue: false,
+      dirty: false,
+      secrecy: "secret",
+    });
     expect(
-      maskedFromServer({ isSecret: true, hasValue: true }),
-    ).toEqual({ value: "", hadValue: true, dirty: false, secrecy: "secret" });
-    expect(
-      maskedFromServer({ isSecret: true, hasValue: false }),
-    ).toEqual({ value: "", hadValue: false, dirty: false, secrecy: "secret" });
-    expect(
-      maskedFromServer({ isSecret: false, value: "example.com" }),
+      maskedFromServer({ isSecret: false, value: "example.com" })
     ).toEqual({
       value: "example.com",
       hadValue: false,
@@ -103,8 +111,8 @@ describe("touch / undo / clear transitions", () => {
     expect(
       touchEntry<MaskedSecretState>(
         { hadValue: true, value: "", dirty: false },
-        "new",
-      ),
+        "new"
+      )
     ).toEqual({ hadValue: true, value: "new", dirty: true });
   });
 
@@ -115,7 +123,7 @@ describe("touch / undo / clear transitions", () => {
         value: "",
         dirty: false,
         secrecy: "demote-pending",
-      }),
+      })
     ).toEqual({
       hadValue: true,
       value: "",
@@ -128,8 +136,8 @@ describe("touch / undo / clear transitions", () => {
     expect(
       undoPlainEntry<MaskedSecretState>(
         { hadValue: false, value: "typing", dirty: true },
-        "example.com",
-      ),
+        "example.com"
+      )
     ).toEqual({ hadValue: false, value: "example.com", dirty: false });
   });
 
@@ -139,7 +147,7 @@ describe("touch / undo / clear transitions", () => {
         hadValue: true,
         value: "",
         dirty: false,
-      }),
+      })
     ).toEqual({ hadValue: true, value: "", dirty: true });
   });
 });
@@ -148,8 +156,10 @@ describe("setRowSecret", () => {
   type TestRow = SecrecyEntry & {
     key: string;
   };
-  const fold = <T extends { hadValue: boolean; value: string; dirty: boolean }>(
-    entry: T,
+  const fold = <
+    T extends { hadValue: boolean; value: string; dirty: boolean },
+  >(
+    entry: T
   ) => ({ ...entry, ...markSaved(entry) });
 
   it("promote-to-secret converges through save (badge says set)", () => {
@@ -334,15 +344,27 @@ describe("mergeServerEntries", () => {
         hadValue: true,
         dirty: false,
       },
-      false,
+      false
     );
     const folded = markMixedSaved(demoted);
     const local: EnvRow[] = [
-      { key: "A", value: "typing", secrecy: "plain", hadValue: false, dirty: true },
+      {
+        key: "A",
+        value: "typing",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: true,
+      },
       folded,
     ];
     const server: EnvRow[] = [
-      { key: "A", value: "old", secrecy: "plain", hadValue: false, dirty: false },
+      {
+        key: "A",
+        value: "old",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: false,
+      },
       {
         key: "TOKEN",
         value: "kept-plaintext",
@@ -365,7 +387,7 @@ describe("mergeServerEntries", () => {
         hadValue: true,
         dirty: false,
       },
-      false,
+      false
     );
     expect(demoted.secrecy).toBe("demote-pending");
     const folded = markMixedSaved(demoted);
@@ -386,12 +408,36 @@ describe("mergeServerEntries", () => {
 
   it("never clobbers in-progress (dirty) rows", () => {
     const local: EnvRow[] = [
-      { key: "A", value: "typing", secrecy: "plain", hadValue: false, dirty: true },
-      { key: "B", value: "", secrecy: "secret", hadValue: true, dirty: false },
+      {
+        key: "A",
+        value: "typing",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: true,
+      },
+      {
+        key: "B",
+        value: "",
+        secrecy: "secret",
+        hadValue: true,
+        dirty: false,
+      },
     ];
     const server: EnvRow[] = [
-      { key: "A", value: "old", secrecy: "plain", hadValue: false, dirty: false },
-      { key: "B", value: "", secrecy: "secret", hadValue: true, dirty: false },
+      {
+        key: "A",
+        value: "old",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: false,
+      },
+      {
+        key: "B",
+        value: "",
+        secrecy: "secret",
+        hadValue: true,
+        dirty: false,
+      },
     ];
     const merged = mergeServerEntries(local, server, keyOf);
     expect(merged[0]).toEqual(local[0]);
@@ -400,11 +446,29 @@ describe("mergeServerEntries", () => {
 
   it("appends server-only keys", () => {
     const local: EnvRow[] = [
-      { key: "A", value: "x", secrecy: "plain", hadValue: false, dirty: false },
+      {
+        key: "A",
+        value: "x",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: false,
+      },
     ];
     const server: EnvRow[] = [
-      { key: "A", value: "x", secrecy: "plain", hadValue: false, dirty: false },
-      { key: "B", value: "y", secrecy: "plain", hadValue: false, dirty: false },
+      {
+        key: "A",
+        value: "x",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: false,
+      },
+      {
+        key: "B",
+        value: "y",
+        secrecy: "plain",
+        hadValue: false,
+        dirty: false,
+      },
     ];
     expect(mergeServerEntries(local, server, keyOf)).toEqual(server);
   });

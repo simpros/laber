@@ -1,7 +1,7 @@
 import { chmodSync, rmSync, statSync } from "fs";
 import { join } from "path";
 import * as v from "valibot";
-import { ValidationError } from "../../errors";
+import { InputError } from "../../errors";
 import { db, repositories, stacks, coreConfig } from "@laber/db";
 import type { BackupRecipe } from "../types";
 import { parseRecipeConfig } from "./schema";
@@ -10,8 +10,8 @@ const configSchema = v.object({});
 
 const toIso = (value: Date | null) => value?.toISOString() ?? null;
 
-function sqliteRestoreRefusal(): ValidationError {
-  return new ValidationError(
+function sqliteRestoreRefusal(): InputError {
+  return new InputError(
     "Restoring the sqlite archive through the API is refused: it contains laber's live database (including auth and secret tables). Restore it manually while laber is stopped: extract the archive, replace ${DATA_DIR}/laber.db with db/laber.db, remove laber.db-wal and laber.db-shm, then start laber. See docs/backups.md."
   );
 }

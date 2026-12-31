@@ -3,7 +3,7 @@ import { basename, join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
 import { boundOutputText } from "../../bounded-output";
-import { ActionFailedError, ValidationError } from "../../errors";
+import { ActionFailedError, InputError } from "../../errors";
 import {
   assertContainerPath,
   assertSafeRelativePath,
@@ -37,8 +37,8 @@ const configSchema = v.object({
   restore: v.optional(restoreConfigSchema),
 });
 
-function missingRestoreConfig(): ValidationError {
-  return new ValidationError(
+function missingRestoreConfig(): InputError {
+  return new InputError(
     "exec-export restore is not configured: add config.restore.argv, config.restore.paths (and optionally config.restore.user) to the backup job before restoring."
   );
 }
@@ -260,7 +260,7 @@ export const execExportRecipe: BackupRecipe = {
     const config = input as v.InferOutput<typeof configSchema>;
     if (!config.restore) throw missingRestoreConfig();
     if (config.restore.paths.length !== config.outputPaths.length) {
-      throw new ValidationError(
+      throw new InputError(
         `exec-export restore.paths must list one path per output path (${config.outputPaths.length} expected, got ${config.restore.paths.length})`
       );
     }

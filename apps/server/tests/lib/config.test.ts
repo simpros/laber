@@ -14,7 +14,7 @@ import {
   getComposePath,
   DATA_DIR,
 } from "../../src/lib/config";
-import { ValidationError } from "../../src/lib/errors";
+import { InputError } from "../../src/lib/errors";
 
 describe("DATA_DIR", () => {
   it("is defined as a string", () => {
@@ -70,10 +70,10 @@ describe("getComposePath", () => {
   it("rejects traversal out of the repository root", () => {
     expect(() =>
       getComposePath("repo-1", "../escape", "compose.yaml")
-    ).toThrow(ValidationError);
+    ).toThrow(InputError);
     expect(() =>
       getComposePath("repo-1", "stacks/app", "../../../escape.yaml")
-    ).toThrow(ValidationError);
+    ).toThrow(InputError);
   });
 
   it("rejects a compose file symlink escaping the repository root", () => {
@@ -87,7 +87,7 @@ describe("getComposePath", () => {
       symlinkSync(target, join(stackDir, "compose.yaml"));
       expect(() =>
         getComposePath(repoId, join("stacks", "evil"), "compose.yaml")
-      ).toThrow(ValidationError);
+      ).toThrow(InputError);
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
       rmSync(getRepoDir(repoId), { recursive: true, force: true });

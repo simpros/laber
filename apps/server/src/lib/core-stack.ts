@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import { sql } from "drizzle-orm";
 import { parse, stringify } from "yaml";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 import { db, coreConfig } from "@laber/db";
 import { listContainersSoft } from "./docker-engine";
 import { runComposeCommand } from "./compose-cli";
@@ -39,14 +39,14 @@ export async function loadCoreConfig(): Promise<CoreConfig> {
     (k) => k.required && !configMap.get(k.key)
   ).map((k) => k.key);
   if (missing.length > 0) {
-    throw new ValidationError(
+    throw new InputError(
       `${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} required`
     );
   }
 
   const required = (key: "ROOT_DOMAIN" | "CF_DNS_API_TOKEN"): string => {
     const value = configMap.get(key);
-    if (!value) throw new ValidationError(`${key} is required`);
+    if (!value) throw new InputError(`${key} is required`);
     const field = CORE_KEYS.find((k) => k.key === key)!;
     return "normalize" in field ? field.normalize(value) : value;
   };

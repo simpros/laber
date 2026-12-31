@@ -45,7 +45,7 @@ export async function leaveApp(
     invalidate: () => Promise<unknown>;
     navigate: (opts: { to: string }) => Promise<unknown> | unknown;
   },
-  queryClient: { clear: () => void },
+  queryClient: { clear: () => void }
 ): Promise<void> {
   queryClient.clear();
   await router.invalidate();

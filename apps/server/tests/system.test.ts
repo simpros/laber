@@ -243,7 +243,7 @@ describe("GET /api/system/version", () => {
 
   it("rejects an unknown refresh value", async () => {
     const { status } = await getVersion("?refresh=yes");
-    expect(status).toBe(400);
+    expect(status).toBe(422);
     expect(requests).toHaveLength(0);
   });
 });

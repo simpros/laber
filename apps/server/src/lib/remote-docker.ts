@@ -1,5 +1,5 @@
 import { errorMessage } from "@laber/logging";
-import { ActionFailedError, ValidationError } from "./errors";
+import { ActionFailedError, InputError } from "./errors";
 import {
   remoteCommand,
   runSsh,
@@ -156,7 +156,7 @@ function logsCommand(options: {
   follow?: boolean;
 }): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(options.containerId)) {
-    throw new ValidationError("Invalid container id");
+    throw new InputError("Invalid container id");
   }
   const tail = options.tail ?? 100;
   const argv = [

@@ -92,8 +92,15 @@ describe("SPA static serving", () => {
   it("returns 404 for missing hashed assets instead of index.html", async () => {
     const missing = await app.handle(req("/assets/missing.js"));
     expect(missing.status).toBe(404);
-    expect(missing.headers.get("content-type")).toContain("text/plain");
-    expect(await missing.text()).toBe("NOT_FOUND");
+    expect(missing.headers.get("content-type")).toBe(
+      "application/problem+json"
+    );
+    expect(await missing.json()).toMatchObject({
+      type: "not-found",
+      code: "not-found",
+      status: 404,
+      title: "Not Found",
+    });
 
     const deep = await app.handle(req("/stacks/demo"));
     expect(deep.status).toBe(200);
@@ -125,21 +132,39 @@ describe("SPA static serving", () => {
 
     const unknown = await app.handle(req("/api/does-not-exist"));
     expect(unknown.status).toBe(404);
-    expect(unknown.headers.get("content-type")).toContain("text/plain");
-    expect(await unknown.text()).toBe("NOT_FOUND");
+    expect(unknown.headers.get("content-type")).toBe(
+      "application/problem+json"
+    );
+    expect(await unknown.json()).toMatchObject({
+      type: "not-found",
+      code: "not-found",
+      status: 404,
+    });
   });
 
   it("does not serve the SPA for non-GET methods", async () => {
     const post = await app.handle(req("/stacks", { method: "POST" }));
     expect(post.status).toBe(404);
-    expect(await post.text()).toBe("NOT_FOUND");
+    expect(post.headers.get("content-type")).toBe(
+      "application/problem+json"
+    );
+    expect(await post.json()).toMatchObject({
+      code: "not-found",
+      status: 404,
+    });
   });
 
   it("behaves as an API-only app when the web root is missing", async () => {
     const missing = createApp({ webRoot: join(dir, "absent") });
     const rootRes = await missing.handle(req("/"));
     expect(rootRes.status).toBe(404);
-    expect(await rootRes.text()).toBe("NOT_FOUND");
+    expect(rootRes.headers.get("content-type")).toBe(
+      "application/problem+json"
+    );
+    expect(await rootRes.json()).toMatchObject({
+      code: "not-found",
+      status: 404,
+    });
 
     const health = await missing.handle(req("/health"));
     expect(health.status).toBe(200);

@@ -1,5 +1,5 @@
 import type { backupDestinations } from "@laber/db";
-import { ValidationError } from "../../errors";
+import { InputError } from "../../errors";
 import { isRecord } from "../../is-record";
 import { localDestination } from "./local";
 import {
@@ -69,12 +69,12 @@ function parseStoredConfig(
   try {
     parsed = JSON.parse(destination.config);
   } catch {
-    throw new ValidationError(
+    throw new InputError(
       `Backup destination ${destination.name} has invalid stored config`
     );
   }
   if (!isRecord(parsed)) {
-    throw new ValidationError(
+    throw new InputError(
       `Backup destination ${destination.name} has invalid stored config`
     );
   }
@@ -87,16 +87,14 @@ const s3Destination: DestinationDriver = {
   mergeConfig(existingKind, existingConfig, incomingConfig) {
     if (incomingConfig === undefined) {
       if (existingKind !== "s3") {
-        throw new ValidationError(
+        throw new InputError(
           "S3 destination config is required when changing destination kind"
         );
       }
       return { ...parseS3Config(existingConfig) };
     }
     if (!isRecord(incomingConfig)) {
-      throw new ValidationError(
-        "Destination config must be a JSON object"
-      );
+      throw new InputError("Destination config must be a JSON object");
     }
     const merged: Record<string, unknown> = { ...incomingConfig };
     if (existingKind === "s3") {
@@ -166,9 +164,7 @@ const drivers = new Map<string, DestinationDriver>([
           return { ...localDestination.parseConfig(existingConfig) };
         }
         if (!isRecord(incomingConfig)) {
-          throw new ValidationError(
-            "Destination config must be a JSON object"
-          );
+          throw new InputError("Destination config must be a JSON object");
         }
         return { ...localDestination.parseConfig(incomingConfig) };
       },
@@ -204,9 +200,7 @@ const drivers = new Map<string, DestinationDriver>([
 export function getDestinationDriver(kind: string): DestinationDriver {
   const driver = drivers.get(kind);
   if (!driver) {
-    throw new ValidationError(
-      `Unsupported backup destination kind: ${kind}`
-    );
+    throw new InputError(`Unsupported backup destination kind: ${kind}`);
   }
   return driver;
 }

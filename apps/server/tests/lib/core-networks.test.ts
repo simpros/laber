@@ -5,7 +5,7 @@ import {
   formatExtraNetworks,
   parseExtraNetworks,
 } from "../../src/lib/core-networks";
-import { ValidationError } from "../../src/lib/errors";
+import { InputError } from "../../src/lib/errors";
 
 describe("parseExtraNetworks", () => {
   it("parses a comma-separated row", () => {
@@ -45,18 +45,18 @@ describe("assertExtraNetworks", () => {
 
   it("rejects names Docker cannot use verbatim", () => {
     for (const bad of ["auth net", "auth/blue", "-auth", "auth;rm"]) {
-      expect(() => assertExtraNetworks(bad)).toThrow(ValidationError);
+      expect(() => assertExtraNetworks(bad)).toThrow(InputError);
     }
   });
 
   it("rejects names Docker reserves for its own networks", () => {
     for (const bad of ["bridge", "default", "host", "none"]) {
-      expect(() => assertExtraNetworks(bad)).toThrow(ValidationError);
+      expect(() => assertExtraNetworks(bad)).toThrow(InputError);
     }
   });
 
   it("rejects one-character names", () => {
-    expect(() => assertExtraNetworks("a")).toThrow(ValidationError);
+    expect(() => assertExtraNetworks("a")).toThrow(InputError);
   });
 });
 

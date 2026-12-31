@@ -8,7 +8,7 @@ async function loginAndSaveState(
   page: Page,
   email: string,
   password: string,
-  path: string,
+  path: string
 ) {
   await page.goto("/login");
   await page.waitForLoadState("domcontentloaded");
@@ -32,7 +32,7 @@ setup("authenticate as user", async ({ page }) => {
     page,
     TEST_USER.email,
     TEST_USER.password,
-    `${authDir}/user.json`,
+    `${authDir}/user.json`
   );
 });
 

@@ -537,21 +537,25 @@ describe("POST /api/system/update", () => {
     expect((await postUpdate({ version: "0.9.1" })).body.to).toBe("0.9.1");
   });
 
-  it.each<[string, unknown, string]>([
-    ["a tag name", { version: "latest" }, "must look like"],
-    ["an image", { version: "evil/x:1.0.0" }, "must look like"],
-    ["a line break", { version: "0.10.0\n" }, "must look like"],
-    ["a non-string", { version: 1 }, "Invalid request"],
-    ["an unpublished version", { version: "9.9.9" }, "not published"],
-    ["the running version", { version: "0.9.0" }, "not newer"],
-    ["an older version", { version: "0.8.0" }, "not newer"],
-  ])("rejects %s without side effects", async (_name, body, error) => {
-    const res = await postUpdate(body);
-    expect(res.status).toBe(400);
-    expect(res.body.error).toContain(error);
-    expect(calls).toEqual([]);
-    expect(existsSync(SYSTEM_DIR)).toBe(false);
-  });
+  it.each<[string, unknown, number, string]>([
+    ["a tag name", { version: "latest" }, 400, "must look like"],
+    ["an image", { version: "evil/x:1.0.0" }, 400, "must look like"],
+    ["a line break", { version: "0.10.0\n" }, 400, "must look like"],
+    ["a non-string", { version: 1 }, 422, "validation"],
+    ["an unpublished version", { version: "9.9.9" }, 400, "not published"],
+    ["the running version", { version: "0.9.0" }, 400, "not newer"],
+    ["an older version", { version: "0.8.0" }, 400, "not newer"],
+  ])(
+    "rejects %s without side effects",
+    async (_name, body, status, error) => {
+      const res = await postUpdate(body);
+      expect(res.status).toBe(status);
+      if (status === 422) expect(res.body.code).toBe(error);
+      else expect(res.body.detail).toContain(error);
+      expect(calls).toEqual([]);
+      expect(existsSync(SYSTEM_DIR)).toBe(false);
+    }
+  );
 
   it("rejects an update when there is no newer release", async () => {
     tags = ["0.9.0"];
@@ -570,7 +574,7 @@ describe("POST /api/system/update", () => {
       new Response(null, { status: 503 })) as unknown as typeof fetch;
     const res = await postUpdate({ version: "0.10.0" });
     expect(res.status).toBe(400);
-    expect(res.body.error).toContain("Registry responded with 503");
+    expect(res.body.detail).toContain("Registry responded with 503");
     expect(calls).toEqual([]);
   });
 
@@ -634,7 +638,7 @@ describe("POST /api/system/update", () => {
     const res = await postUpdate();
     expect(res.status).toBe(500);
     for (const reason of [...reasons, "Update it on the host instead"]) {
-      expect(res.body.error).toContain(reason);
+      expect(res.body.detail).toContain(reason);
     }
     expect(calls.some((call) => /^(pull|launch)/.test(call))).toBe(false);
     expect(existsSync(SYSTEM_DIR)).toBe(false);
@@ -780,8 +784,8 @@ describe("POST /api/system/update", () => {
       arrange();
       const res = await postUpdate();
       expect(res.status).toBe(500);
-      expect(res.body.error).toContain(reason);
-      expect(res.body.error).toContain("Update it on the host instead");
+      expect(res.body.detail).toContain(reason);
+      expect(res.body.detail).toContain("Update it on the host instead");
       expect(calls.some((call) => /^(pull|launch)/.test(call))).toBe(
         false
       );
@@ -796,7 +800,7 @@ describe("POST /api/system/update", () => {
     };
     const res = await postUpdate();
     expect(res.status).toBe(500);
-    expect(res.body.error).toContain("manifest unknown");
+    expect(res.body.detail).toContain("manifest unknown");
     expect(calls).not.toContain("launch");
     expect(readState()).toMatchObject({
       status: "failed",
@@ -814,7 +818,7 @@ describe("POST /api/system/update", () => {
       isReader(args)
         ? run(args)
         : { exitCode: 125, stdout: "", stderr: "no space left" };
-    expect((await postUpdate()).body.error).toContain("no space left");
+    expect((await postUpdate()).body.detail).toContain("no space left");
     expect(existsSync(join(SYSTEM_DIR, "update-0.10.0.env"))).toBe(false);
     expect(readState().status).toBe("failed");
   });

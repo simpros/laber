@@ -731,7 +731,7 @@ describe("restore flows", () => {
       "POST"
     );
     expect(refused.status).toBe(400);
-    expect(refused.json.error).toContain("restore");
+    expect(refused.json.detail).toContain("restore");
 
     const updated = await api(`/api/backups/jobs/${job.id}`, "PUT", {
       config: {
@@ -774,8 +774,8 @@ describe("restore flows", () => {
       "POST"
     );
     expect(refused.status).toBe(400);
-    expect(refused.json.error).toContain("sqlite");
-    expect(refused.json.error.toLowerCase()).toContain("manual");
+    expect(refused.json.detail).toContain("sqlite");
+    expect(refused.json.detail.toLowerCase()).toContain("manual");
   });
 
   it("rejects checksum mismatch, manifest mismatch and missing stack containers", async () => {
@@ -813,7 +813,7 @@ describe("restore flows", () => {
       "POST"
     );
     expect(tampered.status).toBe(400);
-    expect(tampered.json.error.toLowerCase()).toContain("checksum");
+    expect(tampered.json.detail.toLowerCase()).toContain("checksum");
     writeFileSync(archivePath, original);
 
     await api(`/api/backups/jobs/${job.id}`, "PUT", {
@@ -824,7 +824,7 @@ describe("restore flows", () => {
       "POST"
     );
     expect(mismatch.status).toBe(400);
-    expect(mismatch.json.error).toContain("stack");
+    expect(mismatch.json.detail).toContain("stack");
     await api(`/api/backups/jobs/${job.id}`, "PUT", { stackId: stack.id });
 
     dockerStub.listContainers = async () => [];
@@ -833,7 +833,7 @@ describe("restore flows", () => {
       "POST"
     );
     expect(missing.status).toBe(400);
-    expect(missing.json.error).toContain("has no containers");
+    expect(missing.json.detail).toContain("has no containers");
   });
 
   it("rejects concurrent restore and backup on the same stack", async () => {
@@ -986,7 +986,7 @@ describe("restore flows", () => {
       "POST"
     );
     expect(missing.status).toBe(404);
-    expect(missing.json.error).toContain("not found");
+    expect(missing.json.detail).toContain("not found");
     const download = await api(
       `/api/backups/artifacts/${artifact.id}/download`
     );

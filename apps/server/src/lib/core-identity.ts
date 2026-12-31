@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "fs";
 import { join } from "path";
 import { resolveDataDir } from "@laber/db/paths";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 
 export const CORE_PROJECT = "laber-core";
 export const TRAEFIK_CONTAINER = "laber-reverse-proxy";
@@ -21,7 +21,7 @@ export function hasCoreComposeFile(): boolean {
 
 export function requireCoreComposePath(): string {
   if (!hasCoreComposeFile()) {
-    throw new ValidationError(
+    throw new InputError(
       "Traefik has not been deployed yet. Deploy Traefik first."
     );
   }

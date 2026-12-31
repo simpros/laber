@@ -1,4 +1,4 @@
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 import {
   assertExtraNetworks,
   formatExtraNetworks,
@@ -27,7 +27,7 @@ function normalizeRootDomain(raw: string): string {
     value.length > 253 ||
     value.split(".").some((label) => !HOSTNAME_LABEL.test(label))
   ) {
-    throw new ValidationError("ROOT_DOMAIN must be a valid hostname");
+    throw new InputError("ROOT_DOMAIN must be a valid hostname");
   }
   return value;
 }

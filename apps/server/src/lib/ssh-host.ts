@@ -12,7 +12,7 @@ import { join, posix } from "path";
 import type { hosts } from "@laber/db";
 import { buildSshEnv } from "./compose-env";
 import { DATA_DIR } from "./config";
-import { ActionFailedError, ValidationError } from "./errors";
+import { ActionFailedError, InputError } from "./errors";
 import { isWithin } from "./path-confinement";
 
 export type HostRow = typeof hosts.$inferSelect;
@@ -62,9 +62,7 @@ const HOST_PATTERN = new RegExp(`^${HOST_LABEL}(?:\\.${HOST_LABEL})*$`);
 
 export function assertSshHost(value: string): string {
   if (value.length > 253 || !HOST_PATTERN.test(value)) {
-    throw new ValidationError(
-      "SSH host must be a DNS name or IPv4 address"
-    );
+    throw new InputError("SSH host must be a DNS name or IPv4 address");
   }
   return value;
 }
@@ -72,7 +70,7 @@ export function assertSshHost(value: string): string {
 export function assertSshUser(value: string): string {
   // A leading dash would let ssh read the destination as an option.
   if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(value)) {
-    throw new ValidationError(
+    throw new InputError(
       "SSH user may only contain letters, digits, dots, underscores and dashes, and cannot start with a dash"
     );
   }
@@ -81,7 +79,7 @@ export function assertSshUser(value: string): string {
 
 export function assertSshPort(value: number): number {
   if (!Number.isInteger(value) || value < 1 || value > 65535) {
-    throw new ValidationError("SSH port must be between 1 and 65535");
+    throw new InputError("SSH port must be between 1 and 65535");
   }
   return value;
 }
@@ -107,7 +105,7 @@ export function assertRemoteRoot(value: string): string {
     value.split("/").includes("..") ||
     posix.normalize(value) !== value
   ) {
-    throw new ValidationError(
+    throw new InputError(
       'Remote root must be a normalized absolute path without "..", "$", a backslash or a trailing slash, and cannot be "/"'
     );
   }
@@ -121,7 +119,7 @@ export function remotePath(
   const root = assertRemoteRoot(host.remoteRoot);
   const path = posix.join(root, ...segments);
   if (hasUnsafePathCharacter(path) || !isWithin(root, path)) {
-    throw new ValidationError(
+    throw new InputError(
       `Remote path ${JSON.stringify(path)} is outside the remote root`
     );
   }
@@ -130,7 +128,7 @@ export function remotePath(
 
 export function shellQuote(value: string): string {
   if (value.includes("\0")) {
-    throw new ValidationError("Remote argument contains a NUL byte");
+    throw new InputError("Remote argument contains a NUL byte");
   }
   // fish treats a backslash inside single quotes as an escape, so a quote is
   // spelled '"'"' to survive any login shell.

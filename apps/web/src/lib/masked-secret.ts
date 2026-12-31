@@ -38,20 +38,28 @@ export function maskedFromServer({
   hasValue?: boolean;
 }): SecrecyEntry {
   return isSecret
-    ? { value: "", hadValue: hasValue ?? false, dirty: false, secrecy: "secret" }
-    : { value: value ?? "", hadValue: false, dirty: false, secrecy: "plain" };
+    ? {
+        value: "",
+        hadValue: hasValue ?? false,
+        dirty: false,
+        secrecy: "secret",
+      }
+    : {
+        value: value ?? "",
+        hadValue: false,
+        dirty: false,
+        secrecy: "plain",
+      };
 }
 
 export function touchEntry<T extends MaskedSecretState>(
   entry: T,
-  value: string,
+  value: string
 ): T {
   return { ...entry, value, dirty: true };
 }
 
-export function undoSecretEntry<T extends SecrecyEntry>(
-  entry: T,
-): T {
+export function undoSecretEntry<T extends SecrecyEntry>(entry: T): T {
   return {
     ...entry,
     value: "",
@@ -62,12 +70,14 @@ export function undoSecretEntry<T extends SecrecyEntry>(
 
 export function undoPlainEntry<T extends MaskedSecretState>(
   entry: T,
-  serverValue: string,
+  serverValue: string
 ): T {
   return { ...entry, value: serverValue, dirty: false };
 }
 
-export function clearSecretEntry<T extends MaskedSecretState>(entry: T): T {
+export function clearSecretEntry<T extends MaskedSecretState>(
+  entry: T
+): T {
   return { ...entry, value: "", dirty: true };
 }
 
@@ -90,10 +100,11 @@ export function markSaved(entry: MaskedSecretState): MaskedSecretState {
 
 export function setRowSecret<T extends SecrecyEntry>(
   row: T,
-  next: boolean,
+  next: boolean
 ): T {
   if (next) {
-    if (row.secrecy === "demote-pending") return { ...row, secrecy: "secret" };
+    if (row.secrecy === "demote-pending")
+      return { ...row, secrecy: "secret" };
     if (row.secrecy === "plain" && row.value !== "" && !row.dirty) {
       return { ...row, secrecy: "secret", dirty: true };
     }
@@ -105,9 +116,7 @@ export function setRowSecret<T extends SecrecyEntry>(
   return { ...row, secrecy: "plain" };
 }
 
-export function markMixedSaved<T extends SecrecyEntry>(
-  entry: T,
-): T {
+export function markMixedSaved<T extends SecrecyEntry>(entry: T): T {
   return chromeIsSecret(entry)
     ? { ...entry, ...markSaved(entry) }
     : { ...entry, dirty: false };
@@ -116,7 +125,7 @@ export function markMixedSaved<T extends SecrecyEntry>(
 export function mergeServerEntries<T extends SecrecyEntry>(
   local: T[],
   server: T[],
-  keyOf: (entry: T) => string,
+  keyOf: (entry: T) => string
 ): T[] {
   const serverByKey = new Map(server.map((s) => [keyOf(s), s]));
   const localKeys = new Set(local.map(keyOf));

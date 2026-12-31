@@ -39,13 +39,31 @@ beforeEach(() => {
     requests.push({ method: request.method, path, body });
     if (path === "/api/core/dynamic") {
       return listError
-        ? Response.json({ error: listError }, { status: 500 })
+        ? Response.json(
+            {
+              type: "INTERNAL_ERROR",
+              code: "INTERNAL_ERROR",
+              title: "Internal Server Error",
+              status: 500,
+              detail: listError,
+            },
+            { status: 500 }
+          )
         : Response.json({ files: [...files.keys()].map(entry) });
     }
     const name = decodeURIComponent(path.split("/").pop()!);
     if (request.method === "PUT") {
       if (putError) {
-        return Response.json({ error: putError }, { status: 400 });
+        return Response.json(
+          {
+            type: "VALIDATION",
+            code: "VALIDATION",
+            title: "Bad Request",
+            status: 400,
+            detail: putError,
+          },
+          { status: 400 }
+        );
       }
       files.set(name, (JSON.parse(body) as { content: string }).content);
       return Response.json({ file: entry(name) });

@@ -14,7 +14,7 @@ import {
   loadComposeDocument,
 } from "../../src/lib/compose-parse";
 import { extractNetworkName } from "../../src/lib/compose-services";
-import { ValidationError } from "../../src/lib/errors";
+import { InputError } from "../../src/lib/errors";
 
 describe("extractNetworkName", () => {
   it("returns undefined when no networks defined", () => {
@@ -143,7 +143,7 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
       "",
     ].join("\n");
     expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
-      ValidationError
+      InputError
     );
   });
 
@@ -159,7 +159,7 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
       "",
     ].join("\n");
     expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
-      ValidationError
+      InputError
     );
   });
 
@@ -176,7 +176,7 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
       "",
     ].join("\n");
     expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
-      ValidationError
+      InputError
     );
   });
 
@@ -232,7 +232,7 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
       "",
     ].join("\n");
     expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
-      ValidationError
+      InputError
     );
   });
 
@@ -270,7 +270,7 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
       "",
     ].join("\n");
     expect(() => parseComposeDocument(content, COMPOSE_PATH)).toThrow(
-      ValidationError
+      InputError
     );
   });
 
@@ -303,10 +303,10 @@ describe("parseComposeDocument secret refs (via the one gate)", () => {
 
       expect(() =>
         parseComposeDocument(content("./linked/target.txt"), composePath)
-      ).toThrow(ValidationError);
+      ).toThrow(InputError);
       expect(() =>
         parseComposeDocument(content("./leaf.txt"), composePath)
-      ).toThrow(ValidationError);
+      ).toThrow(InputError);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -323,9 +323,7 @@ describe("parseComposeDocument", () => {
   });
 
   it("rejects YAML syntax errors", () => {
-    expect(() => parseComposeDocument("{unclosed: [")).toThrow(
-      ValidationError
-    );
+    expect(() => parseComposeDocument("{unclosed: [")).toThrow(InputError);
   });
 
   it("rejects documents without a services section", () => {
@@ -337,13 +335,13 @@ describe("parseComposeDocument", () => {
   it("rejects non-object services", () => {
     expect(() =>
       parseComposeDocument("services: just-a-string\n")
-    ).toThrow(ValidationError);
+    ).toThrow(InputError);
   });
 
   it("rejects non-object service entries", () => {
     expect(() =>
       parseComposeDocument("services:\n  web: just-a-string\n")
-    ).toThrow(ValidationError);
+    ).toThrow(InputError);
   });
 
   it("rejects malformed secrets envelopes the save gate must catch", () => {
@@ -444,13 +442,13 @@ describe("loadComposeDocument", () => {
     expect(doc.services.web.image).toBe("nginx:latest");
   });
 
-  it("throws a ValidationError for a missing services section", () => {
+  it("throws a InputError for a missing services section", () => {
     const filePath = join(tempDir, "docker-compose.yaml");
     writeFileSync(filePath, "version: '3'\n", "utf-8");
 
     expect(() =>
       loadComposeDocument(filePath, { rootDir: tempDir })
-    ).toThrow(ValidationError);
+    ).toThrow(InputError);
   });
 
   it("rejects a compose file symlink escaping the root", () => {
@@ -463,7 +461,7 @@ describe("loadComposeDocument", () => {
 
       expect(() =>
         loadComposeDocument(link, { rootDir: tempDir })
-      ).toThrow(ValidationError);
+      ).toThrow(InputError);
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
     }

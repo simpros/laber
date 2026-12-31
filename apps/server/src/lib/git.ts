@@ -13,7 +13,7 @@ import { tmpdir } from "os";
 import { errorMessage } from "@laber/logging";
 import { buildGitEnv } from "./compose-env";
 import { confineComposePath } from "./path-confinement";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 
 const SSH_OPTIONS = { unsafe: { allowUnsafeSshCommand: true } };
 
@@ -192,7 +192,7 @@ export function isValidCommitSha(value: unknown): value is string {
 
 export function assertCommitSha(value: string): string {
   if (!isValidCommitSha(value)) {
-    throw new ValidationError(
+    throw new InputError(
       `Invalid commit SHA: expected a 40-character hexadecimal commit hash`
     );
   }
@@ -310,7 +310,7 @@ export async function fetchPinnedCommit(
     });
   }
   if (!(await hasCommit(repoDir, sha))) {
-    throw new ValidationError(
+    throw new InputError(
       `Commit ${sha} could not be fetched from the repository (unknown commit or fetch failed)`
     );
   }
@@ -336,7 +336,7 @@ export async function materializeCommitTree(
   try {
     const read = await runGit(repoDir, ["read-tree", sha], env);
     if (!read.ok) {
-      throw new ValidationError(
+      throw new InputError(
         `Could not read commit ${sha} tree: ${read.stderr.trim() || read.stdout.trim()}`
       );
     }
@@ -346,7 +346,7 @@ export async function materializeCommitTree(
       env
     );
     if (!checkout.ok) {
-      throw new ValidationError(
+      throw new InputError(
         `Could not materialize commit ${sha}: ${checkout.stderr.trim() || checkout.stdout.trim()}`
       );
     }

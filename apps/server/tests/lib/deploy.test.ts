@@ -7,7 +7,7 @@ import {
   deployStack,
   escapeEnvValue,
 } from "../../src/lib/deploy";
-import { ValidationError } from "../../src/lib/errors";
+import { InputError } from "../../src/lib/errors";
 import { dockerStub, resetDockerStub } from "../docker-stub";
 
 afterEach(() => {
@@ -58,7 +58,7 @@ describe("assertValidEnvKey", () => {
 
   it("rejects keys that could inject env-file entries", () => {
     for (const key of ["", "1FOO", "A-B", "A B", "A\nB=INJECT", "A=B"]) {
-      expect(() => assertValidEnvKey(key)).toThrow(ValidationError);
+      expect(() => assertValidEnvKey(key)).toThrow(InputError);
     }
   });
 });
@@ -77,7 +77,7 @@ describe("deployStack env-file validation", () => {
         envVars: { "BAD\nKEY": "value" },
         projectName: "probe",
       })
-    ).rejects.toThrow(ValidationError);
+    ).rejects.toThrow(InputError);
     expect(ran).toBe(false);
   });
 
@@ -101,7 +101,7 @@ describe("deployStack env-file validation", () => {
         envVars: {},
         projectName: "probe",
       })
-    ).rejects.toThrow(ValidationError);
+    ).rejects.toThrow(InputError);
     expect(ran).toBe(false);
   });
 

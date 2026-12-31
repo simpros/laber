@@ -16,7 +16,7 @@ import {
   type StackContext,
 } from "./stack-context";
 import { pruneUnreferencedPinTrees } from "./stack-pins";
-import { NotFoundError, ValidationError } from "./errors";
+import { NotFoundError, InputError } from "./errors";
 import { remoteSecretPath, trackedStackFiles } from "./remote-stack";
 import type { HostRow } from "./ssh-host";
 import { managedSecretPathsFor } from "./stack-secret-files";
@@ -67,7 +67,7 @@ export async function resolveStackDeployInputsFor(
       .filter((d) => (secretMap.get(d.name) ?? "") === "")
       .map((d) => d.name);
     if (missing.length > 0) {
-      throw new ValidationError(
+      throw new InputError(
         `Cannot deploy: missing values for secret(s): ${missing.join(", ")}`
       );
     }

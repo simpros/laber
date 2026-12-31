@@ -10,7 +10,7 @@ import {
   sep,
 } from "path";
 import { errorMessage } from "@laber/logging";
-import { ValidationError } from "./errors";
+import { InputError } from "./errors";
 
 const DEFAULT_SECRET_FILE_ROOTS = ["/opt/stacks"];
 
@@ -49,7 +49,7 @@ function canonicalPath(path: string): string {
       stats = lstatSync(current);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new ValidationError(
+        throw new InputError(
           `Cannot inspect path "${path}": ${errorMessage(e)}`
         );
       }
@@ -64,9 +64,7 @@ function canonicalPath(path: string): string {
         const target = realpathSync(current);
         return suffix.length > 0 ? join(target, ...suffix) : target;
       } catch {
-        throw new ValidationError(
-          `Path "${path}" contains a dangling symlink`
-        );
+        throw new InputError(`Path "${path}" contains a dangling symlink`);
       }
     }
     const real = realpathSync(current);
@@ -94,14 +92,14 @@ export function confineSecretFile(
     isWithin(root, candidate)
   );
   if (!lexicalRoot) {
-    throw new ValidationError(
+    throw new InputError(
       `secret file path "${rawFile}" is outside the allowed roots`
     );
   }
   const realRoot = canonicalPath(lexicalRoot);
   const realCandidate = canonicalPath(candidate);
   if (!isWithin(realRoot, realCandidate)) {
-    throw new ValidationError(
+    throw new InputError(
       `secret file path "${rawFile}" resolves outside the allowed roots`
     );
   }
@@ -115,14 +113,14 @@ export function confineComposePath(
   const candidate = resolve(composePath);
   const root = resolve(rootDir);
   if (!isWithin(root, candidate)) {
-    throw new ValidationError(
+    throw new InputError(
       `Compose file path "${composePath}" is outside the repository root`
     );
   }
   const realRoot = canonicalPath(root);
   const realCandidate = canonicalPath(candidate);
   if (!isWithin(realRoot, realCandidate)) {
-    throw new ValidationError(
+    throw new InputError(
       `Compose file path "${composePath}" resolves outside the repository root`
     );
   }

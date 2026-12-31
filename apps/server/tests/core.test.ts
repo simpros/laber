@@ -114,7 +114,7 @@ describe("PUT /api/core/config", () => {
     const bad = await app.handle(
       jsonReq("/api/core/config", "PUT", { NOPE: "x" }, cookie)
     );
-    expect(bad.status).toBe(400);
+    expect(bad.status).toBe(422);
 
     await app.handle(
       jsonReq(
@@ -193,8 +193,8 @@ describe("PUT /api/core/config with EXTRA_NETWORKS", () => {
       )
     );
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("Invalid network name");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("Invalid network name");
   });
 
   it("writes the extra networks into the deployed core compose", async () => {
@@ -237,8 +237,8 @@ describe("POST /api/core/deploy|stop|restart", () => {
       jsonReq("/api/core/deploy", "POST", {}, cookie)
     );
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("required");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("required");
   });
 
   it("deploys, stops and restarts with docker stubbed", async () => {
@@ -306,9 +306,9 @@ describe("POST /api/core/deploy|stop|restart", () => {
       jsonReq("/api/core/deploy", "POST", {}, cookie)
     );
     expect(res.status).toBe(500);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("Deploying Traefik failed");
-    expect(body.error).not.toContain("core blew up");
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("Deploying Traefik failed");
+    expect(body.detail).not.toContain("core blew up");
 
     const logs = await db
       .select()
@@ -433,7 +433,7 @@ describe("POST /api/core/start|pull", () => {
     };
     const res = await post("start");
     expect(res.status).toBe(500);
-    expect(((await res.json()) as { error: string }).error).toBe(
+    expect(((await res.json()) as { detail: string }).detail).toBe(
       "Starting Traefik failed"
     );
     expect(envPath).not.toBe("");
@@ -446,7 +446,7 @@ describe("POST /api/core/start|pull", () => {
   it("validates the config before starting", async () => {
     const res = await post("start");
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toContain(
+    expect(((await res.json()) as { detail: string }).detail).toContain(
       "required"
     );
     expect(calls).toEqual([]);
@@ -472,7 +472,7 @@ describe("POST /api/core/start|pull", () => {
     for (const action of ["start", "pull"] as const) {
       const res = await post(action);
       expect(res.status).toBe(400);
-      expect(((await res.json()) as { error: string }).error).toContain(
+      expect(((await res.json()) as { detail: string }).detail).toContain(
         "Deploy Traefik first"
       );
     }
@@ -578,7 +578,10 @@ describe("GET /api/core/logs", () => {
       const res = await get(query);
       expect(res.status).toBe(404);
       expect(await res.json()).toMatchObject({
-        error: "No Traefik container found",
+        type: "NOT_FOUND",
+        code: "NOT_FOUND",
+        status: 404,
+        detail: "No Traefik container found",
       });
     }
   });

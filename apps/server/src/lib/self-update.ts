@@ -18,11 +18,7 @@ import { spawnDocker } from "./docker-cli";
 import { DATA_DIR } from "./config";
 import { inspectContainer, pullImage } from "./docker-engine";
 import { serializeEnvFile } from "./env-file";
-import {
-  ActionFailedError,
-  ConflictError,
-  ValidationError,
-} from "./errors";
+import { ActionFailedError, ConflictError, InputError } from "./errors";
 import { isRecord } from "./is-record";
 import { isWithin } from "./path-confinement";
 import {
@@ -114,31 +110,29 @@ async function resolveTarget(
   current: string
 ): Promise<string> {
   if (requested !== undefined && !RELEASE_TAG.test(requested)) {
-    throw new ValidationError("The version must look like 1.2.3");
+    throw new InputError("The version must look like 1.2.3");
   }
   let tags: string[];
   try {
     tags = await fetchReleaseTags();
   } catch (e) {
-    throw new ValidationError(
+    throw new InputError(
       `Cannot confirm the version is published: ${describeRegistryFailure(e)}`
     );
   }
   const target = requested ?? pickLatestRelease(tags);
-  if (!target) throw new ValidationError("No published release found");
+  if (!target) throw new InputError("No published release found");
   if (!tags.includes(target)) {
-    throw new ValidationError(`Version ${target} is not published`);
+    throw new InputError(`Version ${target} is not published`);
   }
   let newer: boolean;
   try {
     newer = Bun.semver.order(target, current) > 0;
   } catch {
-    throw new ValidationError(
-      "The running version is not a release version"
-    );
+    throw new InputError("The running version is not a release version");
   }
   if (!newer) {
-    throw new ValidationError(
+    throw new InputError(
       `Version ${target} is not newer than the running ${current}`
     );
   }

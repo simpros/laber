@@ -141,7 +141,13 @@ export function previewFetcher(mode: string | null) {
     const request = new Request(input, init);
     if (request.method !== "GET") {
       return Response.json(
-        { error: "Preview data is read-only" },
+        {
+          type: "FORBIDDEN",
+          code: "FORBIDDEN",
+          title: "Forbidden",
+          status: 403,
+          detail: "Preview data is read-only",
+        },
         { status: 403 }
       );
     }
@@ -176,7 +182,16 @@ export function previewFetcher(mode: string | null) {
       (s) => `/api/stacks/${s.name}` === decodeURI(path)
     );
     if (!target)
-      return Response.json({ error: "Stack not found" }, { status: 404 });
+      return Response.json(
+        {
+          type: "NOT_FOUND",
+          code: "NOT_FOUND",
+          title: "Not Found",
+          status: 404,
+          detail: "Stack not found",
+        },
+        { status: 404 }
+      );
     return Response.json({
       stack: target,
       pin: null,

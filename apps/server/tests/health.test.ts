@@ -19,7 +19,16 @@ describe("GET /health", () => {
     try {
       const res = await app.handle(req("/health"));
       expect(res.status).toBe(503);
-      expect(await res.json()).toEqual({ status: "error" });
+      expect(res.headers.get("content-type")).toBe(
+        "application/problem+json"
+      );
+      expect(await res.json()).toEqual({
+        type: "SERVICE_UNAVAILABLE",
+        code: "SERVICE_UNAVAILABLE",
+        title: "Service Unavailable",
+        status: 503,
+        detail: "Database unavailable",
+      });
     } finally {
       db.select = select;
     }

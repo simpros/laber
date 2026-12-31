@@ -9,7 +9,7 @@ import {
 } from "./compose-cli";
 import { ensureNetwork, connectTraefikToNetwork } from "./docker-engine";
 import { serializeEnvFile } from "./env-file";
-import { ActionFailedError, ValidationError } from "./errors";
+import { ActionFailedError, InputError } from "./errors";
 import { runLoggedAction, type ActionIdentity } from "./logged-action";
 import type { SecretDefinition } from "./compose-parse";
 import {
@@ -237,7 +237,7 @@ export async function deployStack(
   options: DeployOptions
 ): Promise<{ output: string }> {
   if ((options.composeSecrets?.length ?? 0) > 0 && !options.stackId) {
-    throw new ValidationError(
+    throw new InputError(
       "Cannot deploy: compose secrets require a stackId"
     );
   }

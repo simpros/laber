@@ -279,7 +279,7 @@ describe("backup configuration API", () => {
       { config: null }
     );
     expect(nullConfig.status).toBe(400);
-    expect(nullConfig.json.error).toContain("JSON object");
+    expect(nullConfig.json.detail).toContain("JSON object");
 
     const updated = await api(`/api/backups/destinations/${id}`, "PUT", {
       name: "renamed-local",
@@ -308,7 +308,7 @@ describe("backup configuration API", () => {
       config: {},
     });
     expect(unknown.status).toBe(400);
-    expect(unknown.json.error).toContain("Unknown backup recipe");
+    expect(unknown.json.detail).toContain("Unknown backup recipe");
 
     const badPath = await api("/api/backups/jobs", "POST", {
       name: "bad-path",
@@ -316,7 +316,7 @@ describe("backup configuration API", () => {
       config: { container: "grafana-1", paths: ["/etc/../secret"] },
     });
     expect(badPath.status).toBe(400);
-    expect(badPath.json.error).toContain("Invalid config");
+    expect(badPath.json.detail).toContain("Invalid config");
 
     const traversal = await api("/api/backups/jobs", "POST", {
       name: "bad-name",
@@ -353,7 +353,7 @@ describe("backup configuration API", () => {
       config: { volume: "bad volume name" },
     });
     expect(invalidUpdate.status).toBe(400);
-    expect(invalidUpdate.json.error).toContain("Invalid config");
+    expect(invalidUpdate.json.detail).toContain("Invalid config");
 
     const removed = await api(`/api/backups/jobs/${id}`, "DELETE");
     expect(removed.status).toBe(200);
@@ -1549,7 +1549,7 @@ describe("backup runs", () => {
     expect(first.status).toBe(201);
     const second = await api(`/api/backups/jobs/${job.id}/run`, "POST");
     expect(second.status).toBe(409);
-    expect(second.json.error).toContain("already in progress");
+    expect(second.json.detail).toContain("already in progress");
 
     releaseExec({ exitCode: 0, output: "done" });
     const finished = await waitRun(first.json.run.id);
@@ -1879,7 +1879,7 @@ describe("backup scheduling", () => {
       schedule: "bad cron",
     });
     expect(invalidCreate.status).toBe(400);
-    expect(invalidCreate.json.error).toContain("bad cron");
+    expect(invalidCreate.json.detail).toContain("bad cron");
     expect(fake.active()).toHaveLength(2);
 
     const aHandle = fake.entries.find(
@@ -1901,7 +1901,7 @@ describe("backup scheduling", () => {
       schedule: "61 * * * *",
     });
     expect(invalidUpdate.status).toBe(400);
-    expect(invalidUpdate.json.error).toContain("61 * * * *");
+    expect(invalidUpdate.json.detail).toContain("61 * * * *");
     expect(
       fake
         .active()
@@ -2508,8 +2508,8 @@ describe("pre-deploy backups", () => {
     const run = runs.json.runs[0];
     expect(run.trigger).toBe("pre-deploy");
     expect(run.status).toBe("error");
-    expect(deploy.json.error).toContain("predeploy-fail-backup");
-    expect(deploy.json.error).toContain(run.id);
+    expect(deploy.json.detail).toContain("predeploy-fail-backup");
+    expect(deploy.json.detail).toContain(run.id);
     const logs = await db
       .select()
       .from(deploymentLogs)
@@ -2673,7 +2673,7 @@ describe("pre-deploy backups", () => {
     expect(outcome.kind).toBe("deploy");
     if (outcome.kind === "deploy") {
       expect(outcome.res.status).toBeGreaterThanOrEqual(400);
-      expect(outcome.res.json.error).toContain("predeploy-lock-backup");
+      expect(outcome.res.json.detail).toContain("predeploy-lock-backup");
     }
     const finished = await waitRun(started.id);
     expect(finished.status).toBe("success");
