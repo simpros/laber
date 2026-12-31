@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { ValidationError } from "../../errors";
+import { isRecord } from "../../is-record";
 import { assertContainerPath } from "../archive";
 
 function isValidContainerPath(value: string): boolean {
@@ -103,11 +104,7 @@ export function parseRecipeConfig<TSchema extends v.GenericSchema>(
   input: unknown,
   recipeKind: string
 ): v.InferOutput<TSchema> {
-  if (
-    typeof input !== "object" ||
-    input === null ||
-    Array.isArray(input)
-  ) {
+  if (!isRecord(input)) {
     throw new ValidationError(
       `Config for recipe "${recipeKind}" must be a JSON object`
     );

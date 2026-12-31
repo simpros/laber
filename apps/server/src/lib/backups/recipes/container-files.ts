@@ -8,58 +8,20 @@ import {
   inspectTarFile,
   type BackupFile,
 } from "../archive";
-import type { BackupRecipe, BackupRecipeContext } from "../types";
+import type { BackupRecipe } from "../types";
 import {
   containerName,
   containerNameList,
   containerPathList,
   parseRecipeConfig,
 } from "./schema";
+import { withStoppedContainers } from "./with-stopped-containers";
 
 const configSchema = v.object({
   container: containerName("Container"),
   paths: containerPathList("Path"),
   stop: containerNameList("Stop container"),
 });
-
-async function stopContainers<T>(
-  ctx: BackupRecipeContext,
-  containers: string[],
-  fn: () => Promise<T>
-): Promise<T> {
-  const stopped: string[] = [];
-  let result: T | undefined;
-  let failure: unknown;
-  try {
-    for (const container of containers) {
-      ctx.log(`Stopping container ${container}...\n`);
-      const wasStopped = await ctx.docker.stop(container);
-      if (wasStopped !== false) stopped.push(container);
-    }
-    result = await fn();
-  } catch (error) {
-    failure = error;
-  } finally {
-    for (const container of stopped.reverse()) {
-      ctx.log(`Starting container ${container}...\n`);
-      try {
-        await ctx.docker.start(container);
-      } catch (error) {
-        if (failure === undefined) {
-          failure = new ActionFailedError(
-            `Failed to restart container ${container}: ${errorMessage(error)}`
-          );
-        } else {
-          ctx.log(
-            `Warning: failed to restart ${container}: ${errorMessage(error)}\n`
-          );
-        }
-      }
-    }
-  }
-  if (failure !== undefined) throw failure;
-  return result as T;
-}
 
 export const containerFilesRecipe: BackupRecipe = {
   kind: "container-files",
@@ -95,41 +57,51 @@ export const containerFilesRecipe: BackupRecipe = {
     parseRecipeConfig(configSchema, input, "container-files"),
   async backup(ctx) {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
-    return stopContainers(ctx, config.stop, async () => {
-      const files: BackupFile[] = [];
-      for (const [index, containerPath] of config.paths.entries()) {
-        if (ctx.signal.aborted) throw new Error("Backup aborted");
-        ctx.log(
-          `Capturing ${containerPath} from ${config.container}...\n`
-        );
-        const destPath = join(ctx.workDir, `path-${index}.tar`);
-        try {
-          await ctx.docker.getArchive(
-            config.container,
-            containerPath,
-            destPath
+    const captured = await withStoppedContainers(
+      ctx,
+      config.stop,
+      async () => {
+        const items: Array<{ containerPath: string; destPath: string }> =
+          [];
+        for (const [index, containerPath] of config.paths.entries()) {
+          if (ctx.signal.aborted) throw new Error("Backup aborted");
+          ctx.log(
+            `Capturing ${containerPath} from ${config.container}...\n`
           );
-        } catch (error) {
-          throw new ActionFailedError(
-            `Could not read ${containerPath} from ${config.container}: ${errorMessage(error)}`
-          );
+          const destPath = join(ctx.workDir, `path-${index}.tar`);
+          try {
+            await ctx.docker.getArchive(
+              config.container,
+              containerPath,
+              destPath
+            );
+          } catch (error) {
+            throw new ActionFailedError(
+              `Could not read ${containerPath} from ${config.container}: ${errorMessage(error)}`
+            );
+          }
+          items.push({ containerPath, destPath });
         }
-        const inspected = await inspectTarFile(destPath);
-        if (inspected.entries === 0) {
-          throw new ActionFailedError(
-            `Path ${containerPath} produced no files in ${config.container}`
-          );
-        }
-        ctx.log(
-          `Captured ${inspected.entries} entry(ies) from ${containerPath}\n`
-        );
-        files.push({
-          name: containerArchiveEntryName(containerPath),
-          path: destPath,
-        });
+        return items;
       }
-      return { files };
-    });
+    );
+    const files: BackupFile[] = [];
+    for (const { containerPath, destPath } of captured) {
+      const inspected = await inspectTarFile(destPath);
+      if (inspected.entries === 0) {
+        throw new ActionFailedError(
+          `Path ${containerPath} produced no files in ${config.container}`
+        );
+      }
+      ctx.log(
+        `Captured ${inspected.entries} entry(ies) from ${containerPath}\n`
+      );
+      files.push({
+        name: containerArchiveEntryName(containerPath),
+        path: destPath,
+      });
+    }
+    return { files };
   },
   async restore(ctx) {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
@@ -144,14 +116,7 @@ export const containerFilesRecipe: BackupRecipe = {
         `No stop containers configured; stopping target container ${config.container} while restoring.\n`
       );
     }
-    const stopped: string[] = [];
-    let failure: unknown;
-    try {
-      for (const container of stopList) {
-        ctx.log(`Stopping container ${container}...\n`);
-        const wasStopped = await ctx.docker.stop(container);
-        if (wasStopped !== false) stopped.push(container);
-      }
+    await withStoppedContainers(ctx, stopList, async () => {
       for (const containerPath of config.paths) {
         if (ctx.signal.aborted) throw new Error("Restore aborted");
         const entry = containerArchiveEntryName(containerPath);
@@ -170,26 +135,6 @@ export const containerFilesRecipe: BackupRecipe = {
           tarPath
         );
       }
-    } catch (error) {
-      failure = error;
-    } finally {
-      for (const container of stopped.reverse()) {
-        ctx.log(`Starting container ${container}...\n`);
-        try {
-          await ctx.docker.start(container);
-        } catch (error) {
-          if (failure === undefined) {
-            failure = new ActionFailedError(
-              `Failed to restart container ${container}: ${errorMessage(error)}`
-            );
-          } else {
-            ctx.log(
-              `Warning: failed to restart ${container}: ${errorMessage(error)}\n`
-            );
-          }
-        }
-      }
-    }
-    if (failure !== undefined) throw failure;
+    });
   },
 };

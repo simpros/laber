@@ -1,15 +1,13 @@
 import {
-  chmodSync,
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "fs";
-import { basename, join, resolve } from "path";
+import { basename, join } from "path";
+import { nanoid } from "nanoid";
 import {
   db,
   backupJobs,
@@ -21,17 +19,12 @@ import {
   stacks,
   type BackupRunTrigger,
 } from "@laber/db";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { errorMessage, getLogger } from "@laber/logging";
 import { getBackupsRoot, getBackupsTmpRoot } from "../config";
-import {
-  getContainerArchive,
-  listContainersSoft,
-  startContainer,
-  stopContainer,
-} from "../docker-engine";
+import { listContainersSoft, startContainer } from "../docker-engine";
 import { ConflictError, NotFoundError, ValidationError } from "../errors";
-import { isWithin } from "../path-confinement";
+import { isRecord } from "../is-record";
 import { appendOutput, createActivity, finishActivity } from "../activity";
 import { getStackAndRepo } from "../stack-context";
 import { getLaberVersion } from "../version";
@@ -45,13 +38,8 @@ import {
   type ArchiveEntryInput,
   type BackupFile,
 } from "./archive";
-import {
-  captureVolumeArchive,
-  execInContainer,
-  putContainerArchive,
-  restoreVolumeArchive,
-  volumeExists,
-} from "./docker-cli";
+import { createDockerHelpers, isDockerNotFound } from "./docker-helpers";
+import { ensurePrivateDir } from "./fs";
 import { getRecipe, validateRecipeConfig } from "./recipes";
 import { pruneRetainedArtifacts } from "./retention";
 import {
@@ -72,6 +60,7 @@ import {
   testDestination,
   uploadToDestination,
 } from "./destinations";
+import { localPath } from "./destinations/local";
 import {
   toWireBackupDestination,
   toWireBackupJob,
@@ -99,29 +88,6 @@ type ActiveRestore = {
 };
 const activeRestores = new Map<string, ActiveRestore>();
 
-function ensurePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-}
-
-function isDockerNotModified(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "statusCode" in error &&
-    (error as { statusCode?: unknown }).statusCode === 304
-  );
-}
-
-function isDockerNotFound(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "statusCode" in error &&
-    (error as { statusCode?: unknown }).statusCode === 404
-  );
-}
-
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -130,18 +96,48 @@ function parseJson(text: string): unknown {
   }
 }
 
+type DbWriter = Pick<typeof db, "update">;
+
+function finishRun(
+  executor: DbWriter,
+  runId: string,
+  fields: {
+    status: "success" | "error";
+    error: string | null;
+    log: string;
+  }
+): void {
+  executor
+    .update(backupRuns)
+    .set({ ...fields, finishedAt: new Date() })
+    .where(eq(backupRuns.id, runId))
+    .run();
+}
+
+function finishRestore(
+  executor: DbWriter,
+  restoreId: string,
+  fields: {
+    status: "success" | "error";
+    error: string | null;
+    log: string;
+  }
+): void {
+  executor
+    .update(backupRestores)
+    .set({ ...fields, finishedAt: new Date() })
+    .where(eq(backupRestores.id, restoreId))
+    .run();
+}
+
 function asConfigObject(
   value: unknown,
   label: string
 ): Record<string, unknown> {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value)
-  ) {
+  if (!isRecord(value)) {
     throw new ValidationError(`${label} must be a JSON object`);
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 export function validateJobName(raw: string): string {
@@ -524,6 +520,36 @@ async function loadJobDestinations(
   return byJob;
 }
 
+async function loadLastRuns(
+  jobIds: string[]
+): Promise<Map<string, RunRow>> {
+  if (jobIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      id: backupRuns.id,
+      jobId: backupRuns.jobId,
+      trigger: backupRuns.trigger,
+      status: backupRuns.status,
+      error: backupRuns.error,
+      startedAt: backupRuns.startedAt,
+      finishedAt: backupRuns.finishedAt,
+    })
+    .from(backupRuns)
+    .where(
+      and(
+        inArray(backupRuns.jobId, jobIds),
+        sql`${backupRuns.id} = (
+          SELECT id FROM backup_runs
+          WHERE job_id = ${backupRuns.jobId}
+          ORDER BY started_at DESC
+          LIMIT 1
+        )`
+      )
+    );
+  // The job list only renders run status and timestamps, never the log.
+  return new Map(rows.map((run) => [run.jobId, { ...run, log: "" }]));
+}
+
 export async function listBackupJobs(): Promise<{
   jobs: BackupJobWire[];
 }> {
@@ -536,14 +562,7 @@ export async function listBackupJobs(): Promise<{
     .from(backupJobs)
     .leftJoin(stacks, eq(backupJobs.stackId, stacks.id))
     .orderBy(backupJobs.createdAt);
-  const runs = await db
-    .select()
-    .from(backupRuns)
-    .orderBy(desc(backupRuns.startedAt));
-  const lastRunByJob = new Map<string, RunRow>();
-  for (const run of runs) {
-    if (!lastRunByJob.has(run.jobId)) lastRunByJob.set(run.jobId, run);
-  }
+  const lastRunByJob = await loadLastRuns(rows.map((row) => row.job.id));
   const destinationsByJob = await loadJobDestinations(
     rows.map((row) => row.job.id)
   );
@@ -568,12 +587,7 @@ export async function getBackupJob(id: string): Promise<BackupJobWire> {
     .where(eq(backupJobs.id, id))
     .limit(1);
   if (!row) throw new NotFoundError("Backup job not found");
-  const [lastRun] = await db
-    .select()
-    .from(backupRuns)
-    .where(eq(backupRuns.jobId, id))
-    .orderBy(desc(backupRuns.startedAt))
-    .limit(1);
+  const lastRun = (await loadLastRuns([id])).get(id) ?? null;
   const destinationsByJob = await loadJobDestinations([id]);
   return toWireBackupJob(row.job, {
     stackName: row.stackName ?? null,
@@ -684,7 +698,7 @@ export async function updateBackupJob(
     nextDestinationIdsRaw !== undefined
       ? await validateDestinationIds(nextDestinationIdsRaw)
       : undefined;
-  const [updated] = await db
+  await db
     .update(backupJobs)
     .set({
       name: nextName,
@@ -711,9 +725,7 @@ export async function updateBackupJob(
           : existing.backupContinueOnFailure,
       updatedAt: new Date(),
     })
-    .where(eq(backupJobs.id, id))
-    .returning();
-  void updated;
+    .where(eq(backupJobs.id, id));
   if (nextDestinationIds !== undefined) {
     db.transaction((tx) => {
       tx.delete(backupJobDestinations)
@@ -780,10 +792,19 @@ export async function listBackupRuns(
     .from(backupRuns)
     .where(jobId ? eq(backupRuns.jobId, jobId) : undefined)
     .orderBy(desc(backupRuns.startedAt));
-  const artifacts = await db
-    .select()
-    .from(backupArtifacts)
-    .orderBy(backupArtifacts.createdAt);
+  const artifacts =
+    runs.length > 0
+      ? await db
+          .select()
+          .from(backupArtifacts)
+          .where(
+            inArray(
+              backupArtifacts.runId,
+              runs.map((run) => run.id)
+            )
+          )
+          .orderBy(backupArtifacts.createdAt)
+      : [];
   const byRun = new Map<string, ArtifactRow[]>();
   for (const artifact of artifacts) {
     const list = byRun.get(artifact.runId) ?? [];
@@ -867,40 +888,22 @@ async function executeBackupRun(
   }
 
   const containers = stack ? await listContainersSoft(stack.name) : [];
-  const linkedDestinations = await db
-    .select({ destination: backupDestinations })
-    .from(backupJobDestinations)
-    .innerJoin(
-      backupDestinations,
-      eq(backupJobDestinations.destinationId, backupDestinations.id)
-    )
-    .where(eq(backupJobDestinations.jobId, job.id))
-    .orderBy(backupDestinations.createdAt, backupDestinations.name);
+  const destinationsByJob = await loadJobDestinations([job.id]);
+  const linkedDestinations = destinationsByJob.get(job.id) ?? [];
   const destinations: DestinationRow[] =
     linkedDestinations.length > 0
-      ? linkedDestinations.map((row) => row.destination)
+      ? linkedDestinations
       : [await ensureLocalDestination()];
 
   const tmpRoot = getBackupsTmpRoot();
   ensurePrivateDir(tmpRoot);
   const workDir = join(tmpRoot, `backup-run-${run.id}`);
   ensurePrivateDir(workDir);
-  const stoppedStatePath = join(workDir, "stopped-containers.json");
-  let stoppedContainers: string[] = [];
-  const persistStopped = () => {
-    if (stoppedContainers.length === 0) {
-      rmSync(stoppedStatePath, { force: true });
-      return;
-    }
-    writeFileSync(stoppedStatePath, JSON.stringify(stoppedContainers));
-  };
-  const removeStopped = (container: string) => {
-    stoppedContainers = stoppedContainers.filter(
-      (candidate) => candidate !== container
-    );
-    persistStopped();
-  };
   const abort = new AbortController();
+  const { docker, hasStoppedContainers } = createDockerHelpers({
+    workDir,
+    signal: abort.signal,
+  });
   const uploaded: Array<{
     destination: DestinationRow;
     key: string;
@@ -915,67 +918,7 @@ async function executeBackupRun(
       log: append,
       signal: abort.signal,
       workDir,
-      docker: {
-        getArchive: (container, containerPath, destPath) =>
-          getContainerArchive({
-            container,
-            path: containerPath,
-            destPath,
-          }),
-        exec: (container, argv, user) =>
-          execInContainer({ container, argv, user }, abort.signal),
-        volumeExists: (volume) => volumeExists(volume, abort.signal),
-        captureVolume: (volume, helperImage, destPath) =>
-          captureVolumeArchive(
-            { volume, helperImage, destPath },
-            abort.signal
-          ),
-        putArchive: (container, containerPath, tarPath) =>
-          putContainerArchive(
-            { container, containerPath, tarPath },
-            abort.signal
-          ),
-        restoreVolume: (volume, helperImage, tarPath) =>
-          restoreVolumeArchive(
-            { volume, helperImage, tarPath },
-            abort.signal
-          ),
-        stop: async (container) => {
-          if (!stoppedContainers.includes(container)) {
-            // Persist the intent before stopping so a crash during the stop
-            // grace period still leaves a record to restart this container.
-            stoppedContainers.push(container);
-            persistStopped();
-          }
-          let stopped: boolean;
-          try {
-            stopped = (await stopContainer(container)) !== false;
-          } catch (error) {
-            if (!isDockerNotModified(error)) {
-              if (isDockerNotFound(error)) removeStopped(container);
-              throw error;
-            }
-            stopped = false;
-          }
-          if (!stopped) {
-            removeStopped(container);
-            return false;
-          }
-          return true;
-        },
-        start: async (container) => {
-          if (!stoppedContainers.includes(container)) return;
-          try {
-            await startContainer(container);
-          } catch (error) {
-            if (!isDockerNotModified(error)) {
-              if (isDockerNotFound(error)) removeStopped(container);
-              throw error;
-            }
-          }
-          removeStopped(container);
-        },
-      },
+      docker,
     });
 
     const files = validateRecipeFiles([...output.files]);
@@ -1063,34 +1006,51 @@ async function executeBackupRun(
       destination: DestinationRow;
       message: string;
     }> = [];
-    for (const destination of destinations) {
-      let key: string;
-      try {
-        key = artifactKeyForDestination(destination, relativeKey);
-      } catch (error) {
-        const message = errorMessage(error);
-        failures.push({ destination, message });
-        append(
-          `Destination ${destination.name} (${destination.kind}) failed: ${message}\n`
-        );
-        continue;
-      }
-      try {
-        await uploadToDestination(destination, {
-          sourcePath: stagingPath,
-          key,
-          bytes: archive.bytes,
-          sha256: archive.sha256,
+    const outcomes = await Promise.all(
+      destinations.map(async (destination) => {
+        let key: string;
+        try {
+          key = artifactKeyForDestination(destination, relativeKey);
+        } catch (error) {
+          return {
+            destination,
+            ok: false as const,
+            message: errorMessage(error),
+          };
+        }
+        try {
+          await uploadToDestination(destination, {
+            sourcePath: stagingPath,
+            key,
+            bytes: archive.bytes,
+            sha256: archive.sha256,
+          });
+          return { destination, ok: true as const, key };
+        } catch (error) {
+          return {
+            destination,
+            ok: false as const,
+            message: errorMessage(error),
+          };
+        }
+      })
+    );
+    for (const outcome of outcomes) {
+      if (outcome.ok) {
+        uploaded.push({
+          destination: outcome.destination,
+          key: outcome.key,
         });
-        uploaded.push({ destination, key });
         append(
-          `Stored ${key} (${archive.bytes} bytes, sha256 ${archive.sha256}) in destination ${destination.name}\n`
+          `Stored ${outcome.key} (${archive.bytes} bytes, sha256 ${archive.sha256}) in destination ${outcome.destination.name}\n`
         );
-      } catch (error) {
-        const message = errorMessage(error);
-        failures.push({ destination, message });
+      } else {
+        failures.push({
+          destination: outcome.destination,
+          message: outcome.message,
+        });
         append(
-          `Destination ${destination.name} (${destination.kind}) failed: ${message}\n`
+          `Destination ${outcome.destination.name} (${outcome.destination.kind}) failed: ${outcome.message}\n`
         );
       }
     }
@@ -1117,15 +1077,11 @@ async function executeBackupRun(
           })
           .run();
       }
-      tx.update(backupRuns)
-        .set({
-          status,
-          error: errorSummary,
-          log: getLog(),
-          finishedAt: new Date(),
-        })
-        .where(eq(backupRuns.id, run.id))
-        .run();
+      finishRun(tx, run.id, {
+        status,
+        error: errorSummary,
+        log: getLog(),
+      });
     });
     committed = true;
     if (
@@ -1180,7 +1136,7 @@ async function executeBackupRun(
     }
     throw error;
   } finally {
-    cleanupWorkDir(workDir, stoppedContainers.length > 0);
+    cleanupWorkDir(workDir, hasStoppedContainers());
   }
 }
 
@@ -1259,15 +1215,11 @@ async function beginBackupRun(
         const message = errorMessage(error);
         append(`Backup failed: ${message}\n`);
         try {
-          await db
-            .update(backupRuns)
-            .set({
-              status: "error",
-              error: message,
-              log: state.chunks.join(""),
-              finishedAt: new Date(),
-            })
-            .where(eq(backupRuns.id, run.id));
+          finishRun(db, run.id, {
+            status: "error",
+            error: message,
+            log: state.chunks.join(""),
+          });
         } catch (persistError) {
           logger.error("Failed to persist backup run failure: {error}", {
             error: errorMessage(persistError),
@@ -1380,20 +1332,15 @@ function isBackupActiveFor(
 }
 
 function parseRestoreManifest(input: unknown): BackupManifest {
-  if (
-    typeof input !== "object" ||
-    input === null ||
-    Array.isArray(input)
-  ) {
+  if (!isRecord(input)) {
     throw new ValidationError("Backup archive manifest.json is invalid");
   }
-  const record = input as Record<string, unknown>;
+  const record = input;
   const job = record.job;
   if (
-    typeof job !== "object" ||
-    job === null ||
-    typeof (job as Record<string, unknown>).id !== "string" ||
-    typeof (job as Record<string, unknown>).name !== "string"
+    !isRecord(job) ||
+    typeof job.id !== "string" ||
+    typeof job.name !== "string"
   ) {
     throw new ValidationError(
       "Backup archive manifest.json is missing job metadata"
@@ -1406,10 +1353,7 @@ function parseRestoreManifest(input: unknown): BackupManifest {
   }
   const stack = record.stack;
   if (stack !== null && stack !== undefined) {
-    if (
-      typeof stack !== "object" ||
-      typeof (stack as Record<string, unknown>).name !== "string"
-    ) {
+    if (!isRecord(stack) || typeof stack.name !== "string") {
       throw new ValidationError(
         "Backup archive manifest.json has invalid stack metadata"
       );
@@ -1418,12 +1362,7 @@ function parseRestoreManifest(input: unknown): BackupManifest {
   const files = record.files;
   if (
     !Array.isArray(files) ||
-    files.some(
-      (file) =>
-        typeof file !== "object" ||
-        file === null ||
-        typeof (file as Record<string, unknown>).path !== "string"
-    )
+    files.some((file) => !isRecord(file) || typeof file.path !== "string")
   ) {
     throw new ValidationError(
       "Backup archive manifest.json has invalid file metadata"
@@ -1461,12 +1400,8 @@ function recipeTargetContainer(
   config: unknown
 ): string | null {
   if (kind !== "container-files" && kind !== "exec-export") return null;
-  if (
-    typeof config === "object" &&
-    config !== null &&
-    typeof (config as Record<string, unknown>).container === "string"
-  ) {
-    return (config as Record<string, unknown>).container as string;
+  if (isRecord(config) && typeof config.container === "string") {
+    return config.container;
   }
   return null;
 }
@@ -1521,7 +1456,8 @@ export async function startBackupRestore(
   }
   recipe.validateRestore?.(config);
 
-  const lockKey = crypto.randomUUID();
+  const restoreId = nanoid();
+  const lockKey = restoreId;
   activeRestores.set(lockKey, {
     jobId: job.id,
     stackId: job.stackId,
@@ -1529,10 +1465,10 @@ export async function startBackupRestore(
   });
   const tmpRoot = getBackupsTmpRoot();
   ensurePrivateDir(tmpRoot);
-  let workRoot = join(tmpRoot, `restore-${crypto.randomUUID()}`);
+  const workRoot = join(tmpRoot, `restore-${restoreId}`);
   ensurePrivateDir(workRoot);
   const archivePath = join(workRoot, "archive.tar.gz");
-  let contentsDir = join(workRoot, "contents");
+  const contentsDir = join(workRoot, "contents");
   let workRootCreated = true;
   try {
     try {
@@ -1664,6 +1600,7 @@ export async function startBackupRestore(
     const [restore] = await db
       .insert(backupRestores)
       .values({
+        id: restoreId,
         artifactId: artifact.id,
         jobId: job.id,
         status: "running",
@@ -1671,27 +1608,6 @@ export async function startBackupRestore(
         startedAt: new Date(),
       })
       .returning();
-    const restoreWorkRoot = join(tmpRoot, `restore-${restore.id}`);
-    if (restoreWorkRoot !== workRoot) {
-      renameSync(workRoot, restoreWorkRoot);
-      workRoot = restoreWorkRoot;
-      contentsDir = join(workRoot, "contents");
-    }
-    const stoppedStatePath = join(workRoot, "stopped-containers.json");
-    let stoppedContainers: string[] = [];
-    const persistStopped = () => {
-      if (stoppedContainers.length === 0) {
-        rmSync(stoppedStatePath, { force: true });
-        return;
-      }
-      writeFileSync(stoppedStatePath, JSON.stringify(stoppedContainers));
-    };
-    const removeStopped = (container: string) => {
-      stoppedContainers = stoppedContainers.filter(
-        (candidate) => candidate !== container
-      );
-      persistStopped();
-    };
     const activity = createActivity(`Restore ${job.name}`);
     const state = { chunks: [] as string[] };
     const append = (chunk: string) => {
@@ -1708,18 +1624,13 @@ export async function startBackupRestore(
       );
     }
     const abort = new AbortController();
+    const { docker, hasStoppedContainers } = createDockerHelpers({
+      workDir: workRoot,
+      signal: abort.signal,
+    });
     const execution = (async () => {
       let status: "success" | "error" = "error";
       try {
-        const restoreArtifact = {
-          id: artifact.id,
-          runId: artifact.runId,
-          destinationId: artifact.destinationId,
-          key: artifact.key,
-          bytes: artifact.bytes,
-          sha256: artifact.sha256,
-          manifest,
-        };
         const ctx: BackupRestoreContext = {
           job,
           stack: currentStack,
@@ -1729,97 +1640,25 @@ export async function startBackupRestore(
           signal: abort.signal,
           workDir: contentsDir,
           manifest,
-          artifact: restoreArtifact,
-          archiveDir: contentsDir,
-          restore: { id: restore.id, force: options.force ?? false },
-          docker: {
-            getArchive: (container, containerPath, destPath) =>
-              getContainerArchive({
-                container,
-                path: containerPath,
-                destPath,
-              }),
-            exec: (container, argv, user) =>
-              execInContainer({ container, argv, user }, abort.signal),
-            volumeExists: (volume) => volumeExists(volume, abort.signal),
-            captureVolume: (volume, helperImage, destPath) =>
-              captureVolumeArchive(
-                { volume, helperImage, destPath },
-                abort.signal
-              ),
-            putArchive: (container, containerPath, tarPath) =>
-              putContainerArchive(
-                { container, containerPath, tarPath },
-                abort.signal
-              ),
-            restoreVolume: (volume, helperImage, tarPath) =>
-              restoreVolumeArchive(
-                { volume, helperImage, tarPath },
-                abort.signal
-              ),
-            stop: async (container) => {
-              if (!stoppedContainers.includes(container)) {
-                // Persist the intent before stopping so a crash during the
-                // stop grace period still leaves a record to restart this
-                // container.
-                stoppedContainers.push(container);
-                persistStopped();
-              }
-              let stopped: boolean;
-              try {
-                stopped = (await stopContainer(container)) !== false;
-              } catch (error) {
-                if (!isDockerNotModified(error)) {
-                  if (isDockerNotFound(error)) removeStopped(container);
-                  throw error;
-                }
-                stopped = false;
-              }
-              if (!stopped) {
-                removeStopped(container);
-                return false;
-              }
-              return true;
-            },
-            start: async (container) => {
-              if (!stoppedContainers.includes(container)) return;
-              try {
-                await startContainer(container);
-              } catch (error) {
-                if (!isDockerNotModified(error)) {
-                  if (isDockerNotFound(error)) removeStopped(container);
-                  throw error;
-                }
-              }
-              removeStopped(container);
-            },
-          },
+          docker,
         };
         await recipe.restore!(ctx);
         append("Restore completed successfully.\n");
         status = "success";
-        await db
-          .update(backupRestores)
-          .set({
-            status: "success",
-            error: null,
-            log: getLog(),
-            finishedAt: new Date(),
-          })
-          .where(eq(backupRestores.id, restore.id));
+        finishRestore(db, restore.id, {
+          status: "success",
+          error: null,
+          log: getLog(),
+        });
       } catch (error) {
         const message = errorMessage(error);
         append(`Restore failed: ${message}\n`);
         try {
-          await db
-            .update(backupRestores)
-            .set({
-              status: "error",
-              error: message,
-              log: state.chunks.join(""),
-              finishedAt: new Date(),
-            })
-            .where(eq(backupRestores.id, restore.id));
+          finishRestore(db, restore.id, {
+            status: "error",
+            error: message,
+            log: state.chunks.join(""),
+          });
         } catch (persistError) {
           logger.error(
             "Failed to persist backup restore failure: {error}",
@@ -1840,7 +1679,7 @@ export async function startBackupRestore(
       })
       .finally(() => {
         activeRestores.delete(lockKey);
-        cleanupWorkDir(workRoot, stoppedContainers.length > 0);
+        cleanupWorkDir(workRoot, hasStoppedContainers());
         workRootCreated = false;
       });
     return { restore: toWireBackupRestore(restore) };
@@ -1904,13 +1743,7 @@ export async function readBackupArtifact(id: string): Promise<{
   if (!destination)
     throw new NotFoundError("Backup destination not found");
   if (destination.kind === "local") {
-    const root = getBackupsRoot();
-    const target = resolve(root, artifact.key);
-    if (!isWithin(root, target)) {
-      throw new ValidationError(
-        "Artifact path escapes the destination root"
-      );
-    }
+    const target = localPath(artifact.key);
     let size: number;
     try {
       size = statSync(target).size;
@@ -1981,10 +1814,6 @@ async function restartRecordedContainers(containers: string[]): Promise<{
       await startContainer(container);
       restarted.push(container);
     } catch (error) {
-      if (isDockerNotModified(error)) {
-        restarted.push(container);
-        continue;
-      }
       if (isDockerNotFound(error)) {
         failed.push(`${container} (${errorMessage(error)})`);
         logger.warn(
@@ -2004,188 +1833,151 @@ async function restartRecordedContainers(containers: string[]): Promise<{
   return { restarted, failed, remaining };
 }
 
-export async function recoverInterruptedBackupRuns(): Promise<void> {
-  const tmpRoot = getBackupsTmpRoot();
-  const workDirs = new Map<string, string>();
-  const restoreWorkDirs = new Map<string, string>();
-  if (existsSync(tmpRoot)) {
-    for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      if (entry.name.startsWith("backup-run-")) {
-        const runId = entry.name.slice("backup-run-".length);
-        workDirs.set(runId, join(tmpRoot, entry.name));
-      } else if (entry.name.startsWith("restore-")) {
-        const restoreId = entry.name.slice("restore-".length);
-        restoreWorkDirs.set(restoreId, join(tmpRoot, entry.name));
-      }
+function interruptedMessage(
+  restarted: string[],
+  failed: string[]
+): string {
+  const messageParts = ["Interrupted by restart"];
+  if (restarted.length > 0) {
+    messageParts.push(`restarted container(s): ${restarted.join(", ")}`);
+  }
+  if (failed.length > 0) {
+    messageParts.push(
+      `failed to restart container(s): ${failed.join(", ")}`
+    );
+  }
+  return messageParts.join("; ");
+}
+
+function finalizeWorkDirs(
+  workDirs: Map<string, string>,
+  restartFailed: Map<string, string[]>
+): void {
+  for (const [id, workDir] of workDirs) {
+    const remaining = restartFailed.get(id);
+    if (remaining && remaining.length > 0) {
+      writeFileSync(
+        join(workDir, "stopped-containers.json"),
+        JSON.stringify(remaining)
+      );
+      cleanupWorkDir(workDir, true);
+    } else {
+      rmSync(workDir, { recursive: true, force: true });
     }
   }
-  const stoppedByRun = new Map<string, string[]>();
-  for (const [runId, workDir] of workDirs) {
+}
+
+function collectWorkDirs(
+  tmpRoot: string,
+  prefix: string
+): Map<string, string> {
+  const workDirs = new Map<string, string>();
+  if (!existsSync(tmpRoot)) return workDirs;
+  for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    workDirs.set(
+      entry.name.slice(prefix.length),
+      join(tmpRoot, entry.name)
+    );
+  }
+  return workDirs;
+}
+
+function stoppedByWorkDir(
+  workDirs: Map<string, string>
+): Map<string, string[]> {
+  const stoppedById = new Map<string, string[]>();
+  for (const [id, workDir] of workDirs) {
     const stopped = readStoppedContainers(
       join(workDir, "stopped-containers.json")
     );
-    if (stopped.length > 0) stoppedByRun.set(runId, stopped);
+    if (stopped.length > 0) stoppedById.set(id, stopped);
   }
-  const stoppedByRestore = new Map<string, string[]>();
-  for (const [restoreId, workDir] of restoreWorkDirs) {
-    const stopped = readStoppedContainers(
-      join(workDir, "stopped-containers.json")
-    );
-    if (stopped.length > 0) stoppedByRestore.set(restoreId, stopped);
+  return stoppedById;
+}
+
+async function recoverInterruptedRows(options: {
+  noun: "Backup" | "Restore";
+  kind: "backup" | "restore";
+  idField: "runId" | "restoreId";
+  entity: "run" | "restore";
+  workDirs: Map<string, string>;
+  stoppedById: Map<string, string[]>;
+  runningRows: Array<{ id: string; log: string | null }>;
+  finish: (id: string, error: string, log: string) => void;
+}): Promise<void> {
+  const runningIds = new Set(options.runningRows.map((row) => row.id));
+  const restartFailed = new Map<string, string[]>();
+  for (const row of options.runningRows) {
+    const stopped = options.stoppedById.get(row.id) ?? [];
+    const { restarted, failed, remaining } =
+      await restartRecordedContainers(stopped);
+    if (remaining.length > 0) restartFailed.set(row.id, remaining);
+    const message = interruptedMessage(restarted, failed);
+    const note = `${options.noun} interrupted by restart.\n${message}\n`;
+    const log = `${row.log ?? ""}${row.log ? "\n" : ""}${note}`;
+    options.finish(row.id, message, log);
   }
+
+  for (const [id, stopped] of options.stoppedById) {
+    if (runningIds.has(id)) continue;
+    const { restarted, failed, remaining } =
+      await restartRecordedContainers(stopped);
+    if (remaining.length > 0) restartFailed.set(id, remaining);
+    if (restarted.length > 0 || failed.length > 0) {
+      logger.warn(
+        `Recovered leftover ${options.kind} temp state for ${options.entity} {${options.idField}}: restarted={restarted} failed={failed}`,
+        {
+          [options.idField]: id,
+          restarted: restarted.join(","),
+          failed: failed.join(","),
+        }
+      );
+    }
+  }
+
+  finalizeWorkDirs(options.workDirs, restartFailed);
+}
+
+export async function recoverInterruptedBackupRuns(): Promise<void> {
+  const tmpRoot = getBackupsTmpRoot();
+  const runWorkDirs = collectWorkDirs(tmpRoot, "backup-run-");
+  const restoreWorkDirs = collectWorkDirs(tmpRoot, "restore-");
+  const stoppedByRun = stoppedByWorkDir(runWorkDirs);
+  const stoppedByRestore = stoppedByWorkDir(restoreWorkDirs);
 
   const runningRuns = await db
     .select()
     .from(backupRuns)
     .where(eq(backupRuns.status, "running"));
-  const runningIds = new Set(runningRuns.map((run) => run.id));
-  const restartFailedByRun = new Map<string, string[]>();
-  for (const run of runningRuns) {
-    const stopped = stoppedByRun.get(run.id) ?? [];
-    const { restarted, failed, remaining } =
-      await restartRecordedContainers(stopped);
-    if (remaining.length > 0) restartFailedByRun.set(run.id, remaining);
-    const messageParts = ["Interrupted by restart"];
-    if (restarted.length > 0) {
-      messageParts.push(`restarted container(s): ${restarted.join(", ")}`);
-    }
-    if (failed.length > 0) {
-      messageParts.push(
-        `failed to restart container(s): ${failed.join(", ")}`
-      );
-    }
-    const message = messageParts.join("; ");
-    const note = `Backup interrupted by restart.\n${message}\n`;
-    const log = `${run.log ?? ""}${run.log ? "\n" : ""}${note}`;
-    await db
-      .update(backupRuns)
-      .set({
-        status: "error",
-        error: message,
-        log,
-        finishedAt: new Date(),
-      })
-      .where(eq(backupRuns.id, run.id));
-  }
-
-  for (const [runId, stopped] of stoppedByRun) {
-    if (runningIds.has(runId)) continue;
-    const { restarted, failed, remaining } =
-      await restartRecordedContainers(stopped);
-    if (remaining.length > 0) restartFailedByRun.set(runId, remaining);
-    if (restarted.length > 0 || failed.length > 0) {
-      logger.warn(
-        "Recovered leftover backup temp state for run {runId}: restarted={restarted} failed={failed}",
-        {
-          runId,
-          restarted: restarted.join(","),
-          failed: failed.join(","),
-        }
-      );
-    }
-  }
-
-  for (const [runId, workDir] of workDirs) {
-    const remaining = restartFailedByRun.get(runId);
-    if (remaining && remaining.length > 0) {
-      writeFileSync(
-        join(workDir, "stopped-containers.json"),
-        JSON.stringify(remaining)
-      );
-      cleanupWorkDir(workDir, true);
-    } else {
-      rmSync(workDir, { recursive: true, force: true });
-    }
-  }
+  await recoverInterruptedRows({
+    noun: "Backup",
+    kind: "backup",
+    idField: "runId",
+    entity: "run",
+    workDirs: runWorkDirs,
+    stoppedById: stoppedByRun,
+    runningRows: runningRuns,
+    finish: (id, error, log) =>
+      finishRun(db, id, { status: "error", error, log }),
+  });
 
   const runningRestores = await db
     .select()
     .from(backupRestores)
     .where(eq(backupRestores.status, "running"));
-  const runningRestoreIds = new Set(
-    runningRestores.map((restore) => restore.id)
-  );
-  const restartFailedByRestore = new Map<string, string[]>();
-  const assignedRestoreDirs = new Set<string>();
-  for (const restore of runningRestores) {
-    let stopped = stoppedByRestore.get(restore.id);
-    if (!stopped && runningRestores.length === 1) {
-      const candidate = [...stoppedByRestore.entries()].find(
-        ([id]) =>
-          !runningRestoreIds.has(id) && !assignedRestoreDirs.has(id)
-      );
-      if (candidate) {
-        stopped = candidate[1];
-        assignedRestoreDirs.add(candidate[0]);
-      }
-    }
-    const { restarted, failed, remaining } =
-      await restartRecordedContainers(stopped ?? []);
-    if (remaining.length > 0) {
-      restartFailedByRestore.set(restore.id, remaining);
-      for (const directoryId of assignedRestoreDirs) {
-        const dirStopped = stoppedByRestore.get(directoryId);
-        if (dirStopped === stopped) {
-          restartFailedByRestore.set(directoryId, remaining);
-        }
-      }
-    }
-    const messageParts = ["Interrupted by restart"];
-    if (restarted.length > 0) {
-      messageParts.push(`restarted container(s): ${restarted.join(", ")}`);
-    }
-    if (failed.length > 0) {
-      messageParts.push(
-        `failed to restart container(s): ${failed.join(", ")}`
-      );
-    }
-    const message = messageParts.join("; ");
-    const note = `Restore interrupted by restart.\n${message}\n`;
-    const log = `${restore.log ?? ""}${restore.log ? "\n" : ""}${note}`;
-    await db
-      .update(backupRestores)
-      .set({
-        status: "error",
-        error: message,
-        log,
-        finishedAt: new Date(),
-      })
-      .where(eq(backupRestores.id, restore.id));
-  }
+  await recoverInterruptedRows({
+    noun: "Restore",
+    kind: "restore",
+    idField: "restoreId",
+    entity: "restore",
+    workDirs: restoreWorkDirs,
+    stoppedById: stoppedByRestore,
+    runningRows: runningRestores,
+    finish: (id, error, log) =>
+      finishRestore(db, id, { status: "error", error, log }),
+  });
 
-  for (const [restoreId, stopped] of stoppedByRestore) {
-    if (runningRestoreIds.has(restoreId)) continue;
-    if (assignedRestoreDirs.has(restoreId)) continue;
-    const { restarted, failed, remaining } =
-      await restartRecordedContainers(stopped);
-    if (remaining.length > 0) {
-      restartFailedByRestore.set(restoreId, remaining);
-    }
-    if (restarted.length > 0 || failed.length > 0) {
-      logger.warn(
-        "Recovered leftover restore temp state for restore {restoreId}: restarted={restarted} failed={failed}",
-        {
-          restoreId,
-          restarted: restarted.join(","),
-          failed: failed.join(","),
-        }
-      );
-    }
-  }
-
-  for (const [restoreId, workDir] of restoreWorkDirs) {
-    const remaining = restartFailedByRestore.get(restoreId);
-    if (remaining && remaining.length > 0) {
-      writeFileSync(
-        join(workDir, "stopped-containers.json"),
-        JSON.stringify(remaining)
-      );
-      cleanupWorkDir(workDir, true);
-    } else {
-      rmSync(workDir, { recursive: true, force: true });
-    }
-  }
   removePartialArchives(getBackupsRoot());
   removePartialArchives(tmpRoot);
 }

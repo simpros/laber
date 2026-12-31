@@ -1104,9 +1104,6 @@ describe("backup runs", () => {
     const started: string[] = [];
     dockerStub.startContainer = async (container) => {
       started.push(container);
-      throw Object.assign(new Error("container already started"), {
-        statusCode: 304,
-      });
     };
 
     await recoverInterruptedBackupRuns();
@@ -1416,11 +1413,6 @@ describe("backup runs", () => {
     const events: string[] = [];
     dockerStub.stopContainer = async (container) => {
       events.push(`stop:${container}`);
-      if (container === "already-stopped-a") {
-        throw Object.assign(new Error("container already stopped"), {
-          statusCode: 304,
-        });
-      }
       return false;
     };
     dockerStub.startContainer = async (container) => {

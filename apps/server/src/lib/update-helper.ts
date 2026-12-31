@@ -138,11 +138,14 @@ export function rewriteEnvPin(content: string, version: string): string {
   return lines.join("\n");
 }
 
-function rewriteEnvFile(path: string, version: string): void {
+function rewriteFileAtomic(
+  path: string,
+  rewrite: (content: string) => string
+): void {
   // A rename onto a symlink would replace the link, not the file.
   const target = realpathSync(path);
   const { mode, uid, gid } = statSync(target);
-  const content = rewriteEnvPin(readFileSync(target, "utf-8"), version);
+  const content = rewrite(readFileSync(target, "utf-8"));
   const temp = `${target}.laber-update.tmp`;
   try {
     rmSync(temp, { force: true });
@@ -257,15 +260,12 @@ export async function applyUpdate(
     // Compose must accept the file and env before the pin changes.
     await compose("config", "--quiet");
     if (plan.pinMode === "env") {
-      rewriteEnvFile(plan.pinnedEnvFile, plan.to);
+      rewriteFileAtomic(plan.pinnedEnvFile, (content) =>
+        rewriteEnvPin(content, plan.to)
+      );
     } else {
-      writeFileSync(
-        composePath,
-        rewriteImagePin(
-          readFileSync(composePath, "utf-8"),
-          plan.service,
-          plan.to
-        )
+      rewriteFileAtomic(composePath, (content) =>
+        rewriteImagePin(content, plan.service, plan.to)
       );
     }
     // Only this service's variables were checked; reconciling a dependency

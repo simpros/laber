@@ -1,5 +1,6 @@
 import type { backupDestinations } from "@laber/db";
 import { ValidationError } from "../../errors";
+import { isRecord } from "../../is-record";
 import { localDestination } from "./local";
 import {
   hasS3Secret,
@@ -8,7 +9,6 @@ import {
   parseS3Config,
   s3DeleteObject,
   s3DownloadFile,
-  s3ListKeys,
   s3TestConnection,
   s3UploadFile,
   sanitizeS3Config,
@@ -41,10 +41,6 @@ export type DestinationDriver = {
     destPath: string
   ) => Promise<void>;
   delete: (destination: DestinationRow, key: string) => Promise<void>;
-  listKeys: (
-    destination: DestinationRow,
-    jobPath?: string
-  ) => Promise<string[]>;
   test: (
     destination: DestinationRow
   ) => Promise<{ ok: boolean; message: string }>;
@@ -62,11 +58,7 @@ function parseStoredConfig(
       `Backup destination ${destination.name} has invalid stored config`
     );
   }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed)
-  ) {
+  if (!isRecord(parsed)) {
     throw new ValidationError(
       `Backup destination ${destination.name} has invalid stored config`
     );
@@ -95,14 +87,6 @@ const s3Destination: DestinationDriver = {
     const config = s3DestinationConfig(destination);
     await s3DeleteObject(config, key);
   },
-  async listKeys(destination, jobPath) {
-    const config = s3DestinationConfig(destination);
-    const prefix =
-      jobPath && jobPath !== ""
-        ? joinS3Key(config.prefix, jobPath)
-        : config.prefix;
-    return s3ListKeys(config, prefix);
-  },
   async test(destination) {
     return s3TestConnection(s3DestinationConfig(destination));
   },
@@ -128,16 +112,16 @@ const drivers = new Map<string, DestinationDriver>([
       hasSecret: () => false,
       hasSessionToken: () => false,
       async upload(destination, input) {
-        await localDestination.upload(input);
+        await localDestination.upload({
+          key: input.key,
+          sourcePath: input.sourcePath,
+        });
       },
       async download(destination, key, destPath) {
         await localDestination.download({ key, destPath });
       },
       async delete(destination, key) {
         await localDestination.delete({ key });
-      },
-      async listKeys(destination, jobPath) {
-        return localDestination.listKeys({ prefix: jobPath ?? "" });
       },
       async test() {
         return localDestination.test();
@@ -158,10 +142,6 @@ export function getDestinationDriver(kind: string): DestinationDriver {
     );
   }
   return driver;
-}
-
-export function supportedDestinationKinds(): string[] {
-  return Array.from(drivers.keys());
 }
 
 export function parseDestinationConfig(
@@ -234,20 +214,8 @@ export async function deleteFromDestination(
   await getDestinationDriver(destination.kind).delete(destination, key);
 }
 
-export async function listDestinationKeys(
-  destination: DestinationRow,
-  jobPath?: string
-): Promise<string[]> {
-  return getDestinationDriver(destination.kind).listKeys(
-    destination,
-    jobPath
-  );
-}
-
 export async function testDestination(
   destination: DestinationRow
 ): Promise<{ ok: boolean; message: string }> {
   return getDestinationDriver(destination.kind).test(destination);
 }
-
-export const destinationDrivers = { local: "local", s3: "s3" } as const;
