@@ -1,21 +1,15 @@
 import {
   chmodSync,
-  closeSync,
-  copyFileSync,
   createReadStream,
   createWriteStream,
   mkdirSync,
-  openSync,
-  readFileSync,
   statSync,
-  writeFileSync,
-  writeSync,
 } from "fs";
-import { open } from "fs/promises";
+import { copyFile, open } from "fs/promises";
 import { dirname, resolve } from "path";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
-import { createGzip, gunzipSync } from "zlib";
+import { createGunzip, createGzip, gunzipSync } from "zlib";
 import { ValidationError } from "../errors";
 import { isWithin } from "../path-confinement";
 import { ensurePrivateDir } from "./fs";
@@ -292,30 +286,6 @@ function parseTarNumber(
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function parsePaxSize(data: Uint8Array): number | null {
-  const text = new TextDecoder().decode(data);
-  let cursor = 0;
-  while (cursor < text.length) {
-    const space = text.indexOf(" ", cursor);
-    if (space === -1) break;
-    const recordLength = Number.parseInt(text.slice(cursor, space), 10);
-    if (!Number.isFinite(recordLength) || recordLength <= 0) break;
-    const record = text.slice(space + 1, cursor + recordLength);
-    const trimmed = record.endsWith("\n") ? record.slice(0, -1) : record;
-    const equals = trimmed.indexOf("=");
-    if (equals !== -1) {
-      const key = trimmed.slice(0, equals);
-      const value = trimmed.slice(equals + 1);
-      if (key === "size") {
-        const size = Number.parseInt(value, 10);
-        if (Number.isFinite(size)) return size;
-      }
-    }
-    cursor += recordLength;
-  }
-  return null;
-}
-
 function isZeroBlock(block: Uint8Array): boolean {
   for (let i = 0; i < block.length; i++) {
     if (block[i] !== 0) return false;
@@ -340,8 +310,16 @@ async function scanTar(
     const dataSize = rawSize;
 
     if (type === "x") {
+      paxSize = null;
       if (dataSize > 0 && dataSize <= 1024 * 1024) {
-        paxSize = parsePaxSize(await read(dataOffset, dataSize));
+        const records = parsePaxRecords(await read(dataOffset, dataSize));
+        for (const record of records ?? []) {
+          if (record.key !== "size") continue;
+          const value = new TextDecoder().decode(record.value);
+          if (!/^[0-9]+$/.test(value)) continue;
+          const size = Number.parseInt(value, 10);
+          if (Number.isSafeInteger(size)) paxSize = size;
+        }
       }
       offset = dataOffset + roundUpTarSize(dataSize);
       continue;
@@ -447,35 +425,250 @@ export async function sha256File(path: string): Promise<{
   return { bytes, sha256: hasher.digest("hex") };
 }
 
+class TarStreamCursor {
+  private iterator: AsyncIterator<Uint8Array>;
+  private chunk: Uint8Array | null = null;
+  private offset = 0;
+
+  constructor(stream: AsyncIterable<Uint8Array>) {
+    this.iterator = stream[Symbol.asyncIterator]();
+  }
+
+  private async nextChunk(): Promise<boolean> {
+    for (;;) {
+      const { value, done } = await this.iterator.next();
+      if (done) {
+        this.chunk = null;
+        this.offset = 0;
+        return false;
+      }
+      const data =
+        value instanceof Uint8Array
+          ? value
+          : new Uint8Array(value as ArrayBufferLike);
+      if (data.length > 0) {
+        this.chunk = data;
+        this.offset = 0;
+        return true;
+      }
+    }
+  }
+
+  async readExact(length: number): Promise<Uint8Array | null> {
+    if (length === 0) return new Uint8Array(0);
+    const out = new Uint8Array(length);
+    let filled = 0;
+    while (filled < length) {
+      if (!this.chunk || this.offset >= this.chunk.length) {
+        if (!(await this.nextChunk())) {
+          if (filled === 0) return null;
+          throw new Error("Unexpected end of tar archive");
+        }
+      }
+      const chunk = this.chunk!;
+      const available = chunk.length - this.offset;
+      const take = Math.min(available, length - filled);
+      out.set(chunk.subarray(this.offset, this.offset + take), filled);
+      this.offset += take;
+      filled += take;
+    }
+    return out;
+  }
+
+  async copy(
+    length: number,
+    sink: (chunk: Uint8Array) => Promise<void> | void
+  ): Promise<number> {
+    let remaining = length;
+    while (remaining > 0) {
+      if (!this.chunk || this.offset >= this.chunk.length) {
+        if (!(await this.nextChunk())) break;
+      }
+      const chunk = this.chunk!;
+      const available = chunk.length - this.offset;
+      const take = Math.min(available, remaining);
+      await sink(chunk.subarray(this.offset, this.offset + take));
+      this.offset += take;
+      remaining -= take;
+    }
+    return length - remaining;
+  }
+
+  async skip(length: number): Promise<void> {
+    await this.copy(length, () => {});
+  }
+
+  async drain(
+    sink: (chunk: Uint8Array) => Promise<void> | void = () => {}
+  ): Promise<void> {
+    if (this.chunk && this.offset < this.chunk.length) {
+      const rest = this.chunk.subarray(this.offset);
+      this.offset = this.chunk.length;
+      if (rest.length > 0) await sink(rest);
+    }
+    while (await this.nextChunk()) {
+      const data = this.chunk!;
+      this.offset = data.length;
+      await sink(data);
+    }
+  }
+
+  async close(): Promise<void> {
+    try {
+      await this.iterator.return?.();
+    } catch {
+      // Closing the source after a parse error is best-effort.
+    }
+  }
+}
+
+const MAX_TAR_EXTENSION_BYTES = 1024 * 1024;
+
+function tarHeaderPath(header: Uint8Array): string {
+  const nameField = parseTarString(header, 0, 100);
+  const prefix =
+    parseTarString(header, 257, 5) === "ustar"
+      ? parseTarString(header, 345, 155)
+      : "";
+  return prefix ? `${prefix}/${nameField}` : nameField;
+}
+
+function decodePaxText(value: Uint8Array): string {
+  return new TextDecoder().decode(value);
+}
+
+async function readTarExtension(
+  cursor: TarStreamCursor,
+  size: number
+): Promise<Uint8Array> {
+  if (size > MAX_TAR_EXTENSION_BYTES) {
+    throw new ValidationError(
+      "Backup archive has an oversized tar header"
+    );
+  }
+  const data = size > 0 ? await cursor.readExact(size) : new Uint8Array(0);
+  if (data === null) throw new Error("Unexpected end of tar archive");
+  await cursor.skip(roundUpTarSize(size) - size);
+  return data;
+}
+
+async function extractTarStream(
+  cursor: TarStreamCursor,
+  root: string
+): Promise<void> {
+  let paxPath: string | null = null;
+  let paxSize: number | null = null;
+  let gnuLongName: string | null = null;
+
+  for (;;) {
+    const header = await cursor.readExact(TAR_BLOCK_SIZE);
+    if (header === null) break;
+    if (isZeroBlock(header)) {
+      await cursor.drain();
+      break;
+    }
+    const rawSize = parseTarNumber(header, 124, 12);
+    const typeByte = header[156];
+    const type = typeByte === 0 ? "0" : String.fromCharCode(typeByte);
+    const dataSize = rawSize;
+
+    if (type === "x" || type === "g" || type === "L" || type === "K") {
+      const data = await readTarExtension(cursor, dataSize);
+      if (type === "x") {
+        const records = parsePaxRecords(data);
+        if (records) {
+          for (const record of records) {
+            if (record.key === "path") {
+              paxPath = decodePaxText(record.value);
+            } else if (record.key === "size") {
+              const value = decodePaxText(record.value);
+              if (/^[0-9]+$/.test(value)) {
+                const size = Number.parseInt(value, 10);
+                if (Number.isSafeInteger(size)) paxSize = size;
+              }
+            }
+          }
+        }
+      } else if (type === "L") {
+        const nul = data.indexOf(0);
+        const end = nul === -1 ? data.length : nul;
+        gnuLongName = decodePaxText(data.subarray(0, end));
+      }
+      continue;
+    }
+
+    const size = paxSize ?? rawSize;
+    const entryName = paxPath ?? gnuLongName ?? tarHeaderPath(header);
+    paxPath = null;
+    paxSize = null;
+    gnuLongName = null;
+    const paddedSize = roundUpTarSize(size);
+
+    if (type !== "0" && type !== "\0" && type !== "7") {
+      await cursor.skip(paddedSize);
+      continue;
+    }
+    if (entryName.endsWith("/")) {
+      await cursor.skip(paddedSize);
+      continue;
+    }
+    const name = assertSafeRelativePath(
+      entryName.replace(/^(\.\/)+/, ""),
+      "Archive entry"
+    );
+    const target = resolve(root, name);
+    if (!isWithin(root, target) || target === root) {
+      throw new ValidationError(
+        `Archive entry escapes the extracted backup directory: ${entryName}`
+      );
+    }
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    const handle = await open(target, "w", 0o600);
+    try {
+      const copied = await cursor.copy(size, async (chunk) => {
+        let offset = 0;
+        while (offset < chunk.length) {
+          const { bytesWritten } = await handle.write(
+            chunk,
+            offset,
+            chunk.length - offset
+          );
+          offset += bytesWritten;
+        }
+      });
+      if (copied !== size)
+        throw new Error("Unexpected end of tar archive");
+    } finally {
+      await handle.close();
+    }
+    await cursor.skip(paddedSize - size);
+    chmodSync(target, 0o600);
+  }
+}
+
 export async function extractBackupArchive(
   archivePath: string,
   destDir: string
 ): Promise<void> {
   const root = resolve(destDir);
   ensurePrivateDir(root);
-  const bytes = new Uint8Array(await Bun.file(archivePath).arrayBuffer());
-  let archive: Bun.Archive;
+  const source = createReadStream(archivePath);
+  const gunzip = createGunzip();
+  const pumping = pipeline(source, gunzip);
+  const cursor = new TarStreamCursor(gunzip);
   try {
-    archive = new Bun.Archive(bytes);
+    await extractTarStream(cursor, root);
+    await pumping;
   } catch (error) {
+    source.destroy();
+    gunzip.destroy();
+    await pumping.catch(() => {});
+    if (error instanceof ValidationError) throw error;
     throw new ValidationError(
       `Backup archive is not a readable tar.gz archive: ${error instanceof Error ? error.message : String(error)}`
     );
-  }
-  const files = await archive.files();
-  for (const [rawName, file] of files) {
-    if (rawName.endsWith("/")) continue;
-    const name = assertSafeRelativePath(rawName, "Archive entry");
-    const target = resolve(root, name);
-    if (!isWithin(root, target) || target === root) {
-      throw new ValidationError(
-        `Archive entry escapes the extracted backup directory: ${rawName}`
-      );
-    }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-    const content = new Uint8Array(await file.arrayBuffer());
-    writeFileSync(target, content, { mode: 0o600 });
-    chmodSync(target, 0o600);
+  } finally {
+    await cursor.close();
   }
 }
 
@@ -486,6 +679,7 @@ type ParsedPaxHeader = {
   changed: boolean;
   hasPath: boolean;
   hasLinkpath: boolean;
+  size: number | null;
 };
 
 type PendingExtension = {
@@ -593,12 +787,19 @@ function rewritePaxData(
 ): ParsedPaxHeader {
   const records = parsePaxRecords(data);
   if (!records) {
-    return { data, changed: false, hasPath: false, hasLinkpath: false };
+    return {
+      data,
+      changed: false,
+      hasPath: false,
+      hasLinkpath: false,
+      size: null,
+    };
   }
   const decoder = new TextDecoder();
   let changed = false;
   let hasPath = false;
   let hasLinkpath = false;
+  let size: number | null = null;
   const chunks: Uint8Array[] = [];
   for (const record of records) {
     let value = record.value;
@@ -611,6 +812,12 @@ function rewritePaxData(
         value = textEncoder.encode(rewritten);
         changed = true;
       }
+    } else if (record.key === "size") {
+      const decoded = decoder.decode(record.value);
+      if (/^[0-9]+$/.test(decoded)) {
+        const parsed = Number.parseInt(decoded, 10);
+        if (Number.isSafeInteger(parsed)) size = parsed;
+      }
     }
     chunks.push(serializePaxRecord(record.key, value));
   }
@@ -619,6 +826,7 @@ function rewritePaxData(
     changed,
     hasPath,
     hasLinkpath,
+    size,
   };
 }
 
@@ -700,23 +908,32 @@ function addPaxRecord(
   });
 }
 
-function writeAllSync(fd: number, bytes: Uint8Array): void {
+async function writeAll(
+  handle: { write: (data: Uint8Array) => Promise<unknown> },
+  bytes: Uint8Array
+): Promise<void> {
   let offset = 0;
   while (offset < bytes.length) {
-    offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    const result = (await handle.write(bytes.subarray(offset))) as {
+      bytesWritten: number;
+    };
+    offset += result.bytesWritten;
   }
 }
 
-function writeTarExtension(fd: number, extension: PendingExtension): void {
+async function writeTarExtension(
+  write: (bytes: Uint8Array) => Promise<void>,
+  extension: PendingExtension
+): Promise<void> {
   if (extension.changed) {
     writeOctal(extension.header, 124, 12, extension.data.length);
     updateTarChecksum(extension.header);
   }
-  writeAllSync(fd, extension.header);
-  if (extension.data.length > 0) writeAllSync(fd, extension.data);
+  await write(extension.header);
+  if (extension.data.length > 0) await write(extension.data);
   const pad =
     roundUpTarSize(extension.data.length) - extension.data.length;
-  if (pad > 0) writeAllSync(fd, new Uint8Array(pad));
+  if (pad > 0) await write(new Uint8Array(pad));
 }
 
 export async function rewriteTarRootName(options: {
@@ -726,80 +943,80 @@ export async function rewriteTarRootName(options: {
   toRoot: string;
 }): Promise<void> {
   if (options.fromRoot === options.toRoot) {
-    copyFileSync(options.sourcePath, options.destPath);
+    await copyFile(options.sourcePath, options.destPath);
     chmodSync(options.destPath, 0o600);
     return;
   }
-  const bytes = new Uint8Array(readFileSync(options.sourcePath));
-  let offset = 0;
+  const source = createReadStream(options.sourcePath);
+  const cursor = new TarStreamCursor(source);
   const pending: PendingExtension[] = [];
-  const fd = openSync(options.destPath, "w", 0o600);
+  let paxSize: number | null = null;
+  const handle = await open(options.destPath, "w", 0o600);
+  const write = (bytes: Uint8Array) => writeAll(handle, bytes);
   try {
-    while (offset + TAR_BLOCK_SIZE <= bytes.length) {
-      const rawHeader = bytes.subarray(offset, offset + TAR_BLOCK_SIZE);
+    for (;;) {
+      const rawHeader = await cursor.readExact(TAR_BLOCK_SIZE);
+      if (rawHeader === null) break;
       if (isZeroBlock(rawHeader)) {
-        writeAllSync(fd, bytes.subarray(offset));
-        offset = bytes.length;
+        await write(rawHeader);
+        await cursor.drain(write);
         break;
       }
       const header = new Uint8Array(rawHeader);
       const rawSize = parseTarNumber(header, 124, 12);
-      const dataOffset = offset + TAR_BLOCK_SIZE;
-      const dataEnd = Math.min(bytes.length, dataOffset + rawSize);
-      const data = bytes.subarray(dataOffset, dataEnd);
-      const paddedSize = roundUpTarSize(rawSize);
-      const nextOffset = Math.min(bytes.length, dataOffset + paddedSize);
       const typeByte = header[156];
       const type = typeByte === 0 ? "0" : String.fromCharCode(typeByte);
 
-      if (type === "x") {
+      if (type === "x" || type === "L" || type === "K" || type === "g") {
+        const data = await readTarExtension(cursor, rawSize);
+        if (type === "x") {
+          const parsed = rewritePaxData(
+            data,
+            options.fromRoot,
+            options.toRoot
+          );
+          paxSize = parsed.size;
+          pending.push({
+            kind: "pax",
+            header,
+            data: parsed.data,
+            changed: parsed.changed,
+            hasPath: parsed.hasPath,
+            hasLinkpath: parsed.hasLinkpath,
+          });
+          continue;
+        }
+        if (type === "L" || type === "K") {
+          const rewritten = rewriteGnuLongData(
+            data,
+            options.fromRoot,
+            options.toRoot
+          );
+          pending.push({
+            kind: type === "L" ? "gnuL" : "gnuK",
+            header,
+            data: rewritten.data,
+            changed: rewritten.changed,
+          });
+          continue;
+        }
         const parsed = rewritePaxData(
           data,
           options.fromRoot,
           options.toRoot
         );
-        pending.push({
-          kind: "pax",
-          header,
-          data: parsed.data,
-          changed: parsed.changed,
-          hasPath: parsed.hasPath,
-          hasLinkpath: parsed.hasLinkpath,
-        });
-        offset = nextOffset;
-        continue;
-      }
-      if (type === "L" || type === "K") {
-        const rewritten = rewriteGnuLongData(
-          data,
-          options.fromRoot,
-          options.toRoot
-        );
-        pending.push({
-          kind: type === "L" ? "gnuL" : "gnuK",
-          header,
-          data: rewritten.data,
-          changed: rewritten.changed,
-        });
-        offset = nextOffset;
-        continue;
-      }
-      if (type === "g") {
-        const parsed = rewritePaxData(
-          data,
-          options.fromRoot,
-          options.toRoot
-        );
-        writeTarExtension(fd, {
+        await writeTarExtension(write, {
           kind: "pax",
           header,
           data: parsed.data,
           changed: parsed.changed,
         });
-        offset = nextOffset;
         continue;
       }
 
+      const size = paxSize ?? rawSize;
+      paxSize = null;
+      const paddedSize = roundUpTarSize(size);
       let headerChanged = false;
       const magic = parseTarString(header, 257, 5);
       const prefix =
@@ -862,24 +1079,19 @@ export async function rewriteTarRootName(options: {
       if (headerChanged) updateTarChecksum(header);
 
       for (const extension of pending) {
-        writeTarExtension(fd, extension);
+        await writeTarExtension(write, extension);
       }
       pending.length = 0;
-      writeAllSync(fd, header);
-      if (nextOffset > dataOffset) {
-        writeAllSync(fd, bytes.subarray(dataOffset, nextOffset));
-      }
-      offset = nextOffset;
+      await write(header);
+      await cursor.copy(paddedSize, write);
     }
     for (const extension of pending) {
-      writeTarExtension(fd, extension);
+      await writeTarExtension(write, extension);
     }
     pending.length = 0;
-    if (offset < bytes.length) {
-      writeAllSync(fd, bytes.subarray(offset));
-    }
   } finally {
-    closeSync(fd);
+    await handle.close();
+    await cursor.close();
   }
   chmodSync(options.destPath, 0o600);
 }

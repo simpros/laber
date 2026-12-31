@@ -4,14 +4,13 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "fs";
-import { copyFile } from "fs/promises";
+import { copyFile, stat } from "fs/promises";
 import { dirname, resolve } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
-import { ValidationError } from "../../errors";
+import { NotFoundError, ValidationError } from "../../errors";
 import { getBackupsRoot } from "../../config";
 import { isRecord } from "../../is-record";
 import { isWithin } from "../../path-confinement";
@@ -87,20 +86,40 @@ export const localDestination = {
       throw error;
     }
   },
+  async open(options: {
+    key: string;
+  }): Promise<{ size: number; stream: ReadableStream<Uint8Array> }> {
+    const source = localPath(options.key);
+    let size: number;
+    try {
+      size = (await stat(source)).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new NotFoundError("Backup artifact file not found");
+      }
+      throw error;
+    }
+    return { size, stream: Bun.file(source).stream() };
+  },
   async download(options: {
     key: string;
     destPath: string;
   }): Promise<void> {
     const source = localPath(options.key);
-    try {
-      statSync(source);
-    } catch {
-      throw new Error(`Backup artifact not found at ${options.key}`);
-    }
     const dir = dirname(options.destPath);
     ensurePrivateDir(dir);
-    await copyFile(source, options.destPath);
-    chmodSync(options.destPath, 0o600);
+    try {
+      await copyFile(source, options.destPath);
+      chmodSync(options.destPath, 0o600);
+    } catch (error) {
+      rmSync(options.destPath, { force: true });
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new NotFoundError(
+          `Backup artifact file not found: ${options.key}`
+        );
+      }
+      throw error;
+    }
   },
   async delete(options: { key: string }): Promise<void> {
     const target = localPath(options.key);

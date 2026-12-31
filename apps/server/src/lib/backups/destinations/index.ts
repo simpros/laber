@@ -9,6 +9,7 @@ import {
   parseS3Config,
   s3DeleteObject,
   s3DownloadFile,
+  s3OpenFile,
   s3TestConnection,
   s3UploadFile,
   sanitizeS3Config,
@@ -23,9 +24,19 @@ export type DestinationUploadInput = {
   sha256: string;
 };
 
+export type DestinationOpenResult = {
+  size: number | null;
+  stream: ReadableStream<Uint8Array>;
+};
+
 export type DestinationDriver = {
   kind: string;
   parseConfig: (input: unknown) => Record<string, unknown>;
+  mergeConfig: (
+    existingKind: string,
+    existingConfig: Record<string, unknown>,
+    incomingConfig: unknown
+  ) => Record<string, unknown>;
   sanitizeConfig: (
     config: Record<string, unknown>
   ) => Record<string, unknown>;
@@ -35,6 +46,10 @@ export type DestinationDriver = {
     destination: DestinationRow,
     input: DestinationUploadInput
   ) => Promise<void>;
+  open: (
+    destination: DestinationRow,
+    key: string
+  ) => Promise<DestinationOpenResult>;
   download: (
     destination: DestinationRow,
     key: string,
@@ -69,6 +84,41 @@ function parseStoredConfig(
 const s3Destination: DestinationDriver = {
   kind: "s3",
   parseConfig: (input) => ({ ...parseS3Config(input) }),
+  mergeConfig(existingKind, existingConfig, incomingConfig) {
+    if (incomingConfig === undefined) {
+      if (existingKind !== "s3") {
+        throw new ValidationError(
+          "S3 destination config is required when changing destination kind"
+        );
+      }
+      return { ...parseS3Config(existingConfig) };
+    }
+    if (!isRecord(incomingConfig)) {
+      throw new ValidationError(
+        "Destination config must be a JSON object"
+      );
+    }
+    const merged: Record<string, unknown> = { ...incomingConfig };
+    if (existingKind === "s3") {
+      if (
+        (merged.secretAccessKey === undefined ||
+          merged.secretAccessKey === null ||
+          merged.secretAccessKey === "") &&
+        typeof existingConfig.secretAccessKey === "string"
+      ) {
+        merged.secretAccessKey = existingConfig.secretAccessKey;
+      }
+      if (
+        (merged.sessionToken === undefined ||
+          merged.sessionToken === null ||
+          merged.sessionToken === "") &&
+        typeof existingConfig.sessionToken === "string"
+      ) {
+        merged.sessionToken = existingConfig.sessionToken;
+      }
+    }
+    return { ...parseS3Config(merged) };
+  },
   sanitizeConfig: sanitizeS3Config,
   hasSecret: hasS3Secret,
   hasSessionToken: hasS3SessionToken,
@@ -78,6 +128,9 @@ const s3Destination: DestinationDriver = {
       bytes: input.bytes,
       sha256: input.sha256,
     });
+  },
+  async open(destination, key) {
+    return s3OpenFile(s3DestinationConfig(destination), key);
   },
   async download(destination, key, destPath) {
     const config = s3DestinationConfig(destination);
@@ -108,6 +161,17 @@ const drivers = new Map<string, DestinationDriver>([
       parseConfig: (input) => ({
         ...localDestination.parseConfig(input),
       }),
+      mergeConfig(_existingKind, existingConfig, incomingConfig) {
+        if (incomingConfig === undefined) {
+          return { ...localDestination.parseConfig(existingConfig) };
+        }
+        if (!isRecord(incomingConfig)) {
+          throw new ValidationError(
+            "Destination config must be a JSON object"
+          );
+        }
+        return { ...localDestination.parseConfig(incomingConfig) };
+      },
       sanitizeConfig: (config) => localDestination.sanitizeConfig(config),
       hasSecret: () => false,
       hasSessionToken: () => false,
@@ -116,6 +180,9 @@ const drivers = new Map<string, DestinationDriver>([
           key: input.key,
           sourcePath: input.sourcePath,
         });
+      },
+      async open(_destination, key) {
+        return localDestination.open({ key });
       },
       async download(destination, key, destPath) {
         await localDestination.download({ key, destPath });
@@ -149,6 +216,19 @@ export function parseDestinationConfig(
   input: unknown
 ): Record<string, unknown> {
   return getDestinationDriver(kind).parseConfig(input);
+}
+
+export function mergeDestinationConfig(
+  kind: string,
+  existingKind: string,
+  existingConfig: Record<string, unknown>,
+  incomingConfig: unknown
+): Record<string, unknown> {
+  return getDestinationDriver(kind).mergeConfig(
+    existingKind,
+    existingConfig,
+    incomingConfig
+  );
 }
 
 export function sanitizeDestinationConfig(
@@ -193,6 +273,13 @@ export async function uploadToDestination(
   input: DestinationUploadInput
 ): Promise<void> {
   await getDestinationDriver(destination.kind).upload(destination, input);
+}
+
+export async function openFromDestination(
+  destination: DestinationRow,
+  key: string
+): Promise<DestinationOpenResult> {
+  return getDestinationDriver(destination.kind).open(destination, key);
 }
 
 export async function downloadFromDestination(

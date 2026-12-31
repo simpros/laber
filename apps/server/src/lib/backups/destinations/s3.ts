@@ -171,6 +171,20 @@ export function joinS3Key(
     : `${normalizedPrefix}/${safeRelative}`;
 }
 
+export async function s3OpenFile(
+  config: S3DestinationConfig,
+  key: string
+): Promise<{ size: number | null; stream: ReadableStream<Uint8Array> }> {
+  const safeKey = assertS3Key(key);
+  const client = createS3Client(config);
+  const file = client.file(safeKey);
+  const info = await file.stat();
+  return {
+    size: typeof info.size === "number" ? info.size : null,
+    stream: file.stream(),
+  };
+}
+
 export function createS3Client(config: S3DestinationConfig): Bun.S3Client {
   return new Bun.S3Client({
     endpoint: config.endpoint,

@@ -1,4 +1,5 @@
 import { chmodSync, createWriteStream, rmSync } from "fs";
+import { boundOutputText } from "../bounded-output";
 import { spawnDocker, spawnDockerProcess } from "../docker-cli";
 import { ActionFailedError } from "../errors";
 import {
@@ -19,7 +20,7 @@ export async function execInContainer(
     buildDockerExecArgv(options),
     { signal }
   );
-  return { exitCode, output: stdout + stderr };
+  return { exitCode, output: boundOutputText(stdout + stderr) };
 }
 
 export async function volumeExists(

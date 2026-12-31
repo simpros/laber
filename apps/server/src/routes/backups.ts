@@ -32,7 +32,6 @@ const createJobSchema = v.object({
   name: v.pipe(v.string(), v.nonEmpty("Backup job name is required")),
   stackId: v.optional(v.nullable(v.string())),
   destinationIds: v.optional(v.array(v.string())),
-  destinationId: v.optional(v.nullable(v.string())),
   enabled: v.optional(v.boolean(), true),
   schedule: v.optional(v.nullable(v.string())),
   recipe: v.pipe(v.string(), v.nonEmpty("Backup recipe is required")),
@@ -49,7 +48,6 @@ const updateJobSchema = v.object({
   ),
   stackId: v.optional(v.nullable(v.string())),
   destinationIds: v.optional(v.array(v.string())),
-  destinationId: v.optional(v.nullable(v.string())),
   enabled: v.optional(v.boolean()),
   schedule: v.optional(v.nullable(v.string())),
   recipe: v.optional(
@@ -198,8 +196,8 @@ export const backupRoutes = new Elysia()
     return { restore: await getBackupRestore(params.id) };
   })
   .get("/api/backups/artifacts/:id/download", async ({ params }) => {
-    const { file, filename, size } = await readBackupArtifact(params.id);
-    return new Response(file.stream(), {
+    const { stream, filename, size } = await readBackupArtifact(params.id);
+    return new Response(stream, {
       status: 200,
       headers: {
         "content-type": "application/gzip",
