@@ -18,11 +18,15 @@ const sshUser = t.String({
     "SSH user may only contain letters, digits, dots, underscores and dashes, and cannot start with a dash"
   ),
 });
-const sshPort = t.Integer({
+// Use a Number constraint so JSON-body integers are not coerced from numeric
+// strings by Elysia's `t.Integer` body coercion.
+const sshPortSchema = {
   minimum: 1,
   maximum: 65535,
+  multipleOf: 1,
   error: validationMessage("SSH port must be between 1 and 65535"),
-});
+};
+const sshPort = t.Number(sshPortSchema);
 const remoteRoot = t.String({
   pattern: REMOTE_ROOT_PATTERN,
   error: validationMessage(
@@ -41,11 +45,9 @@ export const Post = {
       name: hostName,
       sshHost,
       sshPort: t.Optional(
-        t.Integer({
-          minimum: 1,
-          maximum: 65535,
+        t.Number({
+          ...sshPortSchema,
           default: 22,
-          error: validationMessage("SSH port must be between 1 and 65535"),
         })
       ),
       sshUser,

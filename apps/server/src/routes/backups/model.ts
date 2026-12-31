@@ -14,7 +14,11 @@ const destinationName = t.String({
   minLength: 1,
   pattern: "\\S",
 });
-const keepValue = t.Optional(t.Nullable(t.Integer({ minimum: 1 })));
+// Use a Number constraint so JSON-body integers are not coerced from numeric
+// strings by Elysia's `t.Integer` body coercion.
+const keepValue = t.Optional(
+  t.Nullable(t.Number({ minimum: 1, multipleOf: 1 }))
+);
 const configObject = t.Optional(t.Unknown());
 
 export const SchedulePreviewGet = {

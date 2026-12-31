@@ -17,11 +17,7 @@ export type S3DestinationConfig = {
 };
 
 const rawConfigSchema = t.Object({
-  endpoint: t.String({
-    minLength: 1,
-    format: "uri",
-    pattern: "^https?://\\S+$",
-  }),
+  endpoint: t.String({ minLength: 1 }),
   bucket: t.String({
     minLength: 1,
     pattern: "^\\s*[A-Za-z0-9][A-Za-z0-9._-]*\\s*$",
@@ -68,6 +64,23 @@ export function normalizeS3Prefix(raw: string | undefined): string {
   return segments.join("/");
 }
 
+function validateEndpoint(raw: string): string {
+  const trimmed = raw.trim();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new InputError(`Invalid S3 endpoint URL: ${JSON.stringify(raw)}`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new InputError("S3 endpoint must use http or https");
+  }
+  if (url.hostname === "") {
+    throw new InputError("S3 endpoint must include a host");
+  }
+  return trimmed.replace(/\/+$/g, "");
+}
+
 export function parseS3Config(input: unknown): S3DestinationConfig {
   if (!rawConfigValidator.Check(input as never)) {
     const issue = rawConfigValidator.Errors(input)[0];
@@ -90,7 +103,7 @@ export function parseS3Config(input: unknown): S3DestinationConfig {
     pathStyle?: boolean;
   };
   return {
-    endpoint: data.endpoint.trim().replace(/\/+$/g, ""),
+    endpoint: validateEndpoint(data.endpoint),
     bucket: data.bucket.trim(),
     region: (data.region ?? "us-east-1").trim(),
     accessKeyId: data.accessKeyId.trim(),

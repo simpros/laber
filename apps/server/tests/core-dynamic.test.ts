@@ -181,6 +181,7 @@ describe("core dynamic name confinement", () => {
     ["no extension", "evil"],
     ["trailing suffix", "evil.yml.bak"],
     ["overlong name", `${"x".repeat(260)}.yml`],
+    ["overlong multibyte name", `${"é".repeat(130)}.yml`],
   ];
 
   for (const [label, name] of routed) {

@@ -2,7 +2,7 @@ import { t, Validator } from "elysia";
 import { InputError } from "../../../libs/errors";
 
 const CONTAINER_PATH_PATTERN =
-  "/(?!(?:[^/]+/)*\\.{1,2}(?:/|$))(?!.*[\\\\\\0])[^/]+(?:/[^/]+)*$";
+  "/(?!(?:[^/]+/)*\\.{1,2}(?:/|$))(?![\\s\\S]*[\\\\\\0])[^/]+(?:/[^/]+)*$";
 
 export function containerName(label = "Container") {
   void label;

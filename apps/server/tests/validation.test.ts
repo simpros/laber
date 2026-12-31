@@ -109,6 +109,7 @@ describe("request validation", () => {
       { name: "", recipe: "sqlite" },
       { name: "x", recipe: "sqlite", keepCount: 0 },
       { name: "x", recipe: "sqlite", keepCount: 1.5 },
+      { name: "x", recipe: "sqlite", keepCount: "2" },
       { name: "x", recipe: "sqlite", stackId: "bad" },
       { name: "x", recipe: "sqlite", destinationIds: ["bad"] },
       { name: "x", recipe: "sqlite", enabled: "yes" },
@@ -140,6 +141,21 @@ describe("request validation", () => {
         )
       )
     );
+  });
+
+  it("rejects container paths with backslashes or NULs after newlines", async () => {
+    for (const paths of [["/a\n/b\\c"], ["/a\n/b\0c"]]) {
+      const res = await app.handle(
+        jsonReq(
+          "/api/backups/jobs",
+          "POST",
+          { name: "bad-path", recipe: "container-files", config: { container: "c", paths } },
+          cookie
+        )
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "VALIDATION" });
+    }
   });
 
   it("validates core config, dynamic file bodies and log queries", async () => {
@@ -184,6 +200,12 @@ describe("request validation", () => {
         sshHost: "box.lan",
         sshUser: "deploy",
         sshPort: 70000,
+      },
+      {
+        name: "box",
+        sshHost: "box.lan",
+        sshUser: "deploy",
+        sshPort: "2222",
       },
       {
         name: "box",
