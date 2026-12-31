@@ -13,8 +13,8 @@ import { dirname, isAbsolute, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import * as v from "valibot";
 import { parse } from "yaml";
-import { spawnDocker } from "./backups/docker-cli";
 import { interpolateComposeString } from "./compose-interpolation";
+import { spawnDocker } from "./docker-cli";
 import { DATA_DIR } from "./config";
 import { inspectContainer, pullImage } from "./docker-engine";
 import { serializeEnvFile } from "./env-file";
@@ -23,6 +23,7 @@ import {
   ConflictError,
   ValidationError,
 } from "./errors";
+import { isRecord } from "./is-record";
 import { isWithin } from "./path-confinement";
 import {
   describeRegistryFailure,
@@ -174,9 +175,6 @@ export function collectInterpolationKeys(node: unknown): string[] {
   return [...keys];
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 // Compose also reads variables that are only named, without a `$`:
 // `environment` entries without a value, and secrets or configs with an
 // `environment` source.
@@ -268,7 +266,7 @@ async function readHostFile(path: string, image: string): Promise<string> {
         "process.stdout.write(await Bun.file(process.argv[1]).text())",
         path,
       ],
-      AbortSignal.timeout(READ_TIMEOUT_MS)
+      { signal: AbortSignal.timeout(READ_TIMEOUT_MS) }
     );
   } catch (e) {
     throw hostSideError(`${path} could not be read (${errorMessage(e)})`);

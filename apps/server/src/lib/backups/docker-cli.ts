@@ -1,6 +1,6 @@
 import { chmodSync, createWriteStream, rmSync } from "fs";
+import { spawnDocker, spawnDockerProcess } from "../docker-cli";
 import { ActionFailedError } from "../errors";
-import { buildComposeEnv } from "../compose-env";
 import {
   buildDockerExecArgv,
   buildDockerPutArchiveArgv,
@@ -11,36 +11,13 @@ import {
 
 export type DockerExecResult = { exitCode: number; output: string };
 
-export async function spawnDocker(
-  args: string[],
-  signal?: AbortSignal
-): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const proc = Bun.spawn(["docker", ...args], {
-    env: buildComposeEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const onAbort = () => proc.kill();
-  if (signal) {
-    if (signal.aborted) proc.kill();
-    else signal.addEventListener("abort", onAbort, { once: true });
-  }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  signal?.removeEventListener("abort", onAbort);
-  return { exitCode, stdout, stderr };
-}
-
 export async function execInContainer(
   options: DockerExecOptions,
   signal?: AbortSignal
 ): Promise<DockerExecResult> {
   const { exitCode, stdout, stderr } = await spawnDocker(
     buildDockerExecArgv(options),
-    signal
+    { signal }
   );
   return { exitCode, output: stdout + stderr };
 }
@@ -49,10 +26,9 @@ export async function volumeExists(
   volume: string,
   signal?: AbortSignal
 ): Promise<boolean> {
-  const { exitCode } = await spawnDocker(
-    ["volume", "inspect", volume],
-    signal
-  );
+  const { exitCode } = await spawnDocker(["volume", "inspect", volume], {
+    signal,
+  });
   return exitCode === 0;
 }
 
@@ -60,16 +36,10 @@ export async function captureVolumeArchive(
   options: { volume: string; helperImage: string; destPath: string },
   signal?: AbortSignal
 ): Promise<void> {
-  const proc = Bun.spawn(["docker", ...buildVolumeArchiveArgv(options)], {
-    env: buildComposeEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const onAbort = () => proc.kill();
-  if (signal) {
-    if (signal.aborted) proc.kill();
-    else signal.addEventListener("abort", onAbort, { once: true });
-  }
+  const { proc, cleanup } = spawnDockerProcess(
+    buildVolumeArchiveArgv(options),
+    { signal }
+  );
   const sink = createWriteStream(options.destPath, { mode: 0o600 });
   sink.on("error", () => {
     // Surfaced through the pending write/end callback; this listener prevents
@@ -114,7 +84,7 @@ export async function captureVolumeArchive(
     rmSync(options.destPath, { force: true });
     throw error;
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    cleanup();
   }
   if (exitCode !== 0) {
     rmSync(options.destPath, { force: true });
@@ -134,39 +104,17 @@ export async function putContainerArchive(
       0,
       options.containerPath.lastIndexOf("/")
     ) || "/";
-  const proc = Bun.spawn(
-    [
-      "docker",
-      ...buildDockerPutArchiveArgv({
-        container: options.container,
-        destinationPath: parent,
-      }),
-    ],
-    {
-      env: buildComposeEnv(),
-      stdin: Bun.file(options.tarPath),
-      stdout: "pipe",
-      stderr: "pipe",
-    }
+  const { stdout, stderr, exitCode } = await spawnDocker(
+    buildDockerPutArchiveArgv({
+      container: options.container,
+      destinationPath: parent,
+    }),
+    { stdin: Bun.file(options.tarPath), signal }
   );
-  const onAbort = () => proc.kill();
-  if (signal) {
-    if (signal.aborted) proc.kill();
-    else signal.addEventListener("abort", onAbort, { once: true });
-  }
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    if (exitCode !== 0) {
-      throw new ActionFailedError(
-        `Could not restore files into ${options.container}: ${(stderr || stdout).trim() || `exit ${exitCode}`}`
-      );
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
+  if (exitCode !== 0) {
+    throw new ActionFailedError(
+      `Could not restore files into ${options.container}: ${(stderr || stdout).trim() || `exit ${exitCode}`}`
+    );
   }
 }
 
@@ -174,38 +122,16 @@ export async function restoreVolumeArchive(
   options: { volume: string; helperImage: string; tarPath: string },
   signal?: AbortSignal
 ): Promise<void> {
-  const proc = Bun.spawn(
-    [
-      "docker",
-      ...buildVolumeRestoreArgv({
-        volume: options.volume,
-        helperImage: options.helperImage,
-      }),
-    ],
-    {
-      env: buildComposeEnv(),
-      stdin: Bun.file(options.tarPath),
-      stdout: "pipe",
-      stderr: "pipe",
-    }
+  const { stdout, stderr, exitCode } = await spawnDocker(
+    buildVolumeRestoreArgv({
+      volume: options.volume,
+      helperImage: options.helperImage,
+    }),
+    { stdin: Bun.file(options.tarPath), signal }
   );
-  const onAbort = () => proc.kill();
-  if (signal) {
-    if (signal.aborted) proc.kill();
-    else signal.addEventListener("abort", onAbort, { once: true });
-  }
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    if (exitCode !== 0) {
-      throw new ActionFailedError(
-        `Could not restore volume ${options.volume}: ${(stderr || stdout).trim() || `exit ${exitCode}`}`
-      );
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
+  if (exitCode !== 0) {
+    throw new ActionFailedError(
+      `Could not restore volume ${options.volume}: ${(stderr || stdout).trim() || `exit ${exitCode}`}`
+    );
   }
 }

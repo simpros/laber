@@ -6,6 +6,8 @@ import { runBackupJobToCompletion } from "./service";
 
 const logger = getLogger("server", "backups");
 
+// A plain DomainError keeps the specific pre-deploy message: runLoggedAction
+// rewrites ActionFailedError messages to the action's generic failure message.
 function preDeployFailure(message: string): DomainError {
   return new DomainError(message, "action_failed");
 }

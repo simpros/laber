@@ -1,5 +1,3 @@
-import { readdirSync, rmdirSync, rmSync } from "fs";
-import { dirname, resolve } from "path";
 import {
   backupArtifacts,
   backupDestinations,
@@ -8,9 +6,6 @@ import {
 } from "@laber/db";
 import { errorMessage, getLogger } from "@laber/logging";
 import { desc, eq, sql } from "drizzle-orm";
-import { getBackupsRoot } from "../config";
-import { ValidationError } from "../errors";
-import { isWithin } from "../path-confinement";
 import type { BackupJobRow } from "./types";
 import { deleteFromDestination } from "./destinations";
 
@@ -18,51 +13,6 @@ const logger = getLogger("server", "backups", "retention");
 
 type ArtifactRow = typeof backupArtifacts.$inferSelect;
 type DestinationRow = typeof backupDestinations.$inferSelect;
-
-export type ArtifactBlobRemover = (
-  destination: DestinationRow,
-  artifact: ArtifactRow
-) => Promise<void> | void;
-
-function removeLocalArtifact(artifact: ArtifactRow): void {
-  const root = getBackupsRoot();
-  const target = resolve(root, artifact.key);
-  if (!isWithin(root, target)) {
-    throw new ValidationError(
-      `Refusing to delete backup artifact outside ${root}: ${artifact.key}`
-    );
-  }
-  rmSync(target, { force: true });
-  let dir = dirname(target);
-  while (dir !== root && isWithin(root, dir)) {
-    try {
-      if (readdirSync(dir).length > 0) break;
-      rmdirSync(dir);
-    } catch {
-      break;
-    }
-    dir = dirname(dir);
-  }
-}
-
-const blobRemovers: Partial<Record<string, ArtifactBlobRemover>> = {
-  local: (_destination, artifact) => removeLocalArtifact(artifact),
-  s3: (destination, artifact) =>
-    deleteFromDestination(destination, artifact.key),
-};
-
-export async function deleteArtifactBlob(
-  destination: DestinationRow,
-  artifact: ArtifactRow
-): Promise<void> {
-  const remover = blobRemovers[destination.kind];
-  if (!remover) {
-    throw new ValidationError(
-      `Unsupported backup destination kind: ${destination.kind}`
-    );
-  }
-  await remover(destination, artifact);
-}
 
 export type PrunedArtifact = { id: string; key: string };
 
@@ -154,7 +104,10 @@ export async function pruneRetainedArtifacts(options: {
           cutoff !== null && entry.artifact.createdAt.getTime() < cutoff;
         if (!overCount && !tooOld) continue;
         try {
-          await deleteArtifactBlob(entry.destination, entry.artifact);
+          await deleteFromDestination(
+            entry.destination,
+            entry.artifact.key
+          );
           await db
             .delete(backupArtifacts)
             .where(eq(backupArtifacts.id, entry.artifact.id));

@@ -15,6 +15,7 @@ import {
   parseRecipeConfig,
   volumeName,
 } from "./schema";
+import { withStoppedContainers } from "./with-stopped-containers";
 
 const configSchema = v.object({
   volume: volumeName(),
@@ -58,26 +59,18 @@ export const volumeArchiveRecipe: BackupRecipe = {
     parseRecipeConfig(configSchema, input, "volume-archive"),
   async backup(ctx) {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
-    const stopped: string[] = [];
-    let files: BackupFile[] = [];
-    let failure: unknown;
-    try {
-      if (ctx.signal.aborted) throw new Error("Backup aborted");
-      if (!(await ctx.docker.volumeExists(config.volume))) {
-        throw new ActionFailedError(
-          `Docker volume ${config.volume} does not exist`
-        );
-      }
-      for (const container of config.stop) {
-        ctx.log(`Stopping container ${container}...\n`);
-        const wasStopped = await ctx.docker.stop(container);
-        if (wasStopped !== false) stopped.push(container);
-      }
+    if (ctx.signal.aborted) throw new Error("Backup aborted");
+    if (!(await ctx.docker.volumeExists(config.volume))) {
+      throw new ActionFailedError(
+        `Docker volume ${config.volume} does not exist`
+      );
+    }
+    const destPath = join(ctx.workDir, "volume.tar");
+    await withStoppedContainers(ctx, config.stop, async () => {
       if (ctx.signal.aborted) throw new Error("Backup aborted");
       ctx.log(
         `Streaming volume ${config.volume} using ${config.helperImage}...\n`
       );
-      const destPath = join(ctx.workDir, "volume.tar");
       try {
         await ctx.docker.captureVolume(
           config.volume,
@@ -89,42 +82,22 @@ export const volumeArchiveRecipe: BackupRecipe = {
           `Could not archive volume ${config.volume}: ${errorMessage(error)}`
         );
       }
-      const inspected = await inspectTarFile(destPath);
-      if (inspected.entries === 0) {
-        throw new ActionFailedError(
-          `Volume ${config.volume} produced no files`
-        );
-      }
-      ctx.log(
-        `Captured ${inspected.entries} entry(ies) from ${config.volume}\n`
+    });
+    const inspected = await inspectTarFile(destPath);
+    if (inspected.entries === 0) {
+      throw new ActionFailedError(
+        `Volume ${config.volume} produced no files`
       );
-      files = [
-        {
-          name: volumeArchiveEntryName(config.volume),
-          path: destPath,
-        },
-      ];
-    } catch (error) {
-      failure = error;
-    } finally {
-      for (const container of stopped.reverse()) {
-        ctx.log(`Starting container ${container}...\n`);
-        try {
-          await ctx.docker.start(container);
-        } catch (error) {
-          if (failure === undefined) {
-            failure = new ActionFailedError(
-              `Failed to restart container ${container}: ${errorMessage(error)}`
-            );
-          } else {
-            ctx.log(
-              `Warning: failed to restart ${container}: ${errorMessage(error)}\n`
-            );
-          }
-        }
-      }
     }
-    if (failure !== undefined) throw failure;
+    ctx.log(
+      `Captured ${inspected.entries} entry(ies) from ${config.volume}\n`
+    );
+    const files: BackupFile[] = [
+      {
+        name: volumeArchiveEntryName(config.volume),
+        path: destPath,
+      },
+    ];
     return { files };
   },
   async restore(ctx) {
@@ -141,14 +114,7 @@ export const volumeArchiveRecipe: BackupRecipe = {
         `Backup archive is missing ${entry} for volume ${config.volume}`
       );
     }
-    const stopped: string[] = [];
-    let failure: unknown;
-    try {
-      for (const container of config.stop) {
-        ctx.log(`Stopping container ${container}...\n`);
-        const wasStopped = await ctx.docker.stop(container);
-        if (wasStopped !== false) stopped.push(container);
-      }
+    await withStoppedContainers(ctx, config.stop, async () => {
       ctx.log(
         `Restoring volume ${config.volume} using ${config.helperImage}...\n`
       );
@@ -163,26 +129,6 @@ export const volumeArchiveRecipe: BackupRecipe = {
           `Could not restore volume ${config.volume}: ${errorMessage(error)}`
         );
       }
-    } catch (error) {
-      failure = error;
-    } finally {
-      for (const container of stopped.reverse()) {
-        ctx.log(`Starting container ${container}...\n`);
-        try {
-          await ctx.docker.start(container);
-        } catch (error) {
-          if (failure === undefined) {
-            failure = new ActionFailedError(
-              `Failed to restart container ${container}: ${errorMessage(error)}`
-            );
-          } else {
-            ctx.log(
-              `Warning: failed to restart ${container}: ${errorMessage(error)}\n`
-            );
-          }
-        }
-      }
-    }
-    if (failure !== undefined) throw failure;
+    });
   },
 };

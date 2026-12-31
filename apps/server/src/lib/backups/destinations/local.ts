@@ -1,7 +1,5 @@
 import {
   chmodSync,
-  copyFileSync,
-  mkdirSync,
   readdirSync,
   renameSync,
   rmdirSync,
@@ -9,13 +7,16 @@ import {
   statSync,
   writeFileSync,
 } from "fs";
-import { dirname, join, relative, resolve } from "path";
+import { copyFile } from "fs/promises";
+import { dirname, resolve } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
 import { ValidationError } from "../../errors";
 import { getBackupsRoot } from "../../config";
+import { isRecord } from "../../is-record";
 import { isWithin } from "../../path-confinement";
 import { assertSafeRelativePath } from "../archive";
+import { ensurePrivateDir } from "../fs";
 
 export type LocalDestinationConfig = Record<string, never>;
 
@@ -24,7 +25,7 @@ const configSchema = v.record(v.string(), v.unknown());
 function parseLocalConfig(input: unknown): LocalDestinationConfig {
   if (input === undefined || input === null)
     return {} as LocalDestinationConfig;
-  if (typeof input !== "object" || Array.isArray(input)) {
+  if (!isRecord(input)) {
     throw new ValidationError("Destination config must be a JSON object");
   }
   const result = v.safeParse(configSchema, input);
@@ -34,7 +35,7 @@ function parseLocalConfig(input: unknown): LocalDestinationConfig {
   return {} as LocalDestinationConfig;
 }
 
-function localPath(key: string): string {
+export function localPath(key: string): string {
   const safeKey = assertSafeRelativePath(key, "Backup artifact key");
   const root = getBackupsRoot();
   const target = resolve(root, safeKey);
@@ -44,11 +45,6 @@ function localPath(key: string): string {
     );
   }
   return target;
-}
-
-function ensurePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
 }
 
 export const localDestination = {
@@ -72,16 +68,9 @@ export const localDestination = {
     }
     return safe;
   },
-  hasSecret(): boolean {
-    return false;
-  },
-  hasSessionToken(): boolean {
-    return false;
-  },
   async upload(options: {
     key: string;
     sourcePath: string;
-    bytes: number;
   }): Promise<void> {
     const target = localPath(options.key);
     const root = getBackupsRoot();
@@ -90,14 +79,13 @@ export const localDestination = {
     if (isWithin(root, targetDir)) ensurePrivateDir(targetDir);
     const partial = `${target}.partial-${crypto.randomUUID()}`;
     try {
-      copyFileSync(options.sourcePath, partial);
+      await copyFile(options.sourcePath, partial);
       chmodSync(partial, 0o600);
       renameSync(partial, target);
     } catch (error) {
       rmSync(partial, { force: true });
       throw error;
     }
-    void options.bytes;
   },
   async download(options: {
     key: string;
@@ -111,7 +99,7 @@ export const localDestination = {
     }
     const dir = dirname(options.destPath);
     ensurePrivateDir(dir);
-    copyFileSync(source, options.destPath);
+    await copyFile(source, options.destPath);
     chmodSync(options.destPath, 0o600);
   },
   async delete(options: { key: string }): Promise<void> {
@@ -128,35 +116,6 @@ export const localDestination = {
       }
       dir = dirname(dir);
     }
-  },
-  async listKeys(options: { prefix: string }): Promise<string[]> {
-    const root = getBackupsRoot();
-    const prefix = options.prefix.replace(/^\/+|\/+$/g, "");
-    const start = resolve(root, prefix || ".");
-    if (!isWithin(root, start)) {
-      throw new ValidationError("Destination prefix escapes local root");
-    }
-    const keys: string[] = [];
-    const walk = (dir: string) => {
-      let entries;
-      try {
-        entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const entry of entries) {
-        const full = join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else if (entry.isFile()) {
-          const rel = relative(root, full).split("\\").join("/");
-          if (!prefix || rel === prefix || rel.startsWith(`${prefix}/`)) {
-            keys.push(rel);
-          }
-        }
-      }
-    };
-    walk(start);
-    return keys;
   },
   async test(): Promise<{ ok: boolean; message: string }> {
     const root = getBackupsRoot();

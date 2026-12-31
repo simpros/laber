@@ -3,6 +3,7 @@ import { open } from "fs/promises";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
 import { ValidationError } from "../../errors";
+import { isRecord } from "../../is-record";
 import { assertSafeRelativePath } from "../archive";
 
 export type S3DestinationConfig = {
@@ -78,11 +79,7 @@ function validateEndpoint(raw: string): string {
 }
 
 export function parseS3Config(input: unknown): S3DestinationConfig {
-  if (
-    typeof input !== "object" ||
-    input === null ||
-    Array.isArray(input)
-  ) {
+  if (!isRecord(input)) {
     throw new ValidationError(
       "S3 destination config must be a JSON object"
     );
@@ -256,12 +253,15 @@ export async function s3DownloadFile(
 ): Promise<void> {
   const safeKey = assertS3Key(key);
   const client = createS3Client(config);
-  const reader = client.file(safeKey).stream().getReader();
   const handle = await open(destPath, "w", 0o600);
+  let reader:
+    { cancel: () => Promise<void>; releaseLock: () => void } | undefined;
   let failed = false;
   try {
+    const activeReader = client.file(safeKey).stream().getReader();
+    reader = activeReader;
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await activeReader.read();
       if (done) break;
       if (value) {
         const chunk =
@@ -283,7 +283,16 @@ export async function s3DownloadFile(
     failed = true;
     throw error;
   } finally {
-    reader.releaseLock();
+    if (reader) {
+      if (failed) {
+        try {
+          await reader.cancel();
+        } catch {
+          // The original error is what matters.
+        }
+      }
+      reader.releaseLock();
+    }
     await handle.close();
     if (failed) rmSync(destPath, { force: true });
     else chmodSync(destPath, 0o600);
@@ -297,41 +306,6 @@ export async function s3DeleteObject(
   const safeKey = assertS3Key(key);
   const client = createS3Client(config);
   await client.delete(safeKey);
-}
-
-export async function s3ListKeys(
-  config: S3DestinationConfig,
-  prefix: string
-): Promise<string[]> {
-  const client = createS3Client(config);
-  const normalized = prefix === "" ? "" : normalizeS3Prefix(prefix);
-  const searchPrefix =
-    normalized !== ""
-      ? normalized.endsWith("/")
-        ? normalized
-        : `${normalized}/`
-      : "";
-  const keys: string[] = [];
-  let continuationToken: string | undefined;
-  for (;;) {
-    const response = await client.list({
-      prefix: searchPrefix,
-      ...(continuationToken ? { continuationToken } : {}),
-    });
-    for (const item of response.contents ?? []) {
-      if (item.key) keys.push(item.key);
-    }
-    if (
-      response.isTruncated &&
-      response.nextContinuationToken &&
-      response.nextContinuationToken !== continuationToken
-    ) {
-      continuationToken = response.nextContinuationToken;
-      continue;
-    }
-    break;
-  }
-  return keys;
 }
 
 export async function s3TestConnection(
@@ -372,10 +346,4 @@ export async function s3TestConnection(
       }
     }
   }
-}
-
-export function parseS3ConfigForUse(
-  config: Record<string, unknown>
-): S3DestinationConfig {
-  return parseS3Config(config);
 }

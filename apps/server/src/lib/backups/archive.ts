@@ -18,6 +18,7 @@ import { pipeline } from "stream/promises";
 import { createGzip, gunzipSync } from "zlib";
 import { ValidationError } from "../errors";
 import { isWithin } from "../path-confinement";
+import { ensurePrivateDir } from "./fs";
 
 export type BackupFile =
   | { name: string; bytes: Uint8Array; path?: undefined }
@@ -71,13 +72,6 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 }
 
-export async function buildGzipArchive(
-  files: Record<string, string | Uint8Array>
-): Promise<Uint8Array> {
-  const archive = new Bun.Archive(files, { compress: "gzip" });
-  return new Uint8Array(await archive.bytes());
-}
-
 export async function fingerprintBackupFile(
   file: BackupFile
 ): Promise<{ bytes: number; sha256: string }> {
@@ -87,15 +81,7 @@ export async function fingerprintBackupFile(
       sha256: await sha256Hex(file.bytes),
     };
   }
-  const hasher = new Bun.CryptoHasher("sha256");
-  let bytes = 0;
-  for await (const chunk of createReadStream(file.path)) {
-    const bytesChunk =
-      chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-    hasher.update(bytesChunk);
-    bytes += bytesChunk.length;
-  }
-  return { bytes, sha256: hasher.digest("hex") };
+  return sha256File(file.path);
 }
 
 export type ArchiveEntryInput = {
@@ -152,7 +138,6 @@ function buildTarHeader(options: {
   writeOctal(header, 116, 8, 0);
   writeOctal(header, 124, 12, options.size);
   writeOctal(header, 136, 12, Math.floor(Date.now() / 1000));
-  header.fill(32, 148, 156);
   header[156] = options.typeflag.charCodeAt(0);
   if (options.linkBytes) {
     header.set(options.linkBytes.subarray(0, 100), 157);
@@ -164,14 +149,7 @@ function buildTarHeader(options: {
   header[264] = "0".charCodeAt(0);
   header.set(textEncoder.encode("root"), 265);
   header.set(textEncoder.encode("root"), 297);
-  let checksum = 0;
-  for (let i = 0; i < TAR_BLOCK_SIZE; i++) checksum += header[i];
-  const checksumText = checksum.toString(8).padStart(6, "0");
-  for (let i = 0; i < 6; i++) {
-    header[148 + i] = checksumText.charCodeAt(i);
-  }
-  header[154] = 0;
-  header[155] = 32;
+  updateTarChecksum(header);
   return header;
 }
 
@@ -454,44 +432,6 @@ export function volumeArchiveEntryName(volume: string): string {
   );
 }
 
-// Legacy byte-oriented helpers kept for callers/tests that already have the
-// raw tar in memory. They store the tar opaquely so metadata is never lost.
-export async function filesFromContainerArchive(options: {
-  containerPath: string;
-  tarBytes: Uint8Array;
-  prefix?: string;
-}): Promise<BackupFile[]> {
-  const containerPath = assertContainerPath(
-    options.containerPath,
-    "Container path"
-  );
-  const inspected = await inspectTarBytes(options.tarBytes);
-  if (inspected.entries === 0) return [];
-  return [
-    {
-      name: containerArchiveEntryName(
-        containerPath,
-        options.prefix ?? "files"
-      ),
-      bytes: options.tarBytes,
-    },
-  ];
-}
-
-export async function filesFromVolumeArchive(options: {
-  volume: string;
-  tarBytes: Uint8Array;
-}): Promise<BackupFile[]> {
-  const inspected = await inspectTarBytes(options.tarBytes);
-  if (inspected.entries === 0) return [];
-  return [
-    {
-      name: volumeArchiveEntryName(options.volume),
-      bytes: options.tarBytes,
-    },
-  ];
-}
-
 export async function sha256File(path: string): Promise<{
   bytes: number;
   sha256: string;
@@ -512,8 +452,7 @@ export async function extractBackupArchive(
   destDir: string
 ): Promise<void> {
   const root = resolve(destDir);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  chmodSync(root, 0o700);
+  ensurePrivateDir(root);
   const bytes = new Uint8Array(await Bun.file(archivePath).arrayBuffer());
   let archive: Bun.Archive;
   try {

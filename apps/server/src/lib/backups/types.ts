@@ -65,21 +65,8 @@ export type BackupManifest = {
   details?: Record<string, unknown>;
 };
 
-export type BackupRestoreArtifact = {
-  id: string;
-  runId: string;
-  destinationId: string;
-  key: string;
-  bytes: number;
-  sha256: string;
-  manifest: BackupManifest;
-};
-
 export type BackupRestoreContext = BackupRecipeContext & {
   manifest: BackupManifest;
-  artifact: BackupRestoreArtifact;
-  archiveDir: string;
-  restore: { id: string; force: boolean };
 };
 
 export type BackupRecipeOutput = {

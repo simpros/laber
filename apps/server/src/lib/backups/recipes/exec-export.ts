@@ -1,3 +1,4 @@
+import { rmSync } from "fs";
 import { basename, join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
@@ -184,6 +185,8 @@ export const execExportRecipe: BackupRecipe = {
           throw new ActionFailedError(
             `Required path ${requiredPath} is missing in ${config.container}: ${errorMessage(error)}`
           );
+        } finally {
+          rmSync(destPath, { force: true });
         }
       }
 
