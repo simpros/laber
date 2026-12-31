@@ -10,7 +10,8 @@ const TOKEN_URL =
 const TAGS_URL = "https://ghcr.io/v2/simpros/laber/tags/list?n=1000";
 const TIMEOUT_MS = 5_000;
 const CACHE_TTL_MS = 10 * 60_000;
-export const RELEASE_TAG = /^\d+\.\d+\.\d+$/;
+export const RELEASE_TAG_PATTERN = "^\\d+\\.\\d+\\.\\d+$";
+export const RELEASE_TAG = new RegExp(RELEASE_TAG_PATTERN);
 
 const tokenSchema = t.Object({ token: t.String() });
 const tagsSchema = t.Object({ tags: t.Array(t.String()) });

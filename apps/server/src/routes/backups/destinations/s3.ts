@@ -3,6 +3,8 @@ import { open } from "fs/promises";
 import { errorMessage } from "@laber/logging";
 import { t, Validator } from "elysia";
 import { InputError } from "../../../libs/errors";
+import { isRecord } from "../../../libs/is-record";
+import { formatValidationIssue } from "../../../libs/schemas";
 import { assertSafeRelativePath } from "../archive";
 
 export type S3DestinationConfig = {
@@ -16,25 +18,52 @@ export type S3DestinationConfig = {
   pathStyle: boolean;
 };
 
+function isValidEndpoint(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return (
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    url.hostname !== ""
+  );
+}
+
 const rawConfigSchema = t.Object({
-  endpoint: t.String({ minLength: 1 }),
+  endpoint: t.Refine(
+    t.String({ format: "uri" }),
+    isValidEndpoint,
+    () => "S3 endpoint must be an http(s) URL with a host"
+  ),
   bucket: t.String({
     minLength: 1,
-    pattern: "^\\s*[A-Za-z0-9][A-Za-z0-9._-]*\\s*$",
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
   }),
-  region: t.Optional(t.String({ minLength: 1, pattern: "\\S" })),
-  accessKeyId: t.String({ minLength: 1, pattern: "\\S" }),
+  region: t.Optional(t.String({ minLength: 1 })),
+  accessKeyId: t.String({ minLength: 1 }),
   secretAccessKey: t.String({ minLength: 1 }),
-  prefix: t.Optional(
-    t.String({
-      pattern:
-        "^(?!.*[\\\\\\u0000-\\u001f\\u007f])(?!.*(?:^|/)\\.{1,2}(?:/|$))[\\s\\S]*$",
-    })
-  ),
+  prefix: t.Optional(t.String()),
   sessionToken: t.Optional(t.String()),
   pathStyle: t.Optional(t.Boolean()),
 });
 const rawConfigValidator = Validator.create(rawConfigSchema);
+
+function trimmedString(value: unknown): unknown {
+  return typeof value === "string" ? value.trim() : value;
+}
+
+function normalizeRawConfig(input: unknown): unknown {
+  if (!isRecord(input)) return input;
+  return {
+    ...input,
+    endpoint: trimmedString(input.endpoint),
+    bucket: trimmedString(input.bucket),
+    region: trimmedString(input.region),
+    accessKeyId: trimmedString(input.accessKeyId),
+  };
+}
 
 export function normalizeS3Prefix(raw: string | undefined): string {
   if (raw === undefined || raw === null) return "";
@@ -46,6 +75,14 @@ export function normalizeS3Prefix(raw: string | undefined): string {
       "S3 prefix must not contain backslashes or NUL bytes"
     );
   }
+  if (
+    Array.from(raw).some((char) => {
+      const code = char.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
+  ) {
+    throw new InputError("S3 prefix contains control characters");
+  }
   const trimmed = raw.trim().replace(/^\/+|\/+$/g, "");
   if (trimmed === "") return "";
   const segments: string[] = [];
@@ -56,43 +93,20 @@ export function normalizeS3Prefix(raw: string | undefined): string {
         `S3 prefix contains an invalid path segment: ${JSON.stringify(raw)}`
       );
     }
-    if (Array.from(segment).some((char) => char.charCodeAt(0) < 32)) {
-      throw new InputError("S3 prefix contains control characters");
-    }
     segments.push(segment);
   }
   return segments.join("/");
 }
 
-function validateEndpoint(raw: string): string {
-  const trimmed = raw.trim();
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    throw new InputError(`Invalid S3 endpoint URL: ${JSON.stringify(raw)}`);
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new InputError("S3 endpoint must use http or https");
-  }
-  if (url.hostname === "") {
-    throw new InputError("S3 endpoint must include a host");
-  }
-  return trimmed.replace(/\/+$/g, "");
-}
-
 export function parseS3Config(input: unknown): S3DestinationConfig {
-  if (!rawConfigValidator.Check(input as never)) {
-    const issue = rawConfigValidator.Errors(input)[0];
-    const path = issue?.instancePath
-      ? issue.instancePath.replace(/^\//, "").replaceAll("/", ".")
-      : "";
-    const where = path ? `${path}: ` : "";
+  const normalized = normalizeRawConfig(input);
+  if (!rawConfigValidator.Check(normalized as never)) {
+    const issue = rawConfigValidator.Errors(normalized)[0];
     throw new InputError(
-      `Invalid S3 destination config: ${where}${issue?.message ?? "invalid value"}`
+      `Invalid S3 destination config: ${formatValidationIssue(issue)}`
     );
   }
-  const data = rawConfigValidator.FromSync(input as never) as {
+  const data = rawConfigValidator.FromSync(normalized as never) as {
     endpoint: string;
     bucket: string;
     region?: string;
@@ -103,10 +117,10 @@ export function parseS3Config(input: unknown): S3DestinationConfig {
     pathStyle?: boolean;
   };
   return {
-    endpoint: validateEndpoint(data.endpoint),
-    bucket: data.bucket.trim(),
-    region: (data.region ?? "us-east-1").trim(),
-    accessKeyId: data.accessKeyId.trim(),
+    endpoint: data.endpoint.replace(/\/+$/g, ""),
+    bucket: data.bucket,
+    region: data.region ?? "us-east-1",
+    accessKeyId: data.accessKeyId,
     secretAccessKey: data.secretAccessKey,
     prefix: normalizeS3Prefix(data.prefix),
     sessionToken:

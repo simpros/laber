@@ -1,7 +1,13 @@
 import { InputError } from "./errors";
 
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function isValidEnvKey(key: string): boolean {
+  return ENV_KEY_PATTERN.test(key);
+}
+
 export function assertValidEnvKey(key: string): void {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+  if (!isValidEnvKey(key)) {
     throw new InputError(
       `Invalid environment variable key: ${JSON.stringify(key)}`
     );

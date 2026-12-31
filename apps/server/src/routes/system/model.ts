@@ -1,5 +1,6 @@
 import { t } from "elysia";
 import type { UnwrapSchema } from "elysia";
+import { RELEASE_TAG_PATTERN } from "./update-check";
 
 export const VersionGet = {
   Query: t.Object(
@@ -14,7 +15,7 @@ export type VersionGet = {
 export const UpdatePost = {
   Body: t.Object(
     {
-      version: t.Optional(t.String({ pattern: "^\\d+\\.\\d+\\.\\d+$" })),
+      version: t.Optional(t.String({ pattern: RELEASE_TAG_PATTERN })),
     },
     { additionalProperties: true }
   ),

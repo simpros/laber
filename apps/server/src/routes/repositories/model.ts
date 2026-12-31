@@ -1,5 +1,6 @@
 import { t } from "elysia";
 import type { UnwrapSchema } from "elysia";
+import { idParams } from "../../libs/schemas";
 
 export const Post = {
   Body: t.Object(
@@ -17,9 +18,4 @@ export type Post = {
   Body: UnwrapSchema<typeof Post.Body>;
 };
 
-export const ById = {
-  Params: t.Object(
-    { id: t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }) },
-    { additionalProperties: true }
-  ),
-};
+export const ById = { Params: idParams };

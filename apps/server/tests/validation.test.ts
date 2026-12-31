@@ -149,7 +149,11 @@ describe("request validation", () => {
         jsonReq(
           "/api/backups/jobs",
           "POST",
-          { name: "bad-path", recipe: "container-files", config: { container: "c", paths } },
+          {
+            name: "bad-path",
+            recipe: "container-files",
+            config: { container: "c", paths },
+          },
           cookie
         )
       );

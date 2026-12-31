@@ -42,6 +42,23 @@ export function assertSafeRelativePath(
   return segments.join("/");
 }
 
+export function isValidContainerPath(raw: string): boolean {
+  if (
+    !raw.startsWith("/") ||
+    raw === "/" ||
+    raw.includes("\0") ||
+    raw.includes("\\")
+  ) {
+    return false;
+  }
+  return raw
+    .split("/")
+    .slice(1)
+    .every(
+      (segment) => segment !== "" && segment !== "." && segment !== ".."
+    );
+}
+
 export function assertContainerPath(raw: string, label: string): string {
   if (!raw.startsWith("/")) {
     throw new InputError(`${label} must be an absolute container path`);

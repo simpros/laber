@@ -23,17 +23,17 @@ import {
 } from "./schema";
 
 const restoreConfigSchema = t.Object({
-  argv: argvList(),
-  user: t.Optional(userName()),
-  paths: containerPathList("Restore path"),
+  argv: argvList,
+  user: t.Optional(userName),
+  paths: containerPathList,
 });
 
 const configSchema = t.Object({
-  container: containerName("Container"),
-  user: t.Optional(userName()),
-  argv: argvList(),
-  outputPaths: containerPathList("Output path"),
-  requirePaths: optionalContainerPathList("Required path"),
+  container: containerName,
+  user: t.Optional(userName),
+  argv: argvList,
+  outputPaths: containerPathList,
+  requirePaths: optionalContainerPathList,
   createOutputPaths: t.Optional(t.Boolean({ default: true })),
   restore: t.Optional(restoreConfigSchema),
 });
