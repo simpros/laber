@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { imageCommands } from "../../src/lib/stack-images";
+import { imageCommands } from "../../src/libs/stack-images";
 
 const commands = (services: unknown, rebuild = false) =>
   imageCommands(JSON.stringify({ services }), {

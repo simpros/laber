@@ -5,7 +5,7 @@ import {
   appendOutput,
   finishActivity,
   subscribe,
-} from "../../src/lib/activity";
+} from "../../src/libs/activity";
 
 describe("createActivity", () => {
   it("creates an activity with running status", () => {

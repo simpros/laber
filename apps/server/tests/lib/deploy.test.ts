@@ -6,8 +6,8 @@ import {
   assertValidEnvKey,
   deployStack,
   escapeEnvValue,
-} from "../../src/lib/deploy";
-import { InputError } from "../../src/lib/errors";
+} from "../../src/libs/deploy";
+import { InputError } from "../../src/libs/errors";
 import { dockerStub, resetDockerStub } from "../docker-stub";
 
 afterEach(() => {

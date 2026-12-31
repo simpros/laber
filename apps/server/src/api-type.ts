@@ -3,10 +3,10 @@ export type {
   Activity,
   ActivityEvent,
   ActivityStatus,
-} from "./lib/activity";
-export type { ContainerInfo } from "./lib/types";
-export type { CoreConfigEntry, CoreKey } from "./lib/core-keys";
-export type { CoreDynamicFile } from "./lib/core-dynamic";
+} from "./libs/activity";
+export type { ContainerInfo } from "./libs/types";
+export type { CoreConfigEntry, CoreKey } from "./routes/core/core-keys";
+export type { CoreDynamicFile } from "./routes/core/core-dynamic";
 export type {
   HostWire,
   LocalHostWire,
@@ -24,12 +24,12 @@ export type {
   BackupArtifactWire,
   BackupRunWire,
   BackupRecipeWire,
-} from "./lib/wire";
+} from "./libs/wire";
 export type {
   RecipeFieldMeta,
   RecipeFieldKind,
   RecipeMeta,
-} from "./lib/backups/types";
-export type { VersionStatus } from "./lib/update-check";
-export type { PinMode, UpdateState } from "./lib/update-helper";
+} from "./routes/backups/types";
+export type { VersionStatus } from "./routes/system/update-check";
+export type { PinMode, UpdateState } from "./scripts/update-helper";
 export type { StackStatus } from "@laber/db";

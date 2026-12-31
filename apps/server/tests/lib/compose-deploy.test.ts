@@ -12,9 +12,9 @@ import { tmpdir } from "os";
 import {
   parseComposeDocument,
   loadComposeDocument,
-} from "../../src/lib/compose-parse";
-import { extractNetworkName } from "../../src/lib/compose-services";
-import { InputError } from "../../src/lib/errors";
+} from "../../src/libs/compose-parse";
+import { extractNetworkName } from "../../src/libs/compose-services";
+import { InputError } from "../../src/libs/errors";
 
 describe("extractNetworkName", () => {
   it("returns undefined when no networks defined", () => {

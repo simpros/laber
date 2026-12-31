@@ -22,12 +22,12 @@ import { hostname } from "os";
 import { join } from "path";
 import type { ContainerInspectInfo } from "dockerode";
 import { app } from "../src/app";
-import { DATA_DIR } from "../src/lib/config";
+import { DATA_DIR } from "../src/libs/config";
 import {
   analyzeCompose,
   collectInterpolationKeys,
   deriveInterpolationEnv,
-} from "../src/lib/self-update";
+} from "../src/routes/system/service";
 import {
   applyUpdate,
   rewriteEnvPin,
@@ -35,7 +35,7 @@ import {
   writeUpdateState,
   type UpdatePlan,
   type UpdateState,
-} from "../src/lib/update-helper";
+} from "../src/scripts/update-helper";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 import { jsonReq, ownerSession, req } from "./helpers";
 

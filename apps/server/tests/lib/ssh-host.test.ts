@@ -2,7 +2,7 @@ import "../setup";
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, statSync } from "fs";
 import { join } from "path";
-import { DATA_DIR } from "../../src/lib/config";
+import { DATA_DIR } from "../../src/libs/config";
 import {
   assertRemoteRoot,
   assertSshHost,
@@ -13,12 +13,12 @@ import {
   runSsh,
   shellQuote,
   sshFailureReason,
-} from "../../src/lib/ssh-host";
+} from "../../src/libs/ssh-host";
 import {
   followRemoteContainerLogs,
   listRemoteContainers,
-} from "../../src/lib/remote-docker";
-import type { HostRow } from "../../src/lib/ssh-host";
+} from "../../src/libs/remote-docker";
+import type { HostRow } from "../../src/libs/ssh-host";
 import { rejectSsh, stubSsh } from "../ssh-stub";
 
 const host: HostRow = {

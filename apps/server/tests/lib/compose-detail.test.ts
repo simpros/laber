@@ -3,7 +3,7 @@ import { describe, it, expect } from "bun:test";
 import {
   envVarNamesIn,
   extractServices,
-} from "../../src/lib/compose-services";
+} from "../../src/libs/compose-services";
 
 describe("envVarNamesIn", () => {
   it("returns empty array for undefined input", () => {

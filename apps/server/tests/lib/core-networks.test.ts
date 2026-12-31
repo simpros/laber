@@ -4,8 +4,8 @@ import {
   assertExtraNetworks,
   formatExtraNetworks,
   parseExtraNetworks,
-} from "../../src/lib/core-networks";
-import { InputError } from "../../src/lib/errors";
+} from "../../src/routes/core/core-networks";
+import { InputError } from "../../src/libs/errors";
 
 describe("parseExtraNetworks", () => {
   it("parses a comma-separated row", () => {

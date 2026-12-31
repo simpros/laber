@@ -1,6 +1,6 @@
 import "./setup";
 import { describe, it, expect, beforeAll, afterEach } from "bun:test";
-import type { ContainerInfo } from "../src/lib/types";
+import type { ContainerInfo } from "../src/libs/types";
 import { app } from "../src/app";
 import { ownerSession, req } from "./helpers";
 import { dockerStub, resetDockerStub } from "./docker-stub";

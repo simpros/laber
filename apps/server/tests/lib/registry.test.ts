@@ -6,7 +6,7 @@ import { join } from "path";
 import {
   fetchUpstreamDigest,
   parseImageRef,
-} from "../../src/lib/registry";
+} from "../../src/libs/registry";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const originalFetch = globalThis.fetch;

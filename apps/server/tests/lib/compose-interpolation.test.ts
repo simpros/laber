@@ -1,7 +1,7 @@
 import "../setup";
 import { describe, it, expect } from "bun:test";
-import { interpolateComposeString } from "../../src/lib/compose-interpolation";
-import { InputError } from "../../src/lib/errors";
+import { interpolateComposeString } from "../../src/libs/compose-interpolation";
+import { InputError } from "../../src/libs/errors";
 
 describe("interpolateComposeString", () => {
   it("resolves bare and braced references", () => {

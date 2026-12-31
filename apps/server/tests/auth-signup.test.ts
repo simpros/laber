@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll } from "bun:test";
 import { db, user } from "@laber/db";
 import { count } from "drizzle-orm";
 import { app } from "../src/app";
-import { getSessionUser } from "../src/lib/auth";
+import { getSessionUser } from "../src/plugins/auth";
 import { OWNER_EMAIL, OWNER_PASSWORD, jsonReq, req } from "./helpers";
 
 async function userCount(): Promise<number> {

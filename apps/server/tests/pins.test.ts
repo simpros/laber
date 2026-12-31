@@ -19,8 +19,8 @@ import {
   getPinTreeDir,
   getRepoDir,
   getRepoPinsDir,
-} from "../src/lib/config";
-import { subscribe } from "../src/lib/activity";
+} from "../src/libs/config";
+import { subscribe } from "../src/libs/activity";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
 let cookie = "";

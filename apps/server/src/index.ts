@@ -1,12 +1,13 @@
 import { runMigrations } from "@laber/db";
 import { errorDetails, getLogger } from "@laber/logging";
 import { app } from "./app";
+import { env } from "./env";
 import { listen } from "./listen";
-import { migrateAllStackSecrets } from "./lib/stack-secret-migration";
-import { pruneOrphanStackSecrets } from "./lib/repositories";
-import { pruneOrphanPinTrees } from "./lib/stack-pins";
-import { recoverInterruptedBackupRuns } from "./lib/backups/service";
-import { startBackupScheduler } from "./lib/backups/scheduler";
+import { migrateAllStackSecrets } from "./libs/stack-secret-migration";
+import { pruneOrphanStackSecrets } from "./routes/repositories/service";
+import { pruneOrphanPinTrees } from "./libs/stack-pins";
+import { recoverInterruptedBackupRuns } from "./routes/backups/service";
+import { startBackupScheduler } from "./routes/backups/scheduler";
 
 const logger = getLogger("server");
 
@@ -27,7 +28,7 @@ try {
   });
 }
 
-const port = Number(process.env.PORT ?? 3001);
+const port = env.PORT;
 
 listen(app, port);
 

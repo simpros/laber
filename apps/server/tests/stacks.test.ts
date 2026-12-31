@@ -25,12 +25,12 @@ import {
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
-import { getRepoDir } from "../src/lib/config";
+import { getRepoDir } from "../src/libs/config";
 import {
   getManagedSecretPath,
   getStackSecretsDir,
-} from "../src/lib/stack-secret-files";
-import { ActionFailedError } from "../src/lib/errors";
+} from "../src/libs/stack-secret-files";
+import { ActionFailedError } from "../src/libs/errors";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
 let cookie = "";

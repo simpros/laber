@@ -31,14 +31,14 @@ import {
   getBackupsRoot,
   getBackupsTmpRoot,
   getRepoDir,
-} from "../src/lib/config";
+} from "../src/libs/config";
 import {
   buildDockerPutArchiveArgv,
   buildVolumeRestoreArgv,
-} from "../src/lib/backups/docker-argv";
-import type { ContainerInfo } from "../src/lib/types";
-import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
-import { acquireRepoLock } from "../src/lib/repo-lock";
+} from "../src/routes/backups/docker-argv";
+import type { ContainerInfo } from "../src/libs/types";
+import { recoverInterruptedBackupRuns } from "../src/routes/backups/service";
+import { acquireRepoLock } from "../src/libs/repo-lock";
 
 let cookie = "";
 let baseUrl = "";

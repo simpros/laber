@@ -7,16 +7,16 @@ import {
   it,
   setSystemTime,
 } from "bun:test";
-import { parseComposeDocument } from "../../src/lib/compose-parse";
+import { parseComposeDocument } from "../../src/libs/compose-parse";
 import {
   forgetImageCheck,
   getNewerImages,
   listCheckableImages,
   setUpstreamDigestResolver,
   type ServiceImage,
-} from "../../src/lib/image-updates";
-import { formatImageRef } from "../../src/lib/registry";
-import type { HostRow } from "../../src/lib/ssh-host";
+} from "../../src/libs/image-updates";
+import { formatImageRef } from "../../src/libs/registry";
+import type { HostRow } from "../../src/libs/ssh-host";
 import { dockerStub, resetDockerStub } from "../docker-stub";
 import { rejectSsh, stubSsh } from "../ssh-stub";
 

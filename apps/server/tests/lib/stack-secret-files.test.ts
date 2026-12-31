@@ -5,7 +5,7 @@ import { describe, expect, it } from "bun:test";
 import {
   getManagedSecretPath,
   writeManagedSecretFile,
-} from "../../src/lib/stack-secret-files";
+} from "../../src/libs/stack-secret-files";
 
 describe("writeManagedSecretFile", () => {
   it("leaves the file readable by non-root container users inside 0700 dirs", () => {

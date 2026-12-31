@@ -15,7 +15,7 @@ if (!process.env.BETTER_AUTH_BASE_URL) {
   process.env.BETTER_AUTH_BASE_URL = "http://localhost:3001";
 }
 
-mock.module("../src/lib/docker-engine.ts", () => ({
+mock.module("../src/libs/docker-engine.ts", () => ({
   listContainers: (projectLabel?: string) =>
     dockerStub.listContainers(projectLabel),
   listContainersSoft: (projectLabel?: string) =>
@@ -59,14 +59,14 @@ mock.module("../src/lib/docker-engine.ts", () => ({
   pullImage: async (image: string) => dockerStub.pullImage(image),
 }));
 
-mock.module("../src/lib/docker-cli.ts", () => ({
+mock.module("../src/libs/docker-cli.ts", () => ({
   spawnDocker: async (
     args: string[],
     options: { signal?: AbortSignal } = {}
   ) => dockerStub.spawnDocker(args, options.signal),
 }));
 
-mock.module("../src/lib/backups/docker-cli.ts", () => ({
+mock.module("../src/routes/backups/docker-cli.ts", () => ({
   spawnDocker: async (
     args: string[],
     options: { signal?: AbortSignal } = {}
@@ -109,7 +109,7 @@ mock.module("../src/lib/backups/docker-cli.ts", () => ({
   ) => dockerStub.restoreVolumeArchive(options, signal),
 }));
 
-mock.module("../src/lib/compose-cli.ts", () => ({
+mock.module("../src/libs/compose-cli.ts", () => ({
   runComposeCommand: (
     composePath: string,
     command: string[],
