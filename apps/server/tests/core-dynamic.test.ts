@@ -30,8 +30,8 @@ import {
   readCoreDynamicFile,
   removeCoreDynamicFile,
   writeCoreDynamicFile,
-} from "../src/lib/core-dynamic";
-import { InputError } from "../src/lib/errors";
+} from "../src/routes/core/core-dynamic";
+import { InputError } from "../src/libs/errors";
 import { jsonReq, ownerSession, req } from "./helpers";
 
 const previousHostDir = process.env.HOST_DATA_DIR;

@@ -38,11 +38,11 @@ import {
 import { eq } from "drizzle-orm";
 import { parse } from "yaml";
 import { app } from "../src/app";
-import { getPinTreeDir, getRepoDir } from "../src/lib/config";
-import { RemovableClearance } from "../src/lib/stack-presence";
-import { migrateAllStackSecrets } from "../src/lib/stack-secret-migration";
-import { getStackSecretsDir } from "../src/lib/stack-secret-files";
-import type { ContainerInfo } from "../src/lib/types";
+import { getPinTreeDir, getRepoDir } from "../src/libs/config";
+import { RemovableClearance } from "../src/libs/stack-presence";
+import { migrateAllStackSecrets } from "../src/libs/stack-secret-migration";
+import { getStackSecretsDir } from "../src/libs/stack-secret-files";
+import type { ContainerInfo } from "../src/libs/types";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 import { jsonReq, ownerSession, req } from "./helpers";
 import { rejectSsh, stubSsh, type CannedResult } from "./ssh-stub";

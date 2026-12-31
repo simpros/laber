@@ -3,17 +3,17 @@ import { afterEach, describe, it, expect } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { db, coreConfig } from "@laber/db";
-import { buildCoreCompose } from "../../src/lib/core-compose";
+import { buildCoreCompose } from "../../src/routes/core/core-compose";
 import {
   CORE_NETWORK,
   DEFAULT_HOST_DATA_DIR,
   getCoreDynamicDir,
-} from "../../src/lib/core-identity";
+} from "../../src/libs/core-identity";
 import {
   deployCore,
   saveCoreConfig,
   type CoreConfig,
-} from "../../src/lib/core-stack";
+} from "../../src/routes/core/service";
 import { dockerStub, resetDockerStub } from "../docker-stub";
 import { TEST_DATA_DIR } from "../setup";
 import { parse, stringify } from "yaml";

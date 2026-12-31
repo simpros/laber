@@ -17,11 +17,14 @@ import {
 import { db, coreConfig, deploymentLogs } from "@laber/db";
 import { and, eq } from "drizzle-orm";
 import { app } from "../src/app";
-import type { CoreConfigEntry, CoreKey } from "../src/lib/core-keys";
+import type {
+  CoreConfigEntry,
+  CoreKey,
+} from "../src/routes/core/core-keys";
 import { ownerSession, req, jsonReq } from "./helpers";
-import { ActionFailedError } from "../src/lib/errors";
-import type { ContainerInfo } from "../src/lib/types";
-import { getCoreComposePath } from "../src/lib/core-identity";
+import { ActionFailedError } from "../src/libs/errors";
+import type { ContainerInfo } from "../src/libs/types";
+import { getCoreComposePath } from "../src/libs/core-identity";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 import { parse } from "yaml";
 

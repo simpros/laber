@@ -36,26 +36,26 @@ import {
   getBackupsRoot,
   getBackupsTmpRoot,
   getRepoDir,
-} from "../src/lib/config";
-import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
+} from "../src/libs/config";
+import { recoverInterruptedBackupRuns } from "../src/routes/backups/service";
 import {
   resetBackupSchedulerRuntime,
   setBackupSchedulerRuntime,
   startBackupScheduler,
   stopAllBackupSchedules,
   getScheduledBackupJobIds,
-} from "../src/lib/backups/scheduler";
+} from "../src/routes/backups/scheduler";
 import {
   extractBackupArchive,
   inspectTarBytes,
   rewriteTarRootName,
   writeGzipArchiveToFile,
-} from "../src/lib/backups/archive";
+} from "../src/routes/backups/archive";
 import { gzipSync } from "zlib";
 import {
   buildDockerExecArgv,
   buildVolumeArchiveArgv,
-} from "../src/lib/backups/docker-argv";
+} from "../src/routes/backups/docker-argv";
 
 type TarTestEntry = {
   name: string;

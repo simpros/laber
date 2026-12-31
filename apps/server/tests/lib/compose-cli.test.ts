@@ -3,7 +3,7 @@ import {
   buildChildEnv,
   buildComposeEnv,
   buildGitEnv,
-} from "../../src/lib/compose-env";
+} from "../../src/libs/compose-env";
 
 const originalEnv = { ...process.env };
 

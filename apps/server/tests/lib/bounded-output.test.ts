@@ -3,7 +3,7 @@ import {
   BoundedOutput,
   MAX_CAPTURED_OUTPUT_BYTES,
   boundOutputText,
-} from "../../src/lib/bounded-output";
+} from "../../src/libs/bounded-output";
 
 describe("bounded output", () => {
   it("bounds text even when it already contains an omission marker", () => {

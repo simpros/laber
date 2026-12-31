@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import type { ContainerInspectInfo } from "dockerode";
 import { parse } from "yaml";
-import type { ContainerInfo, ImageInfo } from "../src/lib/types";
+import type { ContainerInfo, ImageInfo } from "../src/libs/types";
 
 const unavailable = () => {
   throw new Error("Docker is not available in tests");

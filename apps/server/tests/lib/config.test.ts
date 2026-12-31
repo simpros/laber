@@ -13,8 +13,8 @@ import {
   getRepoDir,
   getComposePath,
   DATA_DIR,
-} from "../../src/lib/config";
-import { InputError } from "../../src/lib/errors";
+} from "../../src/libs/config";
+import { InputError } from "../../src/libs/errors";
 
 describe("DATA_DIR", () => {
   it("is defined as a string", () => {

@@ -9,7 +9,7 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { discoverStacks } from "../../src/lib/git";
+import { discoverStacks } from "../../src/libs/git";
 
 let tempDir: string;
 

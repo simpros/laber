@@ -14,8 +14,8 @@ import {
   getVersionStatus,
   pickLatestRelease,
   type VersionStatus,
-} from "../src/lib/update-check";
-import { getLaberVersion } from "../src/lib/version";
+} from "../src/routes/system/update-check";
+import { getLaberVersion } from "../src/libs/version";
 import packageJson from "../package.json";
 import { ownerSession, req } from "./helpers";
 

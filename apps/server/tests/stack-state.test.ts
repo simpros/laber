@@ -30,15 +30,15 @@ import {
 } from "@laber/db";
 import { eq, isNull } from "drizzle-orm";
 import { app } from "../src/app";
-import { getRepoDir, getRepoPinsDir } from "../src/lib/config";
-import { ActionFailedError } from "../src/lib/errors";
-import { fetchOriginCommit, pullRepo } from "../src/lib/git";
-import { setUpstreamDigestResolver } from "../src/lib/image-updates";
+import { getRepoDir, getRepoPinsDir } from "../src/libs/config";
+import { ActionFailedError } from "../src/libs/errors";
+import { fetchOriginCommit, pullRepo } from "../src/libs/git";
+import { setUpstreamDigestResolver } from "../src/libs/image-updates";
 import type {
   RepositoryWire,
   StackStateWire,
   StackWire,
-} from "../src/lib/wire";
+} from "../src/libs/wire";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 import { jsonReq, ownerSession, req } from "./helpers";
 

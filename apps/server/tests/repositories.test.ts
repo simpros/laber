@@ -23,14 +23,14 @@ import {
 import { eq } from "drizzle-orm";
 import { app } from "../src/app";
 import { ownerSession, req, jsonReq } from "./helpers";
-import { getRepoDir } from "../src/lib/config";
+import { getRepoDir } from "../src/libs/config";
 import {
   getManagedSecretPath,
   getStackSecretsDir,
-} from "../src/lib/stack-secret-files";
-import { pruneOrphanStackSecrets } from "../src/lib/repositories";
-import { subscribe } from "../src/lib/activity";
-import { migrateAllStackSecrets } from "../src/lib/stack-secret-migration";
+} from "../src/libs/stack-secret-files";
+import { pruneOrphanStackSecrets } from "../src/routes/repositories/service";
+import { subscribe } from "../src/libs/activity";
+import { migrateAllStackSecrets } from "../src/libs/stack-secret-migration";
 import { dockerStub, resetDockerStub } from "./docker-stub";
 
 let cookie = "";

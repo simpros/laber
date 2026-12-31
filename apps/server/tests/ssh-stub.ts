@@ -1,5 +1,5 @@
 import { readFileSync } from "fs";
-import { setSshRunner, type SshProcess } from "../src/lib/ssh-host";
+import { setSshRunner, type SshProcess } from "../src/libs/ssh-host";
 
 export type SshCall = {
   argv: string[];

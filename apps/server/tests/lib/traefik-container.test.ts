@@ -1,6 +1,6 @@
 import "../setup";
 import { describe, expect, it } from "bun:test";
-import { selectTraefikContainer } from "../../src/lib/traefik-container";
+import { selectTraefikContainer } from "../../src/libs/traefik-container";
 
 function container(
   name: string,

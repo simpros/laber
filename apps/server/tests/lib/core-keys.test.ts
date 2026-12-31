@@ -1,6 +1,6 @@
 import "../setup";
 import { describe, it, expect } from "bun:test";
-import { CORE_KEYS } from "../../src/lib/core-keys";
+import { CORE_KEYS } from "../../src/routes/core/core-keys";
 
 describe("CORE_KEYS", () => {
   it("contains ROOT_DOMAIN", () => {
