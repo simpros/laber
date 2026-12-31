@@ -149,26 +149,6 @@ function asConfigObject(
   return value;
 }
 
-export function validateJobName(raw: string): string {
-  const name = raw.trim();
-  if (name === "")
-    throw new InputError("Backup job name must not be empty");
-  if (name.length > 80) {
-    throw new InputError("Backup job name must be at most 80 characters");
-  }
-  if (
-    name.startsWith(".") ||
-    name.includes("/") ||
-    name.includes("\\") ||
-    Array.from(name).some((char) => char.charCodeAt(0) < 32)
-  ) {
-    throw new InputError(
-      "Backup job name must be a single path segment (no slashes, control characters, or leading dot)"
-    );
-  }
-  return name;
-}
-
 function formatTimestamp(date: Date): string {
   return date
     .toISOString()
@@ -228,17 +208,13 @@ function validateDestinationConfig(
   kind: DestinationKind,
   input: unknown
 ): Record<string, unknown> {
-  const config =
-    input === undefined ? {} : asConfigObject(input, "Destination config");
-  return parseDestinationConfig(kind, config);
+  return parseDestinationConfig(kind, input === undefined ? {} : input);
 }
 
 export async function createBackupDestination(
   input: DestinationInput
 ): Promise<{ destination: BackupDestinationWire }> {
   const name = input.name.trim();
-  if (name === "")
-    throw new InputError("Destination name must not be empty");
   const kind = assertDestinationKind(input.kind ?? "local");
   const config = validateDestinationConfig(kind, input.config);
   const [existing] = await db
@@ -270,9 +246,6 @@ export async function updateBackupDestination(
   if (!existing) throw new NotFoundError("Backup destination not found");
   const nextName =
     input.name !== undefined ? input.name.trim() : existing.name;
-  if (nextName === "") {
-    throw new InputError("Destination name must not be empty");
-  }
   if (existing.name === "local" && nextName !== "local") {
     throw new ConflictError(
       "The built-in local destination cannot be renamed"
@@ -382,7 +355,8 @@ export async function testBackupDestination(id: string): Promise<{
   return testDestination(destination);
 }
 
-type BackupJobInput = Partial<BackupsModel.JobsPost["Body"]>;
+type BackupJobInput = BackupsModel.JobsByIdPut["Body"];
+type CreateBackupJobInput = BackupsModel.JobsPost["Body"];
 
 async function assertStackBackupable(stackId: string | null | undefined) {
   if (!stackId) return;
@@ -403,20 +377,7 @@ function destinationIdsFromInput(
   input: BackupJobInput
 ): string[] | undefined {
   if (input.destinationIds === undefined) return undefined;
-  if (!Array.isArray(input.destinationIds)) {
-    throw new InputError("destinationIds must be an array");
-  }
-  const ids: string[] = [];
-  for (const raw of input.destinationIds) {
-    if (typeof raw !== "string" || raw.trim() === "") {
-      throw new InputError(
-        "destinationIds must contain non-empty destination ids"
-      );
-    }
-    const id = raw.trim();
-    if (!ids.includes(id)) ids.push(id);
-  }
-  return ids;
+  return [...new Set(input.destinationIds)];
 }
 
 async function validateDestinationIds(ids: string[]): Promise<string[]> {
@@ -549,15 +510,9 @@ export async function getBackupJob(id: string): Promise<BackupJobWire> {
 }
 
 export async function createBackupJob(
-  input: BackupJobInput
+  input: CreateBackupJobInput
 ): Promise<{ job: BackupJobWire }> {
-  if (input.name === undefined) {
-    throw new InputError("Backup job name is required");
-  }
-  if (input.recipe === undefined || input.recipe === "") {
-    throw new InputError("Backup recipe is required");
-  }
-  const name = validateJobName(input.name);
+  const name = input.name.trim();
   const recipe = input.recipe;
   const config = validateRecipeConfig(recipe, input.config ?? {});
   const schedule =
@@ -616,7 +571,7 @@ export async function updateBackupJob(
   if (!existing) throw new NotFoundError("Backup job not found");
 
   const nextName =
-    input.name !== undefined ? validateJobName(input.name) : existing.name;
+    input.name !== undefined ? input.name.trim() : existing.name;
   if (nextName !== existing.name) {
     const [duplicate] = await db
       .select()
@@ -630,9 +585,6 @@ export async function updateBackupJob(
     }
   }
   const nextRecipe = input.recipe ?? existing.recipe;
-  if (nextRecipe === "") {
-    throw new InputError("Backup recipe is required");
-  }
   const nextConfigInput =
     input.config !== undefined ? input.config : parseJson(existing.config);
   const nextConfig = validateRecipeConfig(nextRecipe, nextConfigInput);

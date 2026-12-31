@@ -17,7 +17,7 @@ import { backupRoutes } from "./routes/backups";
 import { systemRoutes } from "./routes/system";
 
 export function createApp(options: { webRoot?: string } = {}) {
-  const app = new Elysia()
+  const app = new Elysia({ normalize: false })
     .use(healthRoutes)
     // Register better-auth before error hooks: rc.11 consumes the request
     // body when a class-specific global error hook covers this route.

@@ -33,7 +33,7 @@ export type CoreDynamicFile = {
 
 export type CoreDynamicFileContent = CoreDynamicFile & { content: string };
 
-function nameProblem(name: string): string | null {
+export function nameProblem(name: string): string | null {
   if (name.trim() === "") return "File name is required";
   // The router leaves %2F undecoded, so an encoded separator arrives literally.
   if (/[/\\]|%2f|%5c/i.test(name)) {

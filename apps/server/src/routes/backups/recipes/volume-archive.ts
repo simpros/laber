@@ -1,7 +1,7 @@
 import { existsSync } from "fs";
 import { join } from "path";
 import { errorMessage } from "@laber/logging";
-import * as v from "valibot";
+import { t } from "elysia";
 import { ActionFailedError } from "../../../libs/errors";
 import {
   inspectTarFile,
@@ -17,11 +17,17 @@ import {
 } from "./schema";
 import { withStoppedContainers } from "./with-stopped-containers";
 
-const configSchema = v.object({
+const configSchema = t.Object({
   volume: volumeName(),
-  helperImage: v.optional(helperImage(), "alpine:3"),
+  helperImage: t.Optional(helperImage({ default: "alpine:3" })),
   stop: containerNameList("Stop container"),
 });
+
+type VolumeArchiveConfig = {
+  volume: string;
+  helperImage: string;
+  stop: string[];
+};
 
 export const volumeArchiveRecipe: BackupRecipe = {
   kind: "volume-archive",
@@ -58,7 +64,7 @@ export const volumeArchiveRecipe: BackupRecipe = {
   parseConfig: (input) =>
     parseRecipeConfig(configSchema, input, "volume-archive"),
   async backup(ctx) {
-    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const config = ctx.config as VolumeArchiveConfig;
     if (ctx.signal.aborted) throw new Error("Backup aborted");
     if (!(await ctx.docker.volumeExists(config.volume))) {
       throw new ActionFailedError(
@@ -101,7 +107,7 @@ export const volumeArchiveRecipe: BackupRecipe = {
     return { files };
   },
   async restore(ctx) {
-    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const config = ctx.config as VolumeArchiveConfig;
     if (!(await ctx.docker.volumeExists(config.volume))) {
       throw new ActionFailedError(
         `Docker volume ${config.volume} does not exist`

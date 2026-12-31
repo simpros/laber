@@ -9,27 +9,22 @@ import {
 import { copyFile, stat } from "fs/promises";
 import { dirname, resolve } from "path";
 import { errorMessage } from "@laber/logging";
-import * as v from "valibot";
+import { t, Validator } from "elysia";
 import { NotFoundError, InputError } from "../../../libs/errors";
 import { getBackupsRoot } from "../../../libs/config";
-import { isRecord } from "../../../libs/is-record";
 import { isWithin } from "../../../libs/path-confinement";
 import { assertSafeRelativePath } from "../archive";
 import { ensurePrivateDir } from "../fs";
 
 export type LocalDestinationConfig = Record<string, never>;
 
-const configSchema = v.record(v.string(), v.unknown());
+const configSchema = t.Record(t.String(), t.Unknown());
+const configValidator = Validator.create(configSchema);
 
 function parseLocalConfig(input: unknown): LocalDestinationConfig {
-  if (input === undefined || input === null)
-    return {} as LocalDestinationConfig;
-  if (!isRecord(input)) {
+  if (input === undefined) return {} as LocalDestinationConfig;
+  if (!configValidator.Check(input as never)) {
     throw new InputError("Destination config must be a JSON object");
-  }
-  const result = v.safeParse(configSchema, input);
-  if (!result.success) {
-    throw new InputError("Invalid local destination config");
   }
   return {} as LocalDestinationConfig;
 }

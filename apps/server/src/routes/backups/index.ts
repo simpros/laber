@@ -1,5 +1,4 @@
 import { Elysia } from "elysia";
-import * as v from "valibot";
 import {
   createBackupDestination,
   createBackupJob,
@@ -19,7 +18,6 @@ import {
   updateBackupDestination,
   updateBackupJob,
 } from "./service";
-import { InputError } from "../../libs/errors";
 import { listRecipes } from "./recipes";
 import { previewCronSchedule } from "./scheduler";
 import * as BackupsModel from "./model";
@@ -47,9 +45,13 @@ export const backupRoutes = new Elysia()
   .get("/api/backups/jobs", async () => {
     return listBackupJobs();
   })
-  .get("/api/backups/jobs/:id", async ({ params }) => {
-    return { job: await getBackupJob(params.id) };
-  })
+  .get(
+    "/api/backups/jobs/:id",
+    { params: BackupsModel.JobById.Params },
+    async ({ params }) => {
+      return { job: await getBackupJob(params.id) };
+    }
+  )
   .post(
     "/api/backups/jobs",
     { body: BackupsModel.JobsPost.Body },
@@ -61,19 +63,30 @@ export const backupRoutes = new Elysia()
   )
   .put(
     "/api/backups/jobs/:id",
-    { body: BackupsModel.JobsByIdPut.Body },
+    {
+      params: BackupsModel.JobById.Params,
+      body: BackupsModel.JobsByIdPut.Body,
+    },
     async ({ params, body }) => {
       return updateBackupJob(params.id, body);
     }
   )
-  .delete("/api/backups/jobs/:id", async ({ params }) => {
-    return deleteBackupJob(params.id);
-  })
-  .post("/api/backups/jobs/:id/run", async ({ params, set }) => {
-    const result = await startBackupRun(params.id);
-    set.status = 201;
-    return result;
-  })
+  .delete(
+    "/api/backups/jobs/:id",
+    { params: BackupsModel.JobById.Params },
+    async ({ params }) => {
+      return deleteBackupJob(params.id);
+    }
+  )
+  .post(
+    "/api/backups/jobs/:id/run",
+    { params: BackupsModel.JobById.Params },
+    async ({ params, set }) => {
+      const result = await startBackupRun(params.id);
+      set.status = 201;
+      return result;
+    }
+  )
   .get(
     "/api/backups/runs",
     { query: BackupsModel.RunsGet.Query },
@@ -81,9 +94,13 @@ export const backupRoutes = new Elysia()
       return listBackupRuns(query.jobId);
     }
   )
-  .get("/api/backups/runs/:id", async ({ params }) => {
-    return { run: await getBackupRun(params.id) };
-  })
+  .get(
+    "/api/backups/runs/:id",
+    { params: BackupsModel.RunById.Params },
+    async ({ params }) => {
+      return { run: await getBackupRun(params.id) };
+    }
+  )
   .get("/api/backups/destinations", async () => {
     return listBackupDestinations();
   })
@@ -98,29 +115,37 @@ export const backupRoutes = new Elysia()
   )
   .put(
     "/api/backups/destinations/:id",
-    { body: BackupsModel.DestinationsByIdPut.Body },
+    {
+      params: BackupsModel.DestinationById.Params,
+      body: BackupsModel.DestinationsByIdPut.Body,
+    },
     async ({ params, body }) => {
       return updateBackupDestination(params.id, body);
     }
   )
-  .delete("/api/backups/destinations/:id", async ({ params }) => {
-    return deleteBackupDestination(params.id);
-  })
-  .post("/api/backups/destinations/:id/test", async ({ params }) => {
-    return testBackupDestination(params.id);
-  })
+  .delete(
+    "/api/backups/destinations/:id",
+    { params: BackupsModel.DestinationById.Params },
+    async ({ params }) => {
+      return deleteBackupDestination(params.id);
+    }
+  )
+  .post(
+    "/api/backups/destinations/:id/test",
+    { params: BackupsModel.DestinationById.Params },
+    async ({ params }) => {
+      return testBackupDestination(params.id);
+    }
+  )
   .post(
     "/api/backups/artifacts/:id/restore",
+    {
+      params: BackupsModel.ArtifactById.Params,
+      body: BackupsModel.ArtifactsByIdRestorePost.Body,
+    },
     async ({ params, body, set }) => {
-      const parsed = v.safeParse(
-        BackupsModel.ArtifactsByIdRestorePost.Body,
-        body ?? {}
-      );
-      if (!parsed.success) {
-        throw new InputError("Invalid restore request body");
-      }
       const result = await startBackupRestore(params.id, {
-        force: parsed.output.force === true,
+        force: body?.force === true,
       });
       set.status = 201;
       return result;
@@ -133,17 +158,27 @@ export const backupRoutes = new Elysia()
       return listBackupRestores(query.jobId);
     }
   )
-  .get("/api/backups/restores/:id", async ({ params }) => {
-    return { restore: await getBackupRestore(params.id) };
-  })
-  .get("/api/backups/artifacts/:id/download", async ({ params }) => {
-    const { stream, filename, size } = await readBackupArtifact(params.id);
-    return new Response(stream, {
-      status: 200,
-      headers: {
-        "content-type": "application/gzip",
-        "content-length": String(size),
-        "content-disposition": contentDisposition(filename),
-      },
-    });
-  });
+  .get(
+    "/api/backups/restores/:id",
+    { params: BackupsModel.RestoreById.Params },
+    async ({ params }) => {
+      return { restore: await getBackupRestore(params.id) };
+    }
+  )
+  .get(
+    "/api/backups/artifacts/:id/download",
+    { params: BackupsModel.ArtifactById.Params },
+    async ({ params }) => {
+      const { stream, filename, size } = await readBackupArtifact(
+        params.id
+      );
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "application/gzip",
+          "content-length": String(size),
+          "content-disposition": contentDisposition(filename),
+        },
+      });
+    }
+  );

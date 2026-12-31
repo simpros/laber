@@ -1,20 +1,24 @@
-import * as v from "valibot";
-import type { InferOutput } from "valibot";
+import { t } from "elysia";
+import type { UnwrapSchema } from "elysia";
 
 export const VersionGet = {
-  Query: v.object({
-    refresh: v.optional(v.literal("1")),
-  }),
+  Query: t.Object(
+    { refresh: t.Optional(t.Literal("1")) },
+    { additionalProperties: true }
+  ),
 };
 export type VersionGet = {
-  Query: InferOutput<typeof VersionGet.Query>;
+  Query: UnwrapSchema<typeof VersionGet.Query>;
 };
 
 export const UpdatePost = {
-  Body: v.object({
-    version: v.optional(v.string()),
-  }),
+  Body: t.Object(
+    {
+      version: t.Optional(t.String({ pattern: "^\\d+\\.\\d+\\.\\d+$" })),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type UpdatePost = {
-  Body: InferOutput<typeof UpdatePost.Body>;
+  Body: UnwrapSchema<typeof UpdatePost.Body>;
 };

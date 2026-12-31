@@ -1,7 +1,7 @@
 import { existsSync } from "fs";
 import { join } from "path";
 import { errorMessage } from "@laber/logging";
-import * as v from "valibot";
+import { t } from "elysia";
 import { ActionFailedError } from "../../../libs/errors";
 import {
   containerArchiveEntryName,
@@ -17,11 +17,17 @@ import {
 } from "./schema";
 import { withStoppedContainers } from "./with-stopped-containers";
 
-const configSchema = v.object({
+const configSchema = t.Object({
   container: containerName("Container"),
   paths: containerPathList("Path"),
   stop: containerNameList("Stop container"),
 });
+
+type ContainerFilesConfig = {
+  container: string;
+  paths: string[];
+  stop: string[];
+};
 
 export const containerFilesRecipe: BackupRecipe = {
   kind: "container-files",
@@ -55,10 +61,9 @@ export const containerFilesRecipe: BackupRecipe = {
   ],
   parseConfig: (input) =>
     parseRecipeConfig(configSchema, input, "container-files"),
-  targetContainer: (config) =>
-    (config as v.InferOutput<typeof configSchema>).container,
+  targetContainer: (config) => (config as ContainerFilesConfig).container,
   async backup(ctx) {
-    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const config = ctx.config as ContainerFilesConfig;
     const captured = await withStoppedContainers(
       ctx,
       config.stop,
@@ -106,7 +111,7 @@ export const containerFilesRecipe: BackupRecipe = {
     return { files };
   },
   async restore(ctx) {
-    const config = ctx.config as v.InferOutput<typeof configSchema>;
+    const config = ctx.config as ContainerFilesConfig;
     const stopList =
       config.stop.length > 0 ? config.stop : [config.container];
     if (config.stop.length > 0) {

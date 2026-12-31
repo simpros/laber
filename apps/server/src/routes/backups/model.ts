@@ -1,108 +1,158 @@
-import * as v from "valibot";
-import type { InferOutput } from "valibot";
+import { t } from "elysia";
+import type { UnwrapSchema } from "elysia";
 
-const nullablePositiveInt = v.optional(
-  v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1)))
+const idParams = t.Object(
+  { id: t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }) },
+  { additionalProperties: true }
 );
+const jobName = t.String({
+  minLength: 1,
+  maxLength: 80,
+  pattern: "^(?!\\s*\\.)(?!.*[/\\\\\\u0000-\\u001f\\u007f])(?=.*\\S)",
+});
+const destinationName = t.String({
+  minLength: 1,
+  pattern: "\\S",
+});
+// Use a Number constraint so JSON-body integers are not coerced from numeric
+// strings by Elysia's `t.Integer` body coercion.
+const keepValue = t.Optional(
+  t.Nullable(t.Number({ minimum: 1, multipleOf: 1 }))
+);
+const configObject = t.Optional(t.Unknown());
 
 export const SchedulePreviewGet = {
-  Query: v.object({
-    expression: v.string(),
-  }),
+  Query: t.Object(
+    { expression: t.String({ minLength: 1 }) },
+    { additionalProperties: true }
+  ),
 };
 export type SchedulePreviewGet = {
-  Query: InferOutput<typeof SchedulePreviewGet.Query>;
+  Query: UnwrapSchema<typeof SchedulePreviewGet.Query>;
 };
 
 export const JobsPost = {
-  Body: v.object({
-    name: v.pipe(v.string(), v.nonEmpty("Backup job name is required")),
-    stackId: v.optional(v.nullable(v.string())),
-    destinationIds: v.optional(v.array(v.string())),
-    enabled: v.optional(v.boolean(), true),
-    schedule: v.optional(v.nullable(v.string())),
-    recipe: v.pipe(v.string(), v.nonEmpty("Backup recipe is required")),
-    config: v.optional(v.unknown()),
-    keepCount: nullablePositiveInt,
-    keepDays: nullablePositiveInt,
-    backupBeforeDeploy: v.optional(v.boolean(), false),
-    backupContinueOnFailure: v.optional(v.boolean(), false),
-  }),
+  Body: t.Object(
+    {
+      name: jobName,
+      stackId: t.Optional(
+        t.Nullable(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
+      ),
+      destinationIds: t.Optional(
+        t.Array(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
+      ),
+      enabled: t.Optional(t.Boolean({ default: true })),
+      schedule: t.Optional(t.Nullable(t.String())),
+      recipe: t.String({ minLength: 1 }),
+      config: configObject,
+      keepCount: keepValue,
+      keepDays: keepValue,
+      backupBeforeDeploy: t.Optional(t.Boolean({ default: false })),
+      backupContinueOnFailure: t.Optional(t.Boolean({ default: false })),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type JobsPost = {
-  Body: InferOutput<typeof JobsPost.Body>;
+  Body: UnwrapSchema<typeof JobsPost.Body>;
 };
 
 export const JobsByIdPut = {
-  Body: v.object({
-    name: v.optional(
-      v.pipe(v.string(), v.nonEmpty("Backup job name is required"))
-    ),
-    stackId: v.optional(v.nullable(v.string())),
-    destinationIds: v.optional(v.array(v.string())),
-    enabled: v.optional(v.boolean()),
-    schedule: v.optional(v.nullable(v.string())),
-    recipe: v.optional(
-      v.pipe(v.string(), v.nonEmpty("Backup recipe is required"))
-    ),
-    config: v.optional(v.unknown()),
-    keepCount: nullablePositiveInt,
-    keepDays: nullablePositiveInt,
-    backupBeforeDeploy: v.optional(v.boolean()),
-    backupContinueOnFailure: v.optional(v.boolean()),
-  }),
+  Body: t.Object(
+    {
+      name: t.Optional(jobName),
+      stackId: t.Optional(
+        t.Nullable(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
+      ),
+      destinationIds: t.Optional(
+        t.Array(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
+      ),
+      enabled: t.Optional(t.Boolean()),
+      schedule: t.Optional(t.Nullable(t.String())),
+      recipe: t.Optional(t.String({ minLength: 1 })),
+      config: configObject,
+      keepCount: keepValue,
+      keepDays: keepValue,
+      backupBeforeDeploy: t.Optional(t.Boolean()),
+      backupContinueOnFailure: t.Optional(t.Boolean()),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type JobsByIdPut = {
-  Body: InferOutput<typeof JobsByIdPut.Body>;
+  Body: UnwrapSchema<typeof JobsByIdPut.Body>;
 };
+
+export const JobById = { Params: idParams };
 
 export const RunsGet = {
-  Query: v.object({
-    jobId: v.optional(v.string()),
-  }),
+  Query: t.Object(
+    {
+      jobId: t.Optional(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" })),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type RunsGet = {
-  Query: InferOutput<typeof RunsGet.Query>;
+  Query: UnwrapSchema<typeof RunsGet.Query>;
 };
 
+export const RunById = { Params: idParams };
+
 export const DestinationsPost = {
-  Body: v.object({
-    kind: v.optional(v.pipe(v.string(), v.nonEmpty())),
-    name: v.pipe(v.string(), v.nonEmpty("Destination name is required")),
-    config: v.optional(v.unknown()),
-  }),
+  Body: t.Object(
+    {
+      kind: t.Optional(t.Union([t.Literal("local"), t.Literal("s3")])),
+      name: destinationName,
+      config: configObject,
+    },
+    { additionalProperties: true }
+  ),
 };
 export type DestinationsPost = {
-  Body: InferOutput<typeof DestinationsPost.Body>;
+  Body: UnwrapSchema<typeof DestinationsPost.Body>;
 };
 
 export const DestinationsByIdPut = {
-  Body: v.object({
-    kind: v.optional(v.pipe(v.string(), v.nonEmpty())),
-    name: v.optional(
-      v.pipe(v.string(), v.nonEmpty("Destination name is required"))
-    ),
-    config: v.optional(v.unknown()),
-  }),
+  Body: t.Object(
+    {
+      kind: t.Optional(t.Union([t.Literal("local"), t.Literal("s3")])),
+      name: t.Optional(destinationName),
+      config: configObject,
+    },
+    { additionalProperties: true }
+  ),
 };
 export type DestinationsByIdPut = {
-  Body: InferOutput<typeof DestinationsByIdPut.Body>;
+  Body: UnwrapSchema<typeof DestinationsByIdPut.Body>;
 };
+
+export const DestinationById = { Params: idParams };
 
 export const ArtifactsByIdRestorePost = {
-  Body: v.object({
-    force: v.optional(v.boolean()),
-  }),
+  Body: t.Optional(
+    t.Object(
+      { force: t.Optional(t.Boolean()) },
+      { additionalProperties: true }
+    )
+  ),
 };
 export type ArtifactsByIdRestorePost = {
-  Body: InferOutput<typeof ArtifactsByIdRestorePost.Body>;
+  Body: UnwrapSchema<typeof ArtifactsByIdRestorePost.Body>;
 };
 
+export const ArtifactById = { Params: idParams };
+
 export const RestoresGet = {
-  Query: v.object({
-    jobId: v.optional(v.string()),
-  }),
+  Query: t.Object(
+    {
+      jobId: t.Optional(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" })),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type RestoresGet = {
-  Query: InferOutput<typeof RestoresGet.Query>;
+  Query: UnwrapSchema<typeof RestoresGet.Query>;
 };
+
+export const RestoreById = { Params: idParams };

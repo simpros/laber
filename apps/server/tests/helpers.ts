@@ -15,9 +15,8 @@ export function jsonReq(
   body: unknown,
   cookie?: string
 ): Request {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-  };
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
   if (cookie) headers.cookie = cookie;
   return req(path, {
     method,

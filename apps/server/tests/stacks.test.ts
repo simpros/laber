@@ -1498,7 +1498,7 @@ describe("PUT /api/stacks/:name/env", () => {
         cookie
       )
     );
-    expect(badKey.status).toBe(400);
+    expect(badKey.status).toBe(422);
   });
 });
 

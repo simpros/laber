@@ -365,11 +365,45 @@ describe("destination config and S3", () => {
     expect(badTest.json.message.length).toBeGreaterThan(0);
   });
 
+  it("accepts and normalizes trimmed or uppercase S3 endpoint schemes", async () => {
+    const cases: Array<[string, string]> = [
+      ["HTTP://example.com/", "HTTP://example.com"],
+      [" https://example.com/ ", "https://example.com"],
+    ];
+    for (const [endpoint, expected] of cases) {
+      const res = await api("/api/backups/destinations", "POST", {
+        name: `s3-endpoint-${Math.random().toString(36).slice(2)}`,
+        kind: "s3",
+        config: s3Config({ endpoint }),
+      });
+      expect(res.status).toBe(201);
+      expect(res.json.destination.config.endpoint).toBe(expected);
+    }
+  });
+
   it("rejects missing or invalid S3 config with 400", async () => {
     for (const config of [
       {},
       {
         endpoint: "not a url",
+        bucket: "b",
+        accessKeyId: "a",
+        secretAccessKey: "s",
+      },
+      {
+        endpoint: "https://?x",
+        bucket: "b",
+        accessKeyId: "a",
+        secretAccessKey: "s",
+      },
+      {
+        endpoint: "https://#x",
+        bucket: "b",
+        accessKeyId: "a",
+        secretAccessKey: "s",
+      },
+      {
+        endpoint: "https://:80",
         bucket: "b",
         accessKeyId: "a",
         secretAccessKey: "s",

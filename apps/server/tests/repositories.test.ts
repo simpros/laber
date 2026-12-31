@@ -848,11 +848,16 @@ describe("repositories", () => {
 
   it("returns 404 for unknown repositories", async () => {
     const sync = await app.handle(
-      jsonReq("/api/repositories/does-not-exist/sync", "POST", {}, cookie)
+      jsonReq(
+        "/api/repositories/AAAAAAAAAAAAAAAAAAAAA/sync",
+        "POST",
+        {},
+        cookie
+      )
     );
     expect(sync.status).toBe(404);
     const del = await app.handle(
-      req("/api/repositories/does-not-exist", {
+      req("/api/repositories/AAAAAAAAAAAAAAAAAAAAA", {
         method: "DELETE",
         headers: { cookie },
       })
@@ -1682,7 +1687,9 @@ describe("repositories", () => {
 
   it("returns 404 for an unknown repository detail", async () => {
     const res = await app.handle(
-      req("/api/repositories/does-not-exist", { headers: { cookie } })
+      req("/api/repositories/AAAAAAAAAAAAAAAAAAAAA", {
+        headers: { cookie },
+      })
     );
     expect(res.status).toBe(404);
   });

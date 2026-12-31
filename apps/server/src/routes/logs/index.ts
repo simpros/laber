@@ -5,7 +5,10 @@ import * as LogsModel from "./model";
 
 export const logRoutes = new Elysia().get(
   "/api/stacks/:name/logs",
-  { query: LogsModel.ByNameLogsGet.Query },
+  {
+    params: LogsModel.ByName.Params,
+    query: LogsModel.ByNameLogsGet.Query,
+  },
   async ({ params, query, request }) => {
     return respondWithLogs({
       request,

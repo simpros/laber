@@ -1,28 +1,43 @@
-import * as v from "valibot";
-import type { InferOutput } from "valibot";
+import { t } from "elysia";
+import type { UnwrapSchema } from "elysia";
 import { logsQuerySchema } from "../../plugins/log-response";
-import { CORE_KEYS, type CoreKey } from "./core-keys";
+import { CORE_KEYS } from "./core-keys";
+import { nameProblem } from "./core-dynamic";
+
+const configValue = t.Optional(t.Nullable(t.String()));
 
 export const ConfigPut = {
-  Body: v.record(
-    v.picklist(CORE_KEYS.map((k) => k.key) as [CoreKey, ...CoreKey[]]),
-    v.optional(v.nullable(v.string()))
+  Body: t.Object(
+    Object.fromEntries(
+      CORE_KEYS.map((entry) => [entry.key, configValue])
+    ) as Record<string, typeof configValue>,
+    { additionalProperties: false }
   ),
 };
 export type ConfigPut = {
-  Body: InferOutput<typeof ConfigPut.Body>;
+  Body: UnwrapSchema<typeof ConfigPut.Body>;
 };
 
 export const LogsGet = {
   Query: logsQuerySchema,
 };
 export type LogsGet = {
-  Query: InferOutput<typeof LogsGet.Query>;
+  Query: UnwrapSchema<typeof LogsGet.Query>;
+};
+
+const dynamicName = t.Refine(
+  t.String({ minLength: 1 }),
+  (name) => nameProblem(name) === null,
+  (name) => nameProblem(name) ?? "Invalid file name"
+);
+
+export const DynamicByName = {
+  Params: t.Object({ name: dynamicName }, { additionalProperties: true }),
 };
 
 export const DynamicByNamePut = {
-  Body: v.object({ content: v.string() }),
+  Body: t.Object({ content: t.String() }, { additionalProperties: true }),
 };
 export type DynamicByNamePut = {
-  Body: InferOutput<typeof DynamicByNamePut.Body>;
+  Body: UnwrapSchema<typeof DynamicByNamePut.Body>;
 };

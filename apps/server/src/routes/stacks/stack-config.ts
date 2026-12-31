@@ -3,20 +3,16 @@ import { mkdirSync, writeFileSync } from "fs";
 import { db, stackEnvVars, stackSecrets } from "@laber/db";
 import { eq } from "drizzle-orm";
 import { parseComposeDocument } from "../../libs/compose-parse";
-import { assertValidEnvKey } from "../../libs/deploy";
 import {
   getStackAndRepo,
   assertStackName,
   withLockedStack,
 } from "../../libs/stack-context";
 import type { ConfigValue } from "../../libs/config";
-import { ConflictError, InputError } from "../../libs/errors";
+import { ConflictError } from "../../libs/errors";
 import type { StackTx } from "../../libs/db-tx";
 
 export async function saveComposeContent(name: string, content: string) {
-  if (!content) {
-    throw new InputError("Compose content must not be empty");
-  }
   return withLockedStack(name, async ({ stack, composePath }) => {
     if (stack.pinnedCommit) {
       throw new ConflictError(
@@ -82,7 +78,6 @@ async function replaceStackKeyedBag(options: {
 }
 
 export async function replaceStackEnv(name: string, entries: EnvEntry[]) {
-  for (const entry of entries) assertValidEnvKey(entry.key);
   const isSecretByKey = new Map(entries.map((e) => [e.key, e.isSecret]));
   return replaceStackKeyedBag({
     name,

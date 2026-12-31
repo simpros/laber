@@ -538,9 +538,9 @@ describe("POST /api/system/update", () => {
   });
 
   it.each<[string, unknown, number, string]>([
-    ["a tag name", { version: "latest" }, 400, "must look like"],
-    ["an image", { version: "evil/x:1.0.0" }, 400, "must look like"],
-    ["a line break", { version: "0.10.0\n" }, 400, "must look like"],
+    ["a tag name", { version: "latest" }, 422, "validation"],
+    ["an image", { version: "evil/x:1.0.0" }, 422, "validation"],
+    ["a line break", { version: "0.10.0\n" }, 422, "validation"],
     ["a non-string", { version: 1 }, 422, "validation"],
     ["an unpublished version", { version: "9.9.9" }, 400, "not published"],
     ["the running version", { version: "0.9.0" }, 400, "not newer"],

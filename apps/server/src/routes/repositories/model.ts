@@ -1,15 +1,25 @@
-import * as v from "valibot";
-import type { InferOutput } from "valibot";
+import { t } from "elysia";
+import type { UnwrapSchema } from "elysia";
 
 export const Post = {
-  Body: v.object({
-    name: v.pipe(v.string(), v.nonEmpty()),
-    url: v.pipe(v.string(), v.nonEmpty()),
-    branch: v.optional(v.string(), "main"),
-    stacksPath: v.optional(v.string(), "stacks"),
-    sshPrivateKey: v.optional(v.nullable(v.string()), null),
-  }),
+  Body: t.Object(
+    {
+      name: t.String({ minLength: 1 }),
+      url: t.String({ minLength: 1 }),
+      branch: t.Optional(t.String({ default: "main" })),
+      stacksPath: t.Optional(t.String({ default: "stacks" })),
+      sshPrivateKey: t.Optional(t.Nullable(t.String({ default: null }))),
+    },
+    { additionalProperties: true }
+  ),
 };
 export type Post = {
-  Body: InferOutput<typeof Post.Body>;
+  Body: UnwrapSchema<typeof Post.Body>;
+};
+
+export const ById = {
+  Params: t.Object(
+    { id: t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }) },
+    { additionalProperties: true }
+  ),
 };

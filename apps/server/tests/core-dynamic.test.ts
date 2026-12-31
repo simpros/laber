@@ -181,6 +181,7 @@ describe("core dynamic name confinement", () => {
     ["no extension", "evil"],
     ["trailing suffix", "evil.yml.bak"],
     ["overlong name", `${"x".repeat(260)}.yml`],
+    ["overlong multibyte name", `${"é".repeat(130)}.yml`],
   ];
 
   for (const [label, name] of routed) {
@@ -190,8 +191,8 @@ describe("core dynamic name confinement", () => {
         await send("PUT", name, "http: {}\n"),
         await send("DELETE", name),
       ]) {
-        expect(res.status).toBe(400);
-        expect(res.body.detail).toContain("File name");
+        expect(res.status).toBe(422);
+        expect(res.body.code).toBe("validation");
       }
       expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
     });

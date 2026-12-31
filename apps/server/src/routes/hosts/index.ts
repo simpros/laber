@@ -23,14 +23,25 @@ export const hostRoutes = new Elysia()
   )
   .put(
     "/api/hosts/:id",
-    { body: HostsModel.ByIdPut.Body },
+    {
+      params: HostsModel.ById.Params,
+      body: HostsModel.ByIdPut.Body,
+    },
     async ({ params, body }) => {
       return updateHost(params.id, body);
     }
   )
-  .delete("/api/hosts/:id", async ({ params }) => {
-    return deleteHost(params.id);
-  })
-  .post("/api/hosts/:id/test", async ({ params }) => {
-    return testHostById(params.id);
-  });
+  .delete(
+    "/api/hosts/:id",
+    { params: HostsModel.ById.Params },
+    async ({ params }) => {
+      return deleteHost(params.id);
+    }
+  )
+  .post(
+    "/api/hosts/:id/test",
+    { params: HostsModel.ById.Params },
+    async ({ params }) => {
+      return testHostById(params.id);
+    }
+  );

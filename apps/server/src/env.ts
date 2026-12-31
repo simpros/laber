@@ -1,38 +1,38 @@
-import * as v from "valibot";
+import { t, Validator } from "elysia";
 
-const envSchema = v.object({
-  NODE_ENV: v.optional(v.string()),
-  PATH: v.optional(v.string()),
-  PORT: v.optional(
-    v.pipe(
-      v.string(),
-      v.regex(/^\d+$/, "PORT must be a positive integer"),
-      v.transform(Number),
-      v.integer(),
-      v.minValue(1, "PORT must be at least 1"),
-      v.maxValue(65535, "PORT must be at most 65535")
-    ),
-    "3001"
-  ),
-  WEB_ROOT: v.optional(v.string()),
-  DATA_DIR: v.optional(v.string()),
-  DATABASE_PATH: v.optional(v.string()),
-  HOST_DATA_DIR: v.optional(v.string()),
-  SECRET_FILE_ROOTS: v.optional(v.string()),
-  DOCKER_CONFIG: v.optional(v.string()),
-  LABER_VERSION: v.optional(v.string()),
-  BETTER_AUTH_SECRET: v.optional(
-    v.pipe(v.string(), v.nonEmpty("BETTER_AUTH_SECRET must not be empty"))
-  ),
-  BETTER_AUTH_BASE_URL: v.optional(
-    v.pipe(v.string(), v.url("BETTER_AUTH_BASE_URL must be a valid URL"))
-  ),
+const envSchema = t.Object({
+  NODE_ENV: t.Optional(t.String()),
+  PATH: t.Optional(t.String()),
+  PORT: t.Optional(t.String({ pattern: "^\\d+$" })),
+  WEB_ROOT: t.Optional(t.String()),
+  DATA_DIR: t.Optional(t.String()),
+  DATABASE_PATH: t.Optional(t.String()),
+  HOST_DATA_DIR: t.Optional(t.String()),
+  SECRET_FILE_ROOTS: t.Optional(t.String()),
+  DOCKER_CONFIG: t.Optional(t.String()),
+  LABER_VERSION: t.Optional(t.String()),
+  BETTER_AUTH_SECRET: t.Optional(t.String({ minLength: 1 })),
+  BETTER_AUTH_BASE_URL: t.Optional(t.String({ format: "uri" })),
 });
 
-export type Env = v.InferOutput<typeof envSchema>;
+export type Env = {
+  NODE_ENV?: string;
+  PATH?: string;
+  PORT: number;
+  WEB_ROOT?: string;
+  DATA_DIR?: string;
+  DATABASE_PATH?: string;
+  HOST_DATA_DIR?: string;
+  SECRET_FILE_ROOTS?: string;
+  DOCKER_CONFIG?: string;
+  LABER_VERSION?: string;
+  BETTER_AUTH_SECRET?: string;
+  BETTER_AUTH_BASE_URL?: string;
+};
 
-const trackedKeys = Object.keys(envSchema.entries) as Array<
-  keyof typeof envSchema.entries
+const envValidator = Validator.create(envSchema);
+const trackedKeys = Object.keys(envSchema.properties) as Array<
+  keyof typeof envSchema.properties
 >;
 
 let cachedSnapshot: string | undefined;
@@ -44,26 +44,49 @@ function parseEnv(): Env {
   );
   if (cachedEnv && snapshot === cachedSnapshot) return cachedEnv;
 
-  const result = v.safeParse(envSchema, process.env);
-  if (!result.success) {
-    const details = result.issues
+  if (!envValidator.Check(process.env)) {
+    const details = envValidator
+      .Errors(process.env)
       .map((issue) => {
-        const path = issue.path?.map((item) => String(item.key)).join(".");
+        const path = issue.instancePath.replace(/^\//, "");
         return `${path || "env"}: ${issue.message}`;
       })
       .join("; ");
     throw new Error(`Invalid environment: ${details}`);
   }
+  const raw = envValidator.FromSync(process.env) as {
+    [key: string]: unknown;
+  };
+  const port = Number(raw.PORT ?? "3001");
+  if (port < 1 || port > 65535) {
+    throw new Error(
+      `Invalid environment: PORT: PORT must be between 1 and 65535`
+    );
+  }
+  const parsed: Env = {
+    NODE_ENV: raw.NODE_ENV as string | undefined,
+    PATH: raw.PATH as string | undefined,
+    PORT: port,
+    WEB_ROOT: raw.WEB_ROOT as string | undefined,
+    DATA_DIR: raw.DATA_DIR as string | undefined,
+    DATABASE_PATH: raw.DATABASE_PATH as string | undefined,
+    HOST_DATA_DIR: raw.HOST_DATA_DIR as string | undefined,
+    SECRET_FILE_ROOTS: raw.SECRET_FILE_ROOTS as string | undefined,
+    DOCKER_CONFIG: raw.DOCKER_CONFIG as string | undefined,
+    LABER_VERSION: raw.LABER_VERSION as string | undefined,
+    BETTER_AUTH_SECRET: raw.BETTER_AUTH_SECRET as string | undefined,
+    BETTER_AUTH_BASE_URL: raw.BETTER_AUTH_BASE_URL as string | undefined,
+  };
   cachedSnapshot = snapshot;
-  cachedEnv = result.output;
-  return result.output;
+  cachedEnv = parsed;
+  return parsed;
 }
 
 export function getProcessEnv(): NodeJS.ProcessEnv {
   return process.env;
 }
 
-export const env: Env = {
+export const env = {
   get NODE_ENV() {
     return parseEnv().NODE_ENV;
   },
@@ -100,4 +123,4 @@ export const env: Env = {
   get BETTER_AUTH_BASE_URL() {
     return parseEnv().BETTER_AUTH_BASE_URL;
   },
-};
+} satisfies Record<keyof Env, unknown>;

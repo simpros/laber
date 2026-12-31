@@ -1,5 +1,5 @@
 import { errorMessage, getLogger } from "@laber/logging";
-import * as v from "valibot";
+import { t, Validator } from "elysia";
 import { getLaberVersion } from "../../libs/version";
 
 const logger = getLogger("server", "update-check");
@@ -12,8 +12,10 @@ const TIMEOUT_MS = 5_000;
 const CACHE_TTL_MS = 10 * 60_000;
 export const RELEASE_TAG = /^\d+\.\d+\.\d+$/;
 
-const tokenSchema = v.object({ token: v.string() });
-const tagsSchema = v.object({ tags: v.array(v.string()) });
+const tokenSchema = t.Object({ token: t.String() });
+const tagsSchema = t.Object({ tags: t.Array(t.String()) });
+const tokenValidator = Validator.create(tokenSchema);
+const tagsValidator = Validator.create(tagsSchema);
 
 type RegistryCheck = {
   latest: string | null;
@@ -48,23 +50,29 @@ async function fetchJson(url: string, init: RequestInit) {
 export async function fetchReleaseTags(): Promise<string[]> {
   // One signal for both requests, so the whole check stays within the limit.
   const signal = AbortSignal.timeout(TIMEOUT_MS);
-  const { token } = v.parse(
-    tokenSchema,
-    await fetchJson(TOKEN_URL, { signal })
-  );
-  const { tags } = v.parse(
-    tagsSchema,
-    await fetchJson(TAGS_URL, {
-      signal,
-      headers: { Authorization: `Bearer ${token}` },
-    })
-  );
+  const tokenRaw: unknown = await fetchJson(TOKEN_URL, { signal });
+  if (!tokenValidator.Check(tokenRaw as never)) {
+    throw new RegistryError("Registry sent an unexpected response");
+  }
+  const { token } = tokenValidator.FromSync(tokenRaw as never) as {
+    token: string;
+  };
+  const tagsRaw: unknown = await fetchJson(TAGS_URL, {
+    signal,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!tagsValidator.Check(tagsRaw as never)) {
+    throw new RegistryError("Registry sent an unexpected response");
+  }
+  const { tags } = tagsValidator.FromSync(tagsRaw as never) as {
+    tags: string[];
+  };
   return tags.filter((tag) => RELEASE_TAG.test(tag));
 }
 
 export function describeRegistryFailure(e: unknown): string {
   if (e instanceof RegistryError) return e.message;
-  if (e instanceof SyntaxError || e instanceof v.ValiError) {
+  if (e instanceof SyntaxError) {
     return "Registry sent an unexpected response";
   }
   if (e instanceof Error && e.name === "TimeoutError") {

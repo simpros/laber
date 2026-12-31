@@ -11,7 +11,7 @@ import {
 import { hostname } from "os";
 import { dirname, isAbsolute, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import * as v from "valibot";
+import { t, Validator } from "elysia";
 import { parse } from "yaml";
 import { interpolateComposeString } from "../../libs/compose-interpolation";
 import { spawnDocker } from "../../libs/docker-cli";
@@ -76,23 +76,40 @@ function resolveHelperSource(): string {
 
 const HELPER_SOURCE = resolveHelperSource();
 
-const stateSchema = v.object({
-  from: v.string(),
-  to: v.string(),
-  startedAt: v.number(),
-  finishedAt: v.optional(v.number()),
-  status: v.picklist(["pulling", "restarting", "succeeded", "failed"]),
-  helper: v.string(),
-  pinMode: v.optional(v.picklist(["literal", "env"])),
-  error: v.optional(v.string()),
+const stateSchema = t.Object({
+  from: t.String(),
+  to: t.String(),
+  startedAt: t.Number(),
+  finishedAt: t.Optional(t.Number()),
+  status: t.Union([
+    t.Literal("pulling"),
+    t.Literal("restarting"),
+    t.Literal("succeeded"),
+    t.Literal("failed"),
+  ]),
+  helper: t.String(),
+  pinMode: t.Optional(t.Union([t.Literal("literal"), t.Literal("env")])),
+  error: t.Optional(t.String()),
 });
+const stateValidator = Validator.create(stateSchema);
 
-const composeSchema = v.looseObject({
-  services: v.record(
-    v.string(),
-    v.looseObject({ image: v.optional(v.string()) })
+const composeSchema = t.Object({
+  services: t.Record(
+    t.String(),
+    t.Object({
+      image: t.Optional(t.String()),
+      extends: t.Optional(t.Unknown()),
+      env_file: t.Optional(t.Unknown()),
+      environment: t.Optional(t.Unknown()),
+    })
   ),
+  networks: t.Optional(t.Unknown()),
+  volumes: t.Optional(t.Unknown()),
+  configs: t.Optional(t.Unknown()),
+  secrets: t.Optional(t.Unknown()),
+  include: t.Optional(t.Unknown()),
 });
+const composeValidator = Validator.create(composeSchema);
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
@@ -115,9 +132,6 @@ async function resolveTarget(
   requested: string | undefined,
   current: string
 ): Promise<string> {
-  if (requested !== undefined && !RELEASE_TAG.test(requested)) {
-    throw new InputError("The version must look like 1.2.3");
-  }
   let tags: string[];
   try {
     tags = await fetchReleaseTags();
@@ -291,12 +305,26 @@ export function analyzeCompose(
   } catch (e) {
     throw hostSideError(`${path} is not valid YAML (${errorMessage(e)})`);
   }
-  const result = v.safeParse(composeSchema, document);
-  if (!result.success) {
+  if (!composeValidator.Check(document as never)) {
     throw hostSideError(`${path} is not a valid compose file`);
   }
   const { services, networks, volumes, configs, secrets, include } =
-    result.output;
+    document as {
+      services: Record<
+        string,
+        {
+          image?: string;
+          extends?: unknown;
+          env_file?: unknown;
+          environment?: unknown;
+        }
+      >;
+      networks?: unknown;
+      volumes?: unknown;
+      configs?: unknown;
+      secrets?: unknown;
+      include?: unknown;
+    };
   const definition = Object.hasOwn(services, service)
     ? services[service]
     : undefined;
@@ -470,10 +498,11 @@ export async function getPinMode(): Promise<PinMode | null> {
 
 function readState(): UpdateState | null {
   try {
-    return v.parse(
-      stateSchema,
-      JSON.parse(readFileSync(updateStatePath(SYSTEM_DIR), "utf-8"))
+    const raw: unknown = JSON.parse(
+      readFileSync(updateStatePath(SYSTEM_DIR), "utf-8")
     );
+    if (!stateValidator.Check(raw as never)) return null;
+    return stateValidator.FromSync(raw as never) as UpdateState;
   } catch {
     return null;
   }

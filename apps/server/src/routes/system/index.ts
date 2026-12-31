@@ -13,7 +13,7 @@ export const systemRoutes = new Elysia()
     "/api/system/version",
     { query: SystemModel.VersionGet.Query },
     async ({ query }) => {
-      return getVersionStatus({ refresh: query.refresh === "1" });
+      return getVersionStatus({ refresh: query.refresh !== undefined });
     }
   )
   .get("/api/system/update", async () => {

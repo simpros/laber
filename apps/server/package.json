@@ -24,7 +24,6 @@
     "elysia": "2.0.0-rc.11",
     "nanoid": "^5.1.6",
     "simple-git": "^3.32.3",
-    "valibot": "^1.2.0",
     "yaml": "^2.8.2"
   },
   "devDependencies": {

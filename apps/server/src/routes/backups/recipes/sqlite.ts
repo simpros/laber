@@ -1,12 +1,12 @@
 import { chmodSync, rmSync, statSync } from "fs";
+import { t } from "elysia";
 import { join } from "path";
-import * as v from "valibot";
 import { InputError } from "../../../libs/errors";
 import { db, repositories, stacks, coreConfig } from "@laber/db";
 import type { BackupRecipe } from "../types";
 import { parseRecipeConfig } from "./schema";
 
-const configSchema = v.object({});
+const configSchema = t.Object({});
 
 const toIso = (value: Date | null) => value?.toISOString() ?? null;
 

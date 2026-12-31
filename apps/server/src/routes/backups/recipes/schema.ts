@@ -1,125 +1,83 @@
-import * as v from "valibot";
+import { t, Validator } from "elysia";
 import { InputError } from "../../../libs/errors";
-import { isRecord } from "../../../libs/is-record";
-import { assertContainerPath } from "../archive";
 
-function isValidContainerPath(value: string): boolean {
-  try {
-    assertContainerPath(value, "Path");
-    return true;
-  } catch {
-    return false;
-  }
-}
+const CONTAINER_PATH_PATTERN =
+  "/(?!(?:[^/]+/)*\\.{1,2}(?:/|$))(?![\\s\\S]*[\\\\\\0])[^/]+(?:/[^/]+)*$";
 
 export function containerName(label = "Container") {
-  return v.pipe(
-    v.string(),
-    v.nonEmpty(`${label} must not be empty`),
-    v.regex(
-      /^[A-Za-z0-9][A-Za-z0-9_.-]*$/,
-      `${label} must be a container name (letters, digits, _, ., -)`
-    )
-  );
+  void label;
+  return t.String({
+    minLength: 1,
+    pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+  });
 }
 
 export function containerPath(label = "Path") {
-  return v.pipe(
-    v.string(),
-    v.nonEmpty(`${label} must not be empty`),
-    v.check(
-      isValidContainerPath,
-      `${label} must be an absolute path without . or .. segments`
-    ),
-    v.transform((raw) => assertContainerPath(raw, label))
-  );
+  void label;
+  return t.String({
+    minLength: 1,
+    pattern: `^${CONTAINER_PATH_PATTERN}`,
+  });
 }
 
-export function containerPathList(
-  label: string,
-  options: { optional?: boolean } = {}
-) {
-  const items = v.array(containerPath(label));
-  if (options.optional) return v.optional(items, () => []);
-  return v.pipe(
-    items,
-    v.minLength(1, `At least one ${label} is required`)
-  );
+export function containerPathList(label: string) {
+  return t.Array(containerPath(label), { minItems: 1 });
+}
+
+export function optionalContainerPathList(label: string) {
+  return t.Optional(t.Array(containerPath(label), { default: [] }));
 }
 
 export function containerNameList(label = "Container") {
-  return v.optional(v.array(containerName(label)), () => []);
+  return t.Optional(t.Array(containerName(label), { default: [] }));
 }
 
 export function argvList() {
-  return v.pipe(
-    v.array(
-      v.pipe(
-        v.string(),
-        v.nonEmpty("Arguments must not be empty"),
-        v.check(
-          (arg) => !arg.includes("\0"),
-          "Arguments must not contain NUL"
-        )
-      )
-    ),
-    v.minLength(1, "At least one command argument is required")
+  return t.Array(
+    t.String({
+      minLength: 1,
+      pattern: "^[^\\u0000]+$",
+    }),
+    { minItems: 1 }
   );
 }
 
 export function volumeName() {
-  return v.pipe(
-    v.string(),
-    v.nonEmpty("Volume must not be empty"),
-    v.regex(
-      /^[A-Za-z0-9][A-Za-z0-9_.-]*$/,
-      "Volume must be a Docker volume name (letters, digits, _, ., -)"
-    )
-  );
+  return t.String({
+    minLength: 1,
+    pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+  });
 }
 
-export function helperImage() {
-  return v.pipe(
-    v.string(),
-    v.nonEmpty("Helper image must not be empty"),
-    v.regex(
-      /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/,
-      "Helper image must be a Docker image reference"
-    )
-  );
+export function helperImage(options: { default?: string } = {}) {
+  return t.String({
+    minLength: 1,
+    default: options.default,
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._/:@-]*$",
+  });
 }
 
 export function userName() {
-  return v.pipe(
-    v.string(),
-    v.regex(
-      /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?::[A-Za-z0-9_.-]+)?$/,
-      "User must be user or user:group"
-    )
-  );
+  return t.String({
+    pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?::[A-Za-z0-9_.-]+)?$",
+  });
 }
 
-export function parseRecipeConfig<TSchema extends v.GenericSchema>(
-  schema: TSchema,
+export function parseRecipeConfig(
+  schema: ReturnType<typeof t.Object>,
   input: unknown,
   recipeKind: string
-): v.InferOutput<TSchema> {
-  if (!isRecord(input)) {
-    throw new InputError(
-      `Config for recipe "${recipeKind}" must be a JSON object`
-    );
-  }
-  const result = v.safeParse(schema, input);
-  if (!result.success) {
-    const issue = result.issues[0];
-    const path = issue?.path
-      ?.map((p) => p.key)
-      .filter((key) => typeof key === "string" || typeof key === "number")
-      .join(".");
+): unknown {
+  const validator = Validator.create(schema);
+  if (!validator.Check(input as never)) {
+    const issue = validator.Errors(input)[0];
+    const path = issue?.instancePath
+      ? issue.instancePath.replace(/^\//, "").replaceAll("/", ".")
+      : "";
     const where = path ? `${path}: ` : "";
     throw new InputError(
       `Invalid config for recipe "${recipeKind}": ${where}${issue?.message ?? "invalid value"}`
     );
   }
-  return result.output;
+  return validator.FromSync(input as never);
 }
