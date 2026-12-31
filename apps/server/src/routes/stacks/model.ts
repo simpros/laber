@@ -1,28 +1,22 @@
 import { t } from "elysia";
 import type { UnwrapSchema } from "elysia";
+import { isValidEnvKey } from "../../libs/env-file";
+import { isValidCommitSha } from "../../libs/git";
+import { idSchema, stackNameParams } from "../../libs/schemas";
+import { isSafeSegment } from "../../libs/stack-secret-files";
 
-export const STACK_NAME_PATTERN =
-  "^(?!\\.{1,2}$)(?!.*%2[fF])(?!.*%5[cC])[^/\\\\\\u0000-\\u001f\\u007f]+$";
-const commitPattern = "^[0-9a-fA-F]{40}$";
-const secretNamePattern = "^(?!\\.{1,2}$)[^/\\\\]+$";
-const envKeyPattern = "^[A-Za-z_][A-Za-z0-9_]*$";
-
-export const ByName = {
-  Params: t.Object(
-    {
-      name: t.String({
-        minLength: 1,
-        pattern: STACK_NAME_PATTERN,
-      }),
-    },
-    { additionalProperties: true }
-  ),
-};
+export const ByName = { Params: stackNameParams };
 
 export const ByNamePinPut = {
   Body: t.Object(
     {
-      commit: t.Nullable(t.String({ pattern: commitPattern })),
+      commit: t.Nullable(
+        t.Refine(
+          t.String(),
+          (value) => isValidCommitSha(value),
+          () => "Commit must be a 40-character hexadecimal SHA"
+        )
+      ),
     },
     { additionalProperties: true }
   ),
@@ -34,12 +28,7 @@ export type ByNamePinPut = {
 export const ByNameHostPut = {
   Body: t.Object(
     {
-      hostId: t.Nullable(
-        t.Union([
-          t.Literal("local"),
-          t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }),
-        ])
-      ),
+      hostId: t.Nullable(t.Union([t.Literal("local"), idSchema])),
     },
     { additionalProperties: true }
   ),
@@ -66,7 +55,11 @@ export const ByNameEnvPut = {
       entries: t.Array(
         t.Object(
           {
-            key: t.String({ pattern: envKeyPattern }),
+            key: t.Refine(
+              t.String(),
+              isValidEnvKey,
+              () => "Invalid environment variable key"
+            ),
             value: t.Nullable(t.String()),
             isSecret: t.Boolean(),
           },
@@ -87,7 +80,11 @@ export const ByNameSecretsPut = {
       entries: t.Array(
         t.Object(
           {
-            name: t.String({ pattern: secretNamePattern }),
+            name: t.Refine(
+              t.String(),
+              isSafeSegment,
+              () => "Invalid secret name"
+            ),
             value: t.Nullable(t.String()),
           },
           { additionalProperties: true }

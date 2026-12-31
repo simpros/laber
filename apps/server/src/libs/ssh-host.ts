@@ -72,9 +72,13 @@ export function assertSshHost(value: string): string {
   return value;
 }
 
+export function isValidSshUser(value: string): boolean {
+  return SSH_USER_PATTERN_RE.test(value);
+}
+
 export function assertSshUser(value: string): string {
   // A leading dash would let ssh read the destination as an option.
-  if (!SSH_USER_PATTERN_RE.test(value)) {
+  if (!isValidSshUser(value)) {
     throw new InputError(
       "SSH user may only contain letters, digits, dots, underscores and dashes, and cannot start with a dash"
     );
@@ -82,8 +86,12 @@ export function assertSshUser(value: string): string {
   return value;
 }
 
+export function isValidSshPort(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
 export function assertSshPort(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+  if (!isValidSshPort(value)) {
     throw new InputError("SSH port must be between 1 and 65535");
   }
   return value;
@@ -99,17 +107,21 @@ function hasUnsafePathCharacter(value: string): boolean {
   return false;
 }
 
-export function assertRemoteRoot(value: string): string {
-  if (
-    !value.startsWith("/") ||
-    value === "/" ||
-    value.endsWith("/") ||
-    hasUnsafePathCharacter(value) ||
+export function isValidRemoteRoot(value: string): boolean {
+  return (
+    value.startsWith("/") &&
+    value !== "/" &&
+    !value.endsWith("/") &&
+    !hasUnsafePathCharacter(value) &&
     // Compose would interpolate it in the rewritten secret paths.
-    value.includes("$") ||
-    value.split("/").includes("..") ||
-    posix.normalize(value) !== value
-  ) {
+    !value.includes("$") &&
+    !value.split("/").includes("..") &&
+    posix.normalize(value) === value
+  );
+}
+
+export function assertRemoteRoot(value: string): string {
+  if (!isValidRemoteRoot(value)) {
     throw new InputError(
       'Remote root must be a normalized absolute path without "..", "$", a backslash or a trailing slash, and cannot be "/"'
     );

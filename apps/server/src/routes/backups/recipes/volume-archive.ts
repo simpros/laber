@@ -18,9 +18,9 @@ import {
 import { withStoppedContainers } from "./with-stopped-containers";
 
 const configSchema = t.Object({
-  volume: volumeName(),
-  helperImage: t.Optional(helperImage({ default: "alpine:3" })),
-  stop: containerNameList("Stop container"),
+  volume: volumeName,
+  helperImage: t.Optional(helperImage),
+  stop: containerNameList,
 });
 
 type VolumeArchiveConfig = {

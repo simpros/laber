@@ -1,19 +1,21 @@
 import { t } from "elysia";
 import type { UnwrapSchema } from "elysia";
+import { idParams, idSchema } from "../../libs/schemas";
 
-const idParams = t.Object(
-  { id: t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }) },
-  { additionalProperties: true }
+const jobName = t.Refine(
+  t.String({ minLength: 1, maxLength: 80 }),
+  (value) =>
+    value.trim() !== "" &&
+    !value.trimStart().startsWith(".") &&
+    // eslint-disable-next-line no-control-regex
+    !/[/\\\u0000-\u001f\u007f]/.test(value),
+  () => "Invalid backup job name"
 );
-const jobName = t.String({
-  minLength: 1,
-  maxLength: 80,
-  pattern: "^(?!\\s*\\.)(?!.*[/\\\\\\u0000-\\u001f\\u007f])(?=.*\\S)",
-});
-const destinationName = t.String({
-  minLength: 1,
-  pattern: "\\S",
-});
+const destinationName = t.Refine(
+  t.String({ minLength: 1 }),
+  (value) => value.trim() !== "",
+  () => "Destination name is required"
+);
 // Use a Number constraint so JSON-body integers are not coerced from numeric
 // strings by Elysia's `t.Integer` body coercion.
 const keepValue = t.Optional(
@@ -35,12 +37,8 @@ export const JobsPost = {
   Body: t.Object(
     {
       name: jobName,
-      stackId: t.Optional(
-        t.Nullable(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
-      ),
-      destinationIds: t.Optional(
-        t.Array(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
-      ),
+      stackId: t.Optional(t.Nullable(idSchema)),
+      destinationIds: t.Optional(t.Array(idSchema)),
       enabled: t.Optional(t.Boolean({ default: true })),
       schedule: t.Optional(t.Nullable(t.String())),
       recipe: t.String({ minLength: 1 }),
@@ -61,12 +59,8 @@ export const JobsByIdPut = {
   Body: t.Object(
     {
       name: t.Optional(jobName),
-      stackId: t.Optional(
-        t.Nullable(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
-      ),
-      destinationIds: t.Optional(
-        t.Array(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" }))
-      ),
+      stackId: t.Optional(t.Nullable(idSchema)),
+      destinationIds: t.Optional(t.Array(idSchema)),
       enabled: t.Optional(t.Boolean()),
       schedule: t.Optional(t.Nullable(t.String())),
       recipe: t.Optional(t.String({ minLength: 1 })),
@@ -88,7 +82,7 @@ export const JobById = { Params: idParams };
 export const RunsGet = {
   Query: t.Object(
     {
-      jobId: t.Optional(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" })),
+      jobId: t.Optional(idSchema),
     },
     { additionalProperties: true }
   ),
@@ -146,7 +140,7 @@ export const ArtifactById = { Params: idParams };
 export const RestoresGet = {
   Query: t.Object(
     {
-      jobId: t.Optional(t.String({ pattern: "^[A-Za-z0-9_-]{21}$" })),
+      jobId: t.Optional(idSchema),
     },
     { additionalProperties: true }
   ),

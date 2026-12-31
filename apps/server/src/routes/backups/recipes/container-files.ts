@@ -18,9 +18,9 @@ import {
 import { withStoppedContainers } from "./with-stopped-containers";
 
 const configSchema = t.Object({
-  container: containerName("Container"),
-  paths: containerPathList("Path"),
-  stop: containerNameList("Stop container"),
+  container: containerName,
+  paths: containerPathList,
+  stop: containerNameList,
 });
 
 type ContainerFilesConfig = {

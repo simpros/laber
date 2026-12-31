@@ -117,14 +117,18 @@ function isManagedSecretPath(path: string): boolean {
   return isWithin(STACK_SECRETS_ROOT, path);
 }
 
+export function isSafeSegment(value: string): boolean {
+  return (
+    value !== "" &&
+    value !== "." &&
+    value !== ".." &&
+    !value.includes("/") &&
+    !value.includes("\\")
+  );
+}
+
 export function safeSegment(value: string, label: string): string {
-  if (
-    value === "" ||
-    value === "." ||
-    value === ".." ||
-    value.includes("/") ||
-    value.includes("\\")
-  ) {
+  if (!isSafeSegment(value)) {
     throw new InputError(`Invalid ${label}: ${JSON.stringify(value)}`);
   }
   return value;
