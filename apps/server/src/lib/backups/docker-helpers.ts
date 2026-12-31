@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "fs";
+import { rmSync } from "fs";
 import { join } from "path";
 import {
   getContainerArchive,
@@ -12,6 +12,7 @@ import {
   restoreVolumeArchive,
   volumeExists,
 } from "./docker-cli";
+import { writeFileAtomic } from "./fs";
 import type { BackupDockerHelpers } from "./types";
 
 export function isDockerNotFound(error: unknown): boolean {
@@ -38,7 +39,7 @@ export function createDockerHelpers(options: {
       rmSync(stoppedStatePath, { force: true });
       return;
     }
-    writeFileSync(stoppedStatePath, JSON.stringify(stoppedContainers));
+    writeFileAtomic(stoppedStatePath, JSON.stringify(stoppedContainers));
   };
   const removeStopped = (container: string) => {
     stoppedContainers = stoppedContainers.filter(

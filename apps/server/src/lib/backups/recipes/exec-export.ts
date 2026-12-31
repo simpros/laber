@@ -2,6 +2,7 @@ import { rmSync } from "fs";
 import { basename, join } from "path";
 import { errorMessage } from "@laber/logging";
 import * as v from "valibot";
+import { boundOutputText } from "../../bounded-output";
 import { ActionFailedError, ValidationError } from "../../errors";
 import {
   assertContainerPath,
@@ -124,6 +125,8 @@ export const execExportRecipe: BackupRecipe = {
   ],
   parseConfig: (input) =>
     parseRecipeConfig(configSchema, input, "exec-export"),
+  targetContainer: (config) =>
+    (config as v.InferOutput<typeof configSchema>).container,
   redactConfig: (input) => {
     const config = input as v.InferOutput<typeof configSchema>;
     return {
@@ -161,7 +164,7 @@ export const execExportRecipe: BackupRecipe = {
         config.argv,
         config.user
       );
-      if (result.output) ctx.log(result.output);
+      if (result.output) ctx.log(boundOutputText(result.output));
       if (result.exitCode !== 0) {
         throw new ActionFailedError(
           `Command in ${config.container} exited with code ${result.exitCode}`
@@ -327,7 +330,7 @@ export const execExportRecipe: BackupRecipe = {
       restore.argv,
       user
     );
-    if (result.output) ctx.log(result.output);
+    if (result.output) ctx.log(boundOutputText(result.output));
     if (result.exitCode !== 0) {
       throw new ActionFailedError(
         `Restore command in ${config.container} exited with code ${result.exitCode}`

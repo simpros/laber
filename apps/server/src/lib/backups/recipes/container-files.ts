@@ -55,6 +55,8 @@ export const containerFilesRecipe: BackupRecipe = {
   ],
   parseConfig: (input) =>
     parseRecipeConfig(configSchema, input, "container-files"),
+  targetContainer: (config) =>
+    (config as v.InferOutput<typeof configSchema>).container,
   async backup(ctx) {
     const config = ctx.config as v.InferOutput<typeof configSchema>;
     const captured = await withStoppedContainers(

@@ -1,3 +1,4 @@
+import { BoundedOutput } from "./bounded-output";
 import { buildComposeEnv } from "./compose-env";
 
 export type SpawnDockerOptions = {
@@ -36,6 +37,23 @@ export function spawnDockerProcess(
   };
 }
 
+async function readBounded(
+  stream: ReadableStream<Uint8Array>
+): Promise<string> {
+  const output = new BoundedOutput();
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) output.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return output.toString();
+}
+
 export async function spawnDocker(
   args: string[],
   options: SpawnDockerOptions = {}
@@ -43,8 +61,8 @@ export async function spawnDocker(
   const { proc, cleanup } = spawnDockerProcess(args, options);
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      readBounded(proc.stdout),
+      readBounded(proc.stderr),
       proc.exited,
     ]);
     return { exitCode, stdout, stderr };

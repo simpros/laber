@@ -100,4 +100,5 @@ export type BackupRecipe = RecipeMeta & {
   restore?: (ctx: BackupRestoreContext) => Promise<void>;
   validateRestore?: (config: unknown) => void;
   redactConfig?: (config: unknown) => unknown;
+  targetContainer?: (config: unknown) => string | null;
 };

@@ -45,7 +45,10 @@ import {
   stopAllBackupSchedules,
   getScheduledBackupJobIds,
 } from "../src/lib/backups/scheduler";
-import { writeGzipArchiveToFile } from "../src/lib/backups/archive";
+import {
+  inspectTarBytes,
+  writeGzipArchiveToFile,
+} from "../src/lib/backups/archive";
 import {
   buildDockerExecArgv,
   buildVolumeArchiveArgv,
@@ -1182,6 +1185,45 @@ describe("backup runs", () => {
     expect(existsSync(partial)).toBe(false);
   });
 
+  it("keeps workdirs whose stopped-container state is corrupt", async () => {
+    const job = await createJob({
+      name: "corrupt-state-job",
+      recipe: "sqlite",
+      config: {},
+    });
+    const [run] = await db
+      .insert(backupRuns)
+      .values({
+        jobId: job.id,
+        trigger: "manual",
+        status: "running",
+        log: "crashing\n",
+        startedAt: new Date(),
+      })
+      .returning();
+    const workDir = join(getBackupsTmpRoot(), `backup-run-${run.id}`);
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(join(workDir, "stopped-containers.json"), "{not json");
+    const started: string[] = [];
+    dockerStub.startContainer = async (container) => {
+      started.push(container);
+    };
+
+    await recoverInterruptedBackupRuns();
+
+    const [updated] = await db
+      .select()
+      .from(backupRuns)
+      .where(eq(backupRuns.id, run.id));
+    expect(updated.status).toBe("error");
+    expect(started).toEqual([]);
+    expect(existsSync(workDir)).toBe(true);
+    expect(
+      readFileSync(join(workDir, "stopped-containers.json"), "utf-8")
+    ).toBe("{not json");
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
   it("drops stopped-container state and temp files when stop returns 404", async () => {
     const events: string[] = [];
     dockerStub.stopContainer = async (container) => {
@@ -1421,6 +1463,41 @@ describe("backup runs", () => {
     expect(rows[0]?.manifest).not.toContain("super-secret-token");
   });
 
+  it("bounds exec output in the run log with a head-and-tail marker", async () => {
+    const head = "HEAD-".repeat(1000);
+    const middle = "M".repeat(200_000);
+    const tail = "TAIL-".repeat(1000);
+    dockerStub.execInContainer = async (options) => {
+      if (options.argv[0] === "mkdir" || options.argv[0] === "rm") {
+        return { exitCode: 0, output: "" };
+      }
+      return { exitCode: 0, output: head + middle + tail };
+    };
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "export/x.txt", content: "x" }])
+      );
+    };
+    const job = await createJob({
+      name: "bounded-output-job",
+      recipe: "exec-export",
+      config: {
+        container: "noisy-1",
+        argv: ["exporter", "/tmp/export"],
+        outputPaths: ["/tmp/export"],
+      },
+    });
+    const run = await runJob(job.id);
+    const finished = await waitRun(run.id);
+    expect(finished.status).toBe("success");
+    expect(finished.log).toContain("bytes omitted");
+    expect(finished.log).toContain("HEAD-");
+    expect(finished.log).toContain("TAIL-");
+    expect(finished.log.length).toBeLessThan(70_000);
+  });
+
   it("rejects a concurrent run of the same job with 409", async () => {
     let releaseExec!: (value: {
       exitCode: number;
@@ -1522,6 +1599,69 @@ describe("backup runs", () => {
 });
 
 describe("backup archive writer", () => {
+  it("reads PAX size after a non-ASCII path record", async () => {
+    const encoder = new TextEncoder();
+    const paxRecord = (key: string, value: string) => {
+      const body = encoder.encode(`${key}=${value}\n`);
+      let total = body.length + 2;
+      for (;;) {
+        const next = String(total).length + 1 + body.length;
+        if (next === total) break;
+        total = next;
+      }
+      const prefix = encoder.encode(`${total} `);
+      const record = new Uint8Array(prefix.length + body.length);
+      record.set(prefix, 0);
+      record.set(body, prefix.length);
+      return record;
+    };
+    const paxData = new Uint8Array([
+      ...paxRecord("path", "data/Müller-Übersicht.bin"),
+      ...paxRecord("size", "5"),
+    ]);
+    const header = (name: string, type: string, size: number) => {
+      const block = new Uint8Array(512);
+      block.set(encoder.encode(name).subarray(0, 100), 0);
+      writeTarField(block, 100, 8, 0o644);
+      writeTarField(block, 108, 8, 0);
+      writeTarField(block, 116, 8, 0);
+      writeTarField(block, 124, 12, size);
+      writeTarField(block, 136, 12, 1700000000);
+      block.fill(32, 148, 156);
+      block[156] = type.charCodeAt(0);
+      block.set(encoder.encode("ustar"), 257);
+      block[262] = 0;
+      block[263] = 48;
+      block[264] = 48;
+      let checksum = 0;
+      for (const byte of block) checksum += byte;
+      const checksumText = checksum.toString(8).padStart(6, "0");
+      for (let i = 0; i < 6; i++) {
+        block[148 + i] = checksumText.charCodeAt(i);
+      }
+      block[154] = 0;
+      block[155] = 32;
+      return block;
+    };
+    const blocks: Uint8Array[] = [];
+    blocks.push(header("PaxHeaders/x", "x", paxData.length));
+    blocks.push(paxData, new Uint8Array(512 - paxData.length));
+    // Stale header size: only the PAX size record knows the 5-byte payload.
+    blocks.push(header("data/x", "0", 0));
+    blocks.push(encoder.encode("hello"), new Uint8Array(507));
+    blocks.push(header("after.txt", "0", 2));
+    blocks.push(encoder.encode("ok"), new Uint8Array(510));
+    blocks.push(new Uint8Array(1024));
+    const total = blocks.reduce((sum, block) => sum + block.length, 0);
+    const tar = new Uint8Array(total);
+    let offset = 0;
+    for (const block of blocks) {
+      tar.set(block, offset);
+      offset += block.length;
+    }
+    expect(await inspectTarBytes(tar)).toEqual({ entries: 2 });
+  });
+
   it("rejects instead of hanging when the archive sink fails", async () => {
     if (!existsSync("/dev/full")) return;
     const payload = new Uint8Array(1024 * 1024);
@@ -2045,7 +2185,7 @@ describe("backup retention", () => {
     ).toBe(true);
 
     const switched = await api(`/api/backups/jobs/${job.id}`, "PUT", {
-      destinationId: secondaryId,
+      destinationIds: [secondaryId],
     });
     expect(switched.status).toBe(200);
     await Bun.sleep(2);
@@ -2059,7 +2199,7 @@ describe("backup retention", () => {
     ).toBe(true);
 
     const switchedBack = await api(`/api/backups/jobs/${job.id}`, "PUT", {
-      destinationId: local.id,
+      destinationIds: [local.id],
     });
     expect(switchedBack.status).toBe(200);
     await Bun.sleep(2);

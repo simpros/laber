@@ -7,7 +7,13 @@ import {
   afterAll,
   afterEach,
 } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { join } from "path";
 import {
   db,
@@ -32,6 +38,7 @@ import {
 } from "../src/lib/backups/docker-argv";
 import type { ContainerInfo } from "../src/lib/types";
 import { recoverInterruptedBackupRuns } from "../src/lib/backups/service";
+import { acquireRepoLock } from "../src/lib/repo-lock";
 
 let cookie = "";
 let baseUrl = "";
@@ -432,6 +439,23 @@ describe("multi-destination runs and retention", () => {
       (a: { destinationKind: string }) => a.destinationKind === "local"
     )!.key;
     expect(existsSync(join(getBackupsRoot(), localKey))).toBe(true);
+
+    const s3Artifact = finished.artifacts.find(
+      (a: { destinationKind: string }) => a.destinationKind === "s3"
+    )!;
+    const s3Download = await app.handle(
+      req(`/api/backups/artifacts/${s3Artifact.id}/download`, {
+        headers: { cookie },
+      })
+    );
+    expect(s3Download.status).toBe(200);
+    expect(s3Download.headers.get("content-length")).toBe(
+      String(s3Artifact.bytes)
+    );
+    const s3Bytes = new Uint8Array(await s3Download.arrayBuffer());
+    expect(
+      new Bun.CryptoHasher("sha256").update(s3Bytes).digest("hex")
+    ).toBe(s3Artifact.sha256);
   });
 
   it("marks a partially failed run error, keeps successful artifact and logs destination", async () => {
@@ -906,6 +930,165 @@ describe("restore flows", () => {
     expect(updated.finishedAt).not.toBeNull();
     expect(started).toEqual(["app-1"]);
     expect(existsSync(workDir)).toBe(false);
+  });
+
+  it("surfaces Docker failures in the restore gate", async () => {
+    const stack = await createStack("restore-docker-outage");
+    dockerStub.listContainers = async () => [container("outage-1")];
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "data/x", content: "x" }])
+      );
+    };
+    const job = await createJob({
+      name: "restore-outage-job",
+      stackId: stack.id,
+      recipe: "container-files",
+      config: { container: "outage-1", paths: ["/data"] },
+    });
+    const run = await runJob(job.id);
+    dockerStub.listContainers = async () => {
+      throw new Error("docker daemon unavailable");
+    };
+    const failed = await api(
+      `/api/backups/artifacts/${run.artifacts[0].id}/restore`,
+      "POST"
+    );
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    expect(JSON.stringify(failed.json)).not.toContain("has no containers");
+    const rows = await db
+      .select()
+      .from(backupRestores)
+      .where(eq(backupRestores.jobId, job.id));
+    expect(rows).toEqual([]);
+  });
+
+  it("returns 404 only when a local artifact file is missing", async () => {
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "data/x", content: "x" }])
+      );
+    };
+    const job = await createJob({
+      name: "restore-missing-file-job",
+      recipe: "container-files",
+      config: { container: "missing-1", paths: ["/data"] },
+    });
+    const run = await runJob(job.id);
+    const artifact = run.artifacts[0];
+    rmSync(join(getBackupsRoot(), artifact.key), { force: true });
+    const missing = await api(
+      `/api/backups/artifacts/${artifact.id}/restore`,
+      "POST"
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.json.error).toContain("not found");
+    const download = await api(
+      `/api/backups/artifacts/${artifact.id}/download`
+    );
+    expect(download.status).toBe(404);
+  });
+
+  it("marks a failed restore row error and releases its lock", async () => {
+    const stack = await createStack("restore-row-error");
+    dockerStub.listContainers = async () => [container("err-1")];
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "data/x", content: "x" }])
+      );
+    };
+    dockerStub.putContainerArchive = async () => {
+      throw new Error("docker cp exploded");
+    };
+    const job = await createJob({
+      name: "restore-row-error-job",
+      stackId: stack.id,
+      recipe: "container-files",
+      config: { container: "err-1", paths: ["/data"] },
+    });
+    const run = await runJob(job.id);
+    const started = await api(
+      `/api/backups/artifacts/${run.artifacts[0].id}/restore`,
+      "POST"
+    );
+    expect(started.status).toBe(201);
+    const finished = await waitRestore(started.json.restore.id);
+    expect(finished.status).toBe("error");
+    expect(finished.error).toContain("docker cp exploded");
+    const rows = await db
+      .select()
+      .from(backupRestores)
+      .where(eq(backupRestores.id, started.json.restore.id));
+    expect(rows[0]?.status).toBe("error");
+  });
+
+  it("takes the repo lock for manual backups", async () => {
+    const stack = await createStack("backup-repo-lock");
+    const job = await createJob({
+      name: "backup-repo-lock-job",
+      stackId: stack.id,
+      recipe: "sqlite",
+      config: {},
+    });
+    const release = await acquireRepoLock(stack.repositoryId);
+    let started: { status: number; json: { run: { id: string } } };
+    try {
+      started = await api(`/api/backups/jobs/${job.id}/run`, "POST");
+      expect(started.status).toBe(201);
+      await Bun.sleep(80);
+      const during = await api(`/api/backups/runs/${started.json.run.id}`);
+      expect(during.json.run.status).toBe("running");
+      expect(during.json.run.log).not.toContain("Recipe:");
+    } finally {
+      release();
+    }
+    const finished = await waitRun(started!.json.run.id);
+    expect(finished.status).toBe("success");
+  });
+
+  it("takes the repo lock for restores", async () => {
+    const stack = await createStack("restore-repo-lock");
+    dockerStub.listContainers = async () => [container("lock-1")];
+    dockerStub.getContainerArchive = async ({ destPath }) => {
+      if (!destPath) throw new Error("missing destPath");
+      writeFileSync(
+        destPath,
+        buildTar([{ name: "data/x", content: "x" }])
+      );
+    };
+    dockerStub.putContainerArchive = async () => {};
+    const job = await createJob({
+      name: "restore-repo-lock-job",
+      stackId: stack.id,
+      recipe: "container-files",
+      config: { container: "lock-1", paths: ["/data"] },
+    });
+    const run = await runJob(job.id);
+    const release = await acquireRepoLock(stack.repositoryId);
+    let settled = false;
+    const pending = api(
+      `/api/backups/artifacts/${run.artifacts[0].id}/restore`,
+      "POST"
+    ).then((result) => {
+      settled = true;
+      return result;
+    });
+    try {
+      await Bun.sleep(80);
+      expect(settled).toBe(false);
+    } finally {
+      release();
+    }
+    const started = await pending;
+    expect(started.status).toBe(201);
+    const finished = await waitRestore(started.json.restore.id);
+    expect(finished.status).toBe("success");
   });
 });
 
